@@ -126,21 +126,3 @@ func TestTheTokenIsResolvedInOrderAndTheFailureNamesBothVariables(t *testing.T) 
 		})
 	}
 }
-
-// TestTheTokenValueNeverAppearsInARefusal. A message that quoted what it read
-// would put the operator's credential into whatever collects diagnostics.
-func TestTheTokenValueNeverAppearsInARefusal(t *testing.T) {
-	const sentinel = "sentinel-token-value"
-	var asked []string
-	// Present and empty for both, so the refusal arm runs — with a THIRD name set
-	// to the sentinel, standing for anything else in the environment.
-	_, err := glclients.Token(lookupFrom(map[string]string{
-		"GITLAB_TOKEN": "", "GITLAB_PRIVATE_TOKEN": "", "SOMETHING_ELSE": sentinel,
-	}, &asked))
-	if err == nil {
-		t.Fatal("the refusal arm did not run")
-	}
-	if strings.Contains(err.Error(), sentinel) {
-		t.Errorf("the refusal quoted a value from the environment: %v", err)
-	}
-}

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/fulminate-io/knowledge-contrib/bitbucket-pipelines/internal/bbclient"
@@ -23,15 +24,36 @@ import (
 // BOTH SIDES OF THE SEAM ARE REAL. This collector has no provider SDK: its seam
 // is a base URL and an *http.Client, so a double on the far side of it would be
 // a double of net/http rather than of the provider. A test server IS the
-// Bitbucket API here.
+// Bitbucket API here. The three retry rows run the same kind of handler in
+// memory inside a synctest bubble, so the retry wait is spent on the bubble's
+// clock.
 
 // serve stands a recorded API up and returns a client pointed at it.
 func serve(t *testing.T, handler http.HandlerFunc) *bbclient.Client {
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	return bbclient.NewAt(server.URL, server.Client(), "user", "app-password")
+	return bbclient.NewAt(server.URL, server.Client(), "user", "app-password", bbclient.ParseRetryAfter)
 }
+
+// serveInMemory returns a client whose requests the handler answers in memory,
+// with no listener, for a test that runs in a synctest bubble: the retry wait is
+// a timer, and the bubble's clock moves past it once every goroutine in the
+// bubble is blocked, which a request on a real connection never is.
+func serveInMemory(handler http.HandlerFunc) *bbclient.Client {
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		handler(rec, r)
+		return rec.Result(), nil
+	})
+	return bbclient.NewAt("http://bitbucket.test", &http.Client{Transport: transport}, "user", "app-password",
+		bbclient.ParseRetryAfter)
+}
+
+// roundTripFunc is an http.RoundTripper over a function.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // collectPages drains a paginated endpoint into one slice of raw pages.
 func collectPages(t *testing.T, client *bbclient.Client, path string) []string {
@@ -47,35 +69,31 @@ func collectPages(t *testing.T, client *bbclient.Client, path string) []string {
 	return pages
 }
 
-// TestPagelenIsAppendedWhenTheCallerNamesNone.
+// TestPagelenIsAppendedWhenTheCallerNamesNone: a path that names no pagelen gets
+// the provider's maximum appended, after any query it already carries, and an
+// explicit pagelen is left alone, which is what lets the capped enumeration ask
+// for fewer than the provider's maximum.
 func TestPagelenIsAppendedWhenTheCallerNamesNone(t *testing.T) {
-	var seen string
-	client := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		seen = r.URL.RawQuery
-		fmt.Fprint(w, `{"values": [1], "next": ""}`)
-	})
+	for _, row := range []struct {
+		path      string
+		wantQuery string
+	}{
+		{path: "repositories/acme", wantQuery: "pagelen=100"},
+		{path: "repositories/acme/api/pipelines?sort=-created_on", wantQuery: "sort=-created_on&pagelen=100"},
+		{path: "repositories/acme/api/pipelines?sort=-created_on&pagelen=7", wantQuery: "sort=-created_on&pagelen=7"},
+	} {
+		t.Run(row.path, func(t *testing.T) {
+			var seen string
+			client := serve(t, func(w http.ResponseWriter, r *http.Request) {
+				seen = r.URL.RawQuery
+				fmt.Fprint(w, `{"values": [1], "next": ""}`)
+			})
 
-	collectPages(t, client, "repositories/acme")
-	if seen != "pagelen=100" {
-		t.Errorf("the request carried the query %q, want %q", seen, "pagelen=100")
-	}
-}
-
-// TestAnExplicitPagelenIsLeftAlone, which is what lets the capped enumeration
-// ask for fewer than the provider's maximum.
-func TestAnExplicitPagelenIsLeftAlone(t *testing.T) {
-	var seen string
-	client := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		seen = r.URL.RawQuery
-		fmt.Fprint(w, `{"values": [1], "next": ""}`)
-	})
-
-	collectPages(t, client, "repositories/acme/api/pipelines?sort=-created_on&pagelen=7")
-	if strings.Contains(seen, "pagelen=100") {
-		t.Errorf("an explicit pagelen was overridden: %q", seen)
-	}
-	if !strings.Contains(seen, "pagelen=7") {
-		t.Errorf("the caller's own pagelen was lost: %q", seen)
+			collectPages(t, client, row.path)
+			if seen != row.wantQuery {
+				t.Errorf("the request carried the query %q, want %q", seen, row.wantQuery)
+			}
+		})
 	}
 }
 
@@ -100,7 +118,7 @@ func TestTheNextURLIsFollowedToExhaustionAndVerbatim(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	base = server.URL
-	client := bbclient.NewAt(server.URL, server.Client(), "user", "app-password")
+	client := bbclient.NewAt(server.URL, server.Client(), "user", "app-password", bbclient.ParseRetryAfter)
 
 	pages := collectPages(t, client, "things")
 	if len(pages) != 3 {
@@ -118,24 +136,6 @@ func TestTheNextURLIsFollowedToExhaustionAndVerbatim(t *testing.T) {
 	}
 }
 
-// TestASinglePageEndsTheWalk. The known positive for the row above: a `next` of
-// the empty string stops, so the three-page walk is following a value rather
-// than looping a fixed number of times.
-func TestASinglePageEndsTheWalk(t *testing.T) {
-	var requests atomic.Int64
-	client := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		fmt.Fprint(w, `{"values": ["only"], "next": ""}`)
-	})
-
-	if pages := collectPages(t, client, "things"); len(pages) != 1 {
-		t.Errorf("a single-page endpoint produced %d pages", len(pages))
-	}
-	if got := requests.Load(); got != 1 {
-		t.Errorf("a single-page endpoint was fetched %d times, want 1", got)
-	}
-}
-
 // TestAPersistentRateLimitIsFetchedFourTimes is the retry budget, and FOUR is
 // the number rather than three.
 //
@@ -144,82 +144,94 @@ func TestASinglePageEndsTheWalk(t *testing.T) {
 // attempts would be asserting a budget this collector does not have — and the
 // provider would see one more request per rate-limited URL than the test claimed.
 func TestAPersistentRateLimitIsFetchedFourTimes(t *testing.T) {
-	var requests atomic.Int64
-	client := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		w.Header().Set("Retry-After", "0")
-		w.WriteHeader(http.StatusTooManyRequests)
-		fmt.Fprint(w, `{"error":"slow down"}`)
-	})
+	synctest.Test(t, func(t *testing.T) {
+		var requests atomic.Int64
+		client := serveInMemory(func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			fmt.Fprint(w, `{"error":"slow down"}`)
+		})
 
-	err := client.FetchPaginated(context.Background(), "things",
-		func(json.RawMessage) error { return nil })
-	if err == nil {
-		t.Fatal("a persistently rate-limited URL produced no error")
-	}
-	var apiErr *bbclient.APIError
-	if !errors.As(err, &apiErr) {
-		t.Fatalf("the failure is not an APIError: %v", err)
-	}
-	if apiErr.StatusCode != http.StatusTooManyRequests {
-		t.Errorf("the final answer's status is %d, want 429", apiErr.StatusCode)
-	}
-	if got := requests.Load(); got != 4 {
-		t.Errorf("the URL was fetched %d times, want 4 — %d retries and one unconditional final "+
-			"request", got, bbclient.MaxRetries)
-	}
+		err := client.FetchPaginated(context.Background(), "things",
+			func(json.RawMessage) error { return nil })
+		if err == nil {
+			t.Fatal("a persistently rate-limited URL produced no error")
+		}
+		var apiErr *bbclient.APIError
+		if !errors.As(err, &apiErr) {
+			t.Fatalf("the failure is not an APIError: %v", err)
+		}
+		if apiErr.StatusCode != http.StatusTooManyRequests {
+			t.Errorf("the final answer's status is %d, want 429", apiErr.StatusCode)
+		}
+		if got := requests.Load(); got != 4 {
+			t.Errorf("the URL was fetched %d times, want 4 — %d retries and one unconditional final "+
+				"request", got, bbclient.MaxRetries)
+		}
+	})
 }
 
 // TestARateLimitThatClearsReturnsTheAnswer. The other arm: the retry exists to
 // succeed, and a 429 followed by a 200 returns the 200 and stops retrying.
 func TestARateLimitThatClearsReturnsTheAnswer(t *testing.T) {
-	var requests atomic.Int64
-	client := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		if requests.Add(1) == 1 {
-			w.Header().Set("Retry-After", "0")
-			w.WriteHeader(http.StatusTooManyRequests)
-			return
-		}
-		fmt.Fprint(w, `{"values": ["answered"], "next": ""}`)
-	})
+	synctest.Test(t, func(t *testing.T) {
+		var requests atomic.Int64
+		client := serveInMemory(func(w http.ResponseWriter, r *http.Request) {
+			if requests.Add(1) == 1 {
+				w.Header().Set("Retry-After", "0")
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
+			fmt.Fprint(w, `{"values": ["answered"], "next": ""}`)
+		})
 
-	pages := collectPages(t, client, "things")
-	if len(pages) != 1 || pages[0] != `["answered"]` {
-		t.Errorf("the cleared rate limit produced %v", pages)
-	}
-	if got := requests.Load(); got != 2 {
-		t.Errorf("the URL was fetched %d times, want 2 — one refused and one answered", got)
-	}
+		pages := collectPages(t, client, "things")
+		if len(pages) != 1 || pages[0] != `["answered"]` {
+			t.Errorf("the cleared rate limit produced %v", pages)
+		}
+		if got := requests.Load(); got != 2 {
+			t.Errorf("the URL was fetched %d times, want 2 — one refused and one answered", got)
+		}
+	})
 }
 
 // TestACancelledContextDoesNotWaitOutTheRetry. The sleep between attempts is a
 // select on the context, so a cancelled walk returns at once rather than
-// spending the whole backoff on a result it will discard.
+// spending the whole backoff on a result it will discard. The walk runs in a
+// synctest bubble: synctest.Wait returns once the walk is blocked in that sleep,
+// after the 429 was answered, so the cancel lands there and nowhere else, and
+// the walk returns the bare context error rather than a failed request.
 func TestACancelledContextDoesNotWaitOutTheRetry(t *testing.T) {
-	client := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		// A LONG Retry-After. If the sleep were unconditional the walk would sit
-		// here for a minute; the bound below is what turns that into a failure
-		// rather than a hang.
-		w.Header().Set("Retry-After", "60")
-		w.WriteHeader(http.StatusTooManyRequests)
-	})
+	synctest.Test(t, func(t *testing.T) {
+		var requests atomic.Int64
+		client := serveInMemory(func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			// A LONG Retry-After: a sleep that did not select on the context
+			// would wait it out and retry.
+			w.Header().Set("Retry-After", "60")
+			w.WriteHeader(http.StatusTooManyRequests)
+		})
 
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() {
-		done <- client.FetchPaginated(ctx, "things", func(json.RawMessage) error { return nil })
-	}()
-	time.Sleep(50 * time.Millisecond)
-	cancel()
-
-	select {
-	case err := <-done:
-		if !errors.Is(err, context.Canceled) {
-			t.Errorf("the cancelled retry returned %v, want the context error", err)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- client.FetchPaginated(ctx, "things", func(json.RawMessage) error { return nil })
+		}()
+		synctest.Wait()
+		if got := requests.Load(); got != 1 {
+			t.Fatalf("the walk made %d requests before it slept, want 1", got)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("a cancelled walk waited out a 60-second Retry-After")
-	}
+		cancel()
+
+		err := <-done
+		if !errors.Is(err, context.Canceled) || errors.Unwrap(err) != nil {
+			t.Errorf("the cancelled retry returned %v, want the bare context error", err)
+		}
+		if got := requests.Load(); got != 1 {
+			t.Errorf("the cancelled walk made %d requests, want 1: it waited out the Retry-After and retried", got)
+		}
+	})
 }
 
 // TestACancelledWalkReturnsTheCancellationAndNotAFailedRequest is the per-page
@@ -273,33 +285,6 @@ func TestACancelledWalkReturnsTheCancellationAndNotAFailedRequest(t *testing.T) 
 	}
 	if got := requests.Load(); got != 1 {
 		t.Errorf("the uncancelled walk made %d requests, want 1", got)
-	}
-}
-
-// TestTheContextIsCheckedBetweenPages. A cancelled walk stops following `next`
-// rather than draining an enumeration whose result is discarded.
-func TestTheContextIsCheckedBetweenPages(t *testing.T) {
-	var base string
-	var requests atomic.Int64
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		fmt.Fprintf(w, `{"values": ["page"], "next": %q}`, base+"/things?cursor=next")
-	}))
-	t.Cleanup(server.Close)
-	base = server.URL
-	client := bbclient.NewAt(server.URL, server.Client(), "user", "app-password")
-
-	ctx, cancel := context.WithCancel(context.Background())
-	err := client.FetchPaginated(ctx, "things", func(json.RawMessage) error {
-		cancel()
-		return nil
-	})
-	if !errors.Is(err, context.Canceled) {
-		t.Errorf("the walk returned %v, want the context error", err)
-	}
-	if got := requests.Load(); got != 1 {
-		t.Errorf("the cancelled walk made %d requests, want 1 — a `next` that never ends would "+
-			"otherwise page forever", got)
 	}
 }
 

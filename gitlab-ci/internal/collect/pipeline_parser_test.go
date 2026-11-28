@@ -15,17 +15,6 @@ import (
 // would reach it only through a fixture document and would leave the shapes below
 // — the ones a real `.gitlab-ci.yml` in the wild takes — unreached.
 
-func TestADocumentThatIsNotYAMLIsRefused(t *testing.T) {
-	if _, err := parseGitLabCI([]byte("build:\n  script:\n   - echo\n\t- a tab is not YAML\n")); err == nil {
-		t.Fatal("a document that is not YAML parsed cleanly")
-	}
-	// The known positive: a document that IS YAML parses, so the refusal above is
-	// about this input rather than about every input.
-	if _, err := parseGitLabCI([]byte("build:\n  script: echo ok\n")); err != nil {
-		t.Fatalf("a valid document was refused: %v", err)
-	}
-}
-
 func TestOnlyNonReservedTopLevelMappingsAreJobs(t *testing.T) {
 	config, err := parseGitLabCI([]byte(`stages:
   - build
@@ -57,16 +46,6 @@ build:
 	}
 	if len(config.Stages) != 1 {
 		t.Errorf("the parser read %d stages, want 1", len(config.Stages))
-	}
-}
-
-func TestADocumentOfOnlyReservedKeysYieldsNoJobs(t *testing.T) {
-	config, err := parseGitLabCI([]byte("stages:\n  - build\nvariables:\n  FOO: bar\n"))
-	if err != nil {
-		t.Fatalf("parsing: %v", err)
-	}
-	if len(config.Jobs) != 0 {
-		t.Errorf("a document of only reserved keys yielded %d jobs", len(config.Jobs))
 	}
 }
 

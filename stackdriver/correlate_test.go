@@ -3,6 +3,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,43 +68,49 @@ func TestCorrelationIsCrossServiceAndErrorOnly(t *testing.T) {
 	}
 }
 
-// TestAnUnconfirmedPairIsProducedButEmitsNothing is the split between the two
-// halves: the temporal fact is recorded, the edge is not written.
-func TestAnUnconfirmedPairIsProducedButEmitsNothing(t *testing.T) {
-	out := correlationsFor(t, crossServiceErrorEntries(), nil)
-	if len(out) != 1 {
-		t.Fatalf("got %d, want one candidate", len(out))
+// TestAPairIsConfirmedOnlyWhenTheCloudSaysTheResourcesDepend splits the two
+// halves of a correlation over one cross-service error fixture: the temporal
+// fact is always recorded as one candidate, and the edge is written only when
+// the cloud context says the two services' resources depend on each other.
+// With no cloud context, and with a cloud that places both services but carries
+// no dependency between them (the positive row's same-run control), the pair
+// stays unconfirmed and emits nothing.
+func TestAPairIsConfirmedOnlyWhenTheCloudSaysTheResourcesDepend(t *testing.T) {
+	services := map[string]resolvedResource{
+		"api":    {Account: "acct", ID: "res-api"},
+		"worker": {Account: "acct", ID: "res-worker"},
 	}
-	if out[0].StructurallyConfirmed {
-		t.Errorf("a pair was confirmed with no cloud context")
-	}
-	if edges := correlation.MaterializeCorrelations(out); len(edges) != 0 {
-		t.Errorf("an unconfirmed pair emitted %d edges", len(edges))
-	}
-}
-
-// TestAPairIsConfirmedWhenTheCloudSaysTheResourcesDepend is the positive half,
-// with the non-dependent pair as its same-run control.
-func TestAPairIsConfirmedWhenTheCloudSaysTheResourcesDepend(t *testing.T) {
-	cloud := &stubCloud{
-		services: map[string]resolvedResource{
-			"api":    {Account: "acct", ID: "res-api"},
-			"worker": {Account: "acct", ID: "res-worker"},
-		},
-		dependent: map[string]bool{"res-api->res-worker": true},
-	}
-	confirmed := correlationsFor(t, crossServiceErrorEntries(), cloud)
-	if len(confirmed) != 1 || !confirmed[0].StructurallyConfirmed {
-		t.Fatalf("the dependent pair was not confirmed: %+v", confirmed)
-	}
-	if edges := correlation.MaterializeCorrelations(confirmed); len(edges) != 1 {
-		t.Errorf("a confirmed pair emitted %d edges, want 1", len(edges))
-	}
-
-	cloud.dependent = nil
-	unconfirmed := correlationsFor(t, crossServiceErrorEntries(), cloud)
-	if len(unconfirmed) != 1 || unconfirmed[0].StructurallyConfirmed {
-		t.Fatalf("a non-dependent pair was confirmed: %+v", unconfirmed)
+	for _, tc := range []struct {
+		name          string
+		cloud         *stubCloud
+		wantConfirmed bool
+	}{
+		{name: "no cloud context"},
+		{name: "the cloud says the resources depend",
+			cloud:         &stubCloud{services: services, dependent: map[string]bool{"res-api->res-worker": true}},
+			wantConfirmed: true},
+		{name: "the cloud places both and carries no dependency", cloud: &stubCloud{services: services}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cloud cloudContext
+			if tc.cloud != nil {
+				cloud = tc.cloud
+			}
+			out := correlationsFor(t, crossServiceErrorEntries(), cloud)
+			if len(out) != 1 {
+				t.Fatalf("correlationsFor(cross-service errors, %s) = %d results, want one candidate: %+v", tc.name, len(out), out)
+			}
+			if out[0].StructurallyConfirmed != tc.wantConfirmed {
+				t.Fatalf("StructurallyConfirmed = %v, want %v: %+v", out[0].StructurallyConfirmed, tc.wantConfirmed, out)
+			}
+			wantEdges := 0
+			if tc.wantConfirmed {
+				wantEdges = 1
+			}
+			if edges := correlation.MaterializeCorrelations(out); len(edges) != wantEdges {
+				t.Errorf("the pair emitted %d edges, want %d", len(edges), wantEdges)
+			}
+		})
 	}
 }
 
@@ -164,19 +171,42 @@ func TestThisModulesSeverityVocabularyIsTheCommonDetectorsToo(t *testing.T) {
 	}
 }
 
-// TestServiceLabelPairsAreDeduplicatedByKeyAndValue is the reason a fully
-// duplicated EMITTED_BY edge cannot arise: two streams tagged with one service
-// are one service and one pair.
-func TestServiceLabelPairsAreDeduplicatedByKeyAndValue(t *testing.T) {
+// TestServiceLabelPairsAreDeduplicatedAndNeverEmpty: two streams tagged with
+// one service are one service and one pair, which is why a fully duplicated
+// EMITTED_BY edge cannot arise, and an empty-valued service label is not a pair
+// at all, so the cloud graph is never asked about the empty string.
+func TestServiceLabelPairsAreDeduplicatedAndNeverEmpty(t *testing.T) {
 	tracker := newCardinalityTracker(0)
-	streams := []*logStream{
-		newLogStream(labels("service", "api", "pod_name", "a"), tracker),
-		newLogStream(labels("service", "api", "pod_name", "b"), tracker),
-		newLogStream(labels("service", "worker"), tracker),
-	}
-	pairs := serviceLabelPairs(streams)
-	if len(pairs) != 2 {
-		t.Fatalf("serviceLabelPairs(three streams) = %d pairs, want 2: %+v", len(pairs), pairs)
+	for _, tc := range []struct {
+		name     string
+		streams  []*logStream
+		wantKeys []string
+	}{
+		{
+			name: "two streams of one service and one of another",
+			streams: []*logStream{
+				newLogStream(labels("service", "api", "pod_name", "a"), tracker),
+				newLogStream(labels("service", "api", "pod_name", "b"), tracker),
+				newLogStream(labels("service", "worker"), tracker),
+			},
+			wantKeys: []string{"service", "service"},
+		},
+		{
+			name:     "an empty-valued service label beside an app label",
+			streams:  []*logStream{newLogStream(labels("service", "", "app", "web"), tracker)},
+			wantKeys: []string{"app"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pairs := serviceLabelPairs(tc.streams)
+			var keys []string
+			for _, p := range pairs {
+				keys = append(keys, p.key)
+			}
+			if !slices.Equal(keys, tc.wantKeys) {
+				t.Fatalf("serviceLabelPairs(%s) = %+v, want pairs keyed %v", tc.name, pairs, tc.wantKeys)
+			}
+		})
 	}
 }
 
@@ -193,17 +223,6 @@ func TestOnlyServiceIdentifyingKeysAreResolved(t *testing.T) {
 		if isServiceIdentifyingKey(key) {
 			t.Errorf("%s is treated as service-identifying", key)
 		}
-	}
-}
-
-// TestAnEmptyValuedServiceLabelIsNotResolved is the guard against asking the
-// cloud graph about the empty string.
-func TestAnEmptyValuedServiceLabelIsNotResolved(t *testing.T) {
-	tracker := newCardinalityTracker(0)
-	streams := []*logStream{newLogStream(labels("service", "", "app", "web"), tracker)}
-	pairs := serviceLabelPairs(streams)
-	if len(pairs) != 1 || pairs[0].key != "app" {
-		t.Fatalf("serviceLabelPairs(empty service label) = %+v, want only the app pair", pairs)
 	}
 }
 

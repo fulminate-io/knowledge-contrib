@@ -70,6 +70,9 @@ var wantEnvUnixOnly = []string{"SSL_CERT_FILE", "SSL_CERT_DIR"}
 // nothing to resolve through.
 var wantEnvWindowsOnly = []string{"HOMEDRIVE", "HOMEPATH", "USERPROFILE"}
 
+// TestEnvAllowlist_PerTargetOS requires, per target OS, exactly the declared
+// list, sorted and free of duplicates: the shipped example entry is a
+// documented artifact an operator diffs.
 func TestEnvAllowlist_PerTargetOS(t *testing.T) {
 	cases := []struct {
 		goos string
@@ -85,42 +88,15 @@ func TestEnvAllowlist_PerTargetOS(t *testing.T) {
 			// ElementsMatch reds on a missing name AND on an extra one.
 			assert.ElementsMatch(t, tc.want, got,
 				"the declared environment for %s must be exactly this list", tc.goos)
-		})
-	}
-}
-
-// TestEnvAllowlist_DarwinDropsTheTrustRootPair is the case that distinguishes a
-// real target-OS function from one returning a constant list.
-func TestEnvAllowlist_DarwinDropsTheTrustRootPair(t *testing.T) {
-	linux := set(envAllowlist("linux"))
-	darwin := set(envAllowlist("darwin"))
-	windows := set(envAllowlist("windows"))
-
-	for _, name := range wantEnvUnixOnly {
-		assert.True(t, linux[name], "%s is read on linux and must be declared there", name)
-		assert.False(t, darwin[name], "%s has no reader compiled on darwin and must not be declared there", name)
-		assert.False(t, windows[name], "%s has no reader compiled on windows and must not be declared there", name)
-	}
-	for _, name := range wantEnvWindowsOnly {
-		assert.True(t, windows[name], "%s is read on windows and must be declared there", name)
-		assert.False(t, linux[name], "%s is read only on windows and must not be declared on linux", name)
-		assert.False(t, darwin[name], "%s is read only on windows and must not be declared on darwin", name)
-	}
-}
-
-// TestEnvAllowlist_IsSortedAndFreeOfDuplicates keeps the shipped example entry
-// stable: it is a documented artifact an operator diffs.
-func TestEnvAllowlist_IsSortedAndFreeOfDuplicates(t *testing.T) {
-	for _, goos := range []string{"linux", "darwin", "windows"} {
-		got := envAllowlist(goos)
-		seen := make(map[string]bool, len(got))
-		for i, name := range got {
-			assert.False(t, seen[name], "%s: %q is declared twice", goos, name)
-			seen[name] = true
-			if i > 0 {
-				assert.LessOrEqual(t, got[i-1], name, "%s: the list is not sorted at %q", goos, name)
+			seen := make(map[string]bool, len(got))
+			for i, name := range got {
+				assert.False(t, seen[name], "%s: %q is declared twice", tc.goos, name)
+				seen[name] = true
+				if i > 0 {
+					assert.LessOrEqual(t, got[i-1], name, "%s: the list is not sorted at %q", tc.goos, name)
+				}
 			}
-		}
+		})
 	}
 }
 
@@ -130,17 +106,6 @@ func TestEnvAllowlist_IsSortedAndFreeOfDuplicates(t *testing.T) {
 func TestEnvAllowlist_ProductionCallSitePassesRuntimeGOOS(t *testing.T) {
 	assert.Equal(t, envAllowlist(runtime.GOOS), DeclaredEnvironment(),
 		"DeclaredEnvironment is the production call site and must pass runtime.GOOS")
-}
-
-// TestEnvAllowlist_KubernetesExecInfoIsNotAnInput records a measured NON-entry.
-// client-go SETS KUBERNETES_EXEC_INFO on the credential plugin child and never
-// reads it from the environment, so declaring it would hand a child a variable
-// for no reader.
-func TestEnvAllowlist_KubernetesExecInfoIsNotAnInput(t *testing.T) {
-	for _, goos := range []string{"linux", "darwin", "windows"} {
-		assert.False(t, set(envAllowlist(goos))["KUBERNETES_EXEC_INFO"],
-			"%s: KUBERNETES_EXEC_INFO is set by client-go on the plugin child, never read from the environment", goos)
-	}
 }
 
 func concat(lists ...[]string) []string {

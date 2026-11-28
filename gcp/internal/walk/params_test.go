@@ -23,65 +23,71 @@ import (
 // characters, lowercase letters, digits and hyphens, starting with a letter and
 // not ending with a hyphen.
 
-func TestWalkRefusesAMalformedProjectID(t *testing.T) {
+// TestWalkValidatesTheProjectID refuses each malformed id with a message saying
+// what is wrong and quoting the value, so a caller building the id
+// programmatically can see what it actually sent; a blank id is refused saying
+// that no environment variable is read, because an operator whose tooling
+// resolves a project from the environment will otherwise assume this one does
+// too. THE ACCEPTED ROWS ARE THE SAME-RUN CONTROL: without them, a validator
+// that refused everything would pass every refusal. They are real project id
+// shapes, and a walk with no enumerations over one is complete.
+func TestWalkValidatesTheProjectID(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		project string
-		wantIn  string
+		// wantIn is what the refusal must name; empty means the id is accepted.
+		wantIn []string
 	}{
-		{name: "too short", project: "abcde", wantIn: "6 and 30"},
-		{name: "too long", project: strings.Repeat("a", 31), wantIn: "6 and 30"},
-		{name: "leading digit", project: "1project", wantIn: "start with a letter"},
-		{name: "leading hyphen", project: "-project", wantIn: "start with a letter"},
-		{name: "trailing hyphen", project: "project-", wantIn: "end with a hyphen"},
-		{name: "uppercase", project: "MyProject", wantIn: "lowercase"},
-		{name: "underscore", project: "my_project", wantIn: "lowercase"},
-		{name: "dot", project: "my.project", wantIn: "lowercase"},
-		{name: "slash", project: "projects/mine", wantIn: "lowercase"},
-		{name: "space", project: "my project", wantIn: "lowercase"},
-		{name: "a whole resource name", project: "projects/my-project", wantIn: "lowercase"},
+		{name: "empty", project: "", wantIn: []string{"project", "environment variable"}},
+		{name: "blank", project: "   ", wantIn: []string{"project", "environment variable"}},
+		{name: "too_short", project: "abcde", wantIn: []string{"6 and 30"}},
+		{name: "too_long", project: strings.Repeat("a", 31), wantIn: []string{"6 and 30"}},
+		{name: "leading_digit", project: "1project", wantIn: []string{"start with a letter"}},
+		{name: "leading_hyphen", project: "-project", wantIn: []string{"start with a letter"}},
+		{name: "trailing_hyphen", project: "project-", wantIn: []string{"end with a hyphen"}},
+		{name: "leading_uppercase", project: "MyProject", wantIn: []string{"lowercase"}},
+		// An uppercase letter after the first reaches the character check, which
+		// the leading-letter check above never lets MyProject reach.
+		{name: "uppercase_after_the_first_letter", project: "myProject",
+			wantIn: []string{"lowercase letters, digits and hyphens"}},
+		{name: "underscore", project: "my_project", wantIn: []string{"lowercase"}},
+		{name: "dot", project: "my.project", wantIn: []string{"lowercase"}},
+		{name: "slash", project: "projects/mine", wantIn: []string{"lowercase"}},
+		{name: "space", project: "my project", wantIn: []string{"lowercase"}},
+		{name: "a_whole_resource_name", project: "projects/my-project", wantIn: []string{"lowercase"}},
+		{name: "accepted_my-project", project: "my-project"},
+		{name: "accepted_with_digits", project: "proj-a-123456"},
+		{name: "accepted_at_the_6_character_bound", project: "a12345"},
+		{name: "accepted_at_the_30_character_bound", project: strings.Repeat("a", 30)},
+		{name: "accepted_fulminate-services", project: "fulminate-services"},
+		// Surrounding space is trimmed, not refused.
+		{name: "accepted_with_surrounding_space", project: "  my-project  "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := walk.Collector{Enumerations: fixedEnumerations()}.
+			got, err := walk.Collector{Enumerations: fixedEnumerations()}.
 				Walk(t.Context(), "gcp-instance", walk.Params{Project: tc.project},
 					framework.ForeignContext{})
+			if tc.wantIn == nil {
+				if err != nil {
+					t.Fatalf("the well-formed project id %q was refused: %v", tc.project, err)
+				}
+				if !got.Complete.IsComplete() {
+					t.Errorf("%q: a walk with no enumerations should be complete", tc.project)
+				}
+				return
+			}
 			if err == nil {
 				t.Fatalf("the malformed project id %q was walked anyway", tc.project)
 			}
-			if !strings.Contains(err.Error(), tc.wantIn) {
-				t.Errorf("the refusal does not say what is wrong: got %q, want it to mention %q",
-					err, tc.wantIn)
+			for _, want := range tc.wantIn {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the refusal does not say what is wrong: got %q, want it to mention %q",
+						err, want)
+				}
 			}
-			// Every refusal quotes the value, so a caller building the id
-			// programmatically can see what it actually sent.
-			if !strings.Contains(err.Error(), tc.project) && tc.project != "" {
+			if strings.TrimSpace(tc.project) != "" && !strings.Contains(err.Error(), tc.project) {
 				t.Errorf("the refusal does not quote the offending value: %v", err)
 			}
 		})
-	}
-}
-
-// THE SAME-RUN CONTROL. Without it, a validator that refused everything would
-// pass every case above. These are real project id shapes and all must be
-// accepted.
-func TestWalkAcceptsAWellFormedProjectID(t *testing.T) {
-	for _, project := range []string{
-		"my-project",
-		"proj-a-123456",
-		"a12345",
-		strings.Repeat("a", 30),
-		"fulminate-services",
-		"  my-project  ", // surrounding space is trimmed, not refused
-	} {
-		got, err := walk.Collector{Enumerations: fixedEnumerations()}.
-			Walk(t.Context(), "gcp-instance", walk.Params{Project: project},
-				framework.ForeignContext{})
-		if err != nil {
-			t.Errorf("the well-formed project id %q was refused: %v", project, err)
-			continue
-		}
-		if !got.Complete.IsComplete() {
-			t.Errorf("%q: a walk with no enumerations should be complete", project)
-		}
 	}
 }

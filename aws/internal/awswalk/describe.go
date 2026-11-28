@@ -17,10 +17,10 @@ import "github.com/fulminate-io/knowledge-contrib/framework"
 // Describe declares this collector: its suggested behavior, its vocabulary and
 // the environment it reads.
 //
-// THE TWO LLM AXES ARE A SUGGESTION. A cloud-resource graph is worth
-// summarizing and embedding — a resource's own configuration is what an
-// operator searches for — but what is paid for is the operator's decision, and
-// this document is printed by the add rather than applied.
+// THE EMBED AXIS IS A SUGGESTION. A cloud-resource graph is worth embedding — a
+// resource's own configuration is what an operator searches for — but what is
+// paid for is the operator's decision, and this document is printed by the add
+// rather than applied.
 //
 // NO FIELD LISTS ARE DECLARED, and that is this collector's own position rather
 // than an omission: its nodes carry the resource's configuration in content and
@@ -29,9 +29,8 @@ import "github.com/fulminate-io/knowledge-contrib/framework"
 func (c *Collector) Describe() framework.Declaration {
 	return framework.Declaration{
 		Behavior: framework.BehaviorDeclaration{
-			Summarizable: new(true),
-			Embeddable:   new(true),
-			Syncable:     new(true),
+			Embeddable: new(true),
+			Syncable:   new(true),
 		},
 		NodeTypes:   []string{NodeTypeCloudResource},
 		EdgeTypes:   append([]string(nil), AllEdgeTypes...),

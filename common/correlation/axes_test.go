@@ -16,59 +16,113 @@ import (
 //
 // The parity floor is cmd/knowledge/internal/collector/logs at 169fc33a8.
 
-// TestAxisB_AnUnresolvedTemplateStillYieldsAnUnconfirmedCandidate.
+// TestAPairThatCannotConfirmIsStillReturned holds one row per exit of
+// scoreCandidatePair that leaves a resolved-service pair unconfirmed: an
+// unresolved side, an oracle that declines, and a nil oracle with and without a
+// resolver. In every one the pair is RETURNED unconfirmed rather than dropped.
 //
-// AXIS (b), CANDIDATE ADMISSION. pipeline_correlation.go:267-271 returns the
-// pair UNCONFIRMED when either template's resource is absent; admission at
-// :213-241 keys on service resolution only, never on resource resolution. The
-// k8s-logs rebuild drops the pair entirely, which is the divergence this arm
-// exists to keep out of the common detector: dropping it loses the candidate a
-// summary would report, and it makes "no dependency declared" indistinguishable
-// from "no resource resolved".
-func TestAxisB_AnUnresolvedTemplateStillYieldsAnUnconfirmedCandidate(t *testing.T) {
+// AXIS (b), CANDIDATE ADMISSION, is the first row. pipeline_correlation.go:267-271
+// returns the pair UNCONFIRMED when either template's resource is absent;
+// admission at :213-241 keys on service resolution only, never on resource
+// resolution. The k8s-logs rebuild drops the pair entirely, which is the
+// divergence this row exists to keep out of the common detector: dropping it
+// loses the candidate a summary would report, and it makes "no dependency
+// declared" indistinguishable from "no resource resolved". The other three rows
+// keep the parity target's arm names.
+//
+// A NIL ORACLE AND A NIL RESOLVER ARE MEANINGFUL INPUTS, not bad ones: they are
+// the collect that carried no declared cloud context. The resolved_nil_oracle
+// row is the only input that reaches the oracle guard with both resources
+// resolved, so a detector that called through a nil interface panics there.
+func TestAPairThatCannotConfirmIsStillReturned(t *testing.T) {
 	base := time.Date(2026, 4, 13, 14, 0, 0, 0, time.UTC)
-	api, db := streamFor("api"), streamFor("db")
-	apiTmpl := templateAt("tpl-api", SeverityError, base, 5*time.Minute)
-	dbTmpl := templateAt("tpl-db", SeverityError, base.Add(time.Minute), 5*time.Minute)
 
-	// Only api resolves. db is a service the declared block never named.
-	oracle := newOracle([2]string{"arn:api", "arn:db"})
-	results, err := FindCorrelations(Input{
-		Templates: []*Template{apiTmpl, dbTmpl},
-		Chunks:    []*Chunk{chunkFor(api, apiTmpl), chunkFor(db, dbTmpl)},
-		Streams:   []*Stream{api, db},
-		ProxyMap:  map[string]string{"api": "acct:arn:api"},
-		Resolver:  newResolver(map[string]string{"api": "arn:api"}),
-		Oracle:    oracle,
-	})
-	if err != nil {
-		t.Fatalf("FindCorrelations: %v", err)
-	}
-	if len(results) != 1 {
-		t.Fatalf("the pair must survive as a candidate, got %d results: %+v", len(results), results)
-	}
-	if results[0].StructurallyConfirmed {
-		t.Errorf("an unresolved template cannot be confirmed: %+v", results[0])
-	}
-	// AND THE ORACLE IS NEVER ASKED, because there is no second resource to ask
-	// about. Without this the arm would pass on a detector that asked about a
-	// zero-valued resource.
-	if oracle.calls() != 0 {
-		t.Errorf("the oracle was asked about an unresolved pair: %+v", oracle.seen)
+	for _, row := range []struct {
+		name     string
+		other    string
+		resolver *recordingResolver
+		oracle   *recordingOracle
+		// wantOracleCalls is how many pairs the oracle is asked about; it is
+		// checked only when the row carries an oracle.
+		wantOracleCalls int
+	}{{
+		// Only api resolves. db is a service the declared block never named, so
+		// there is no second resource to ask the oracle about.
+		name:            "axis_b_an_unresolved_template",
+		other:           "db",
+		resolver:        newResolver(map[string]string{"api": "arn:api"}),
+		oracle:          newOracle([2]string{"arn:api", "arn:db"}),
+		wantOracleCalls: 0,
+	}, {
+		// The oracle knows api↔db, and nothing about api↔worker.
+		name:            "WithOracle_Unconfirmed",
+		other:           "worker",
+		resolver:        newResolver(map[string]string{"api": "arn:api", "worker": "arn:worker"}),
+		oracle:          newOracle([2]string{"arn:api", "arn:db"}),
+		wantOracleCalls: 1,
+	}, {
+		name:  "NilOracle",
+		other: "db",
+	}, {
+		name:     "NilOracle_resolved",
+		other:    "db",
+		resolver: newResolver(map[string]string{"api": "arn:api", "db": "arn:db"}),
+	}} {
+		t.Run(row.name, func(t *testing.T) {
+			api, other := streamFor("api"), streamFor(row.other)
+			apiTmpl := templateAt("tpl-api", SeverityError, base, 5*time.Minute)
+			otherTmpl := templateAt("tpl-"+row.other, SeverityError, base.Add(time.Minute), 5*time.Minute)
+			in := Input{
+				Templates: []*Template{apiTmpl, otherTmpl},
+				Chunks:    []*Chunk{chunkFor(api, apiTmpl), chunkFor(other, otherTmpl)},
+				Streams:   []*Stream{api, other},
+				ProxyMap:  map[string]string{"api": "acct:arn:api", row.other: "acct:arn:" + row.other},
+			}
+			if row.resolver != nil {
+				in.Resolver = row.resolver
+			}
+			if row.oracle != nil {
+				in.Oracle = row.oracle
+			}
+			results, err := FindCorrelations(in)
+			if err != nil {
+				t.Fatalf("FindCorrelations: %v", err)
+			}
+			if len(results) != 1 {
+				t.Fatalf("the pair must survive as a candidate, got %d results: %+v", len(results), results)
+			}
+			if results[0].StructurallyConfirmed {
+				t.Errorf("a pair that cannot confirm was confirmed: %+v", results[0])
+			}
+			// AND THE ORACLE IS ASKED ONLY ABOUT A RESOLVED PAIR. Without this the
+			// axis (b) row would pass on a detector that asked about a zero-valued
+			// resource.
+			if row.oracle != nil && row.oracle.calls() != row.wantOracleCalls {
+				t.Errorf("the oracle was asked %d time(s), want %d: %+v",
+					row.oracle.calls(), row.wantOracleCalls, row.oracle.seen)
+			}
+		})
 	}
 }
 
-// TestAxisC_AHighCardinalityServiceLabelYieldsAnEmptyResourceSide.
+// TestTheEvidenceResourcesComeFromTheProxyMapAlone runs one resolving, declared
+// pair over two proxy maps and checks the result's resource labels and the
+// emitted evidence. Both rows are needed: the api-only row alone passes a
+// detector that never fills ResourceB, and the both-entries row alone passes one
+// that renders the resolved resource instead of the proxy entry, because the two
+// agree there.
 //
-// AXIS (c), THE SOURCE OF THE EVIDENCE RESOURCE LABELS. The built-in fills
-// ResourceA/ResourceB from the proxy map (pipeline_correlation.go:260-261),
-// which is built from the LOW-CARDINALITY labels (pipeline.go:222-225 over
-// pipeline_proxy.go:70-93), while the service name itself comes from the FULL
-// label set (:182-196). So a service whose label was classified high-cardinality
-// resolves, confirms, and renders an EMPTY resources side. That is the parity
-// behaviour. The k8s-logs rebuild always renders the confirming resource, which
-// cannot produce this and is the divergence being corrected.
-func TestAxisC_AHighCardinalityServiceLabelYieldsAnEmptyResourceSide(t *testing.T) {
+// AXIS (c), THE SOURCE OF THE EVIDENCE RESOURCE LABELS, is the api-only row. The
+// built-in fills ResourceA/ResourceB from the proxy map
+// (pipeline_correlation.go:260-261), which is built from the LOW-CARDINALITY
+// labels (pipeline.go:222-225 over pipeline_proxy.go:70-93), while the service
+// name itself comes from the FULL label set (:182-196). So a service whose label
+// was classified high-cardinality resolves, confirms, and renders an EMPTY
+// resources side. That is the parity behaviour. The k8s-logs rebuild always
+// renders the confirming resource, which cannot produce this and is the
+// divergence being corrected. The both-entries row keeps the parity target's
+// WithOracle_Confirmed name.
+func TestTheEvidenceResourcesComeFromTheProxyMapAlone(t *testing.T) {
 	base := time.Date(2026, 4, 13, 14, 0, 0, 0, time.UTC)
 	api, db := streamFor("api"), streamFor("db")
 	// IDENTICAL RANGES, so the co-occurrence score is exactly 1 and the evidence
@@ -77,37 +131,67 @@ func TestAxisC_AHighCardinalityServiceLabelYieldsAnEmptyResourceSide(t *testing.
 	apiTmpl := templateAt("tpl-api", SeverityError, base, 5*time.Minute)
 	dbTmpl := templateAt("tpl-db", SeverityError, base, 5*time.Minute)
 
-	// The proxy map names api only: db's service label was high-cardinality, so
-	// no proxy entry was built for it — but it still RESOLVES and still confirms.
-	results, err := FindCorrelations(Input{
-		Templates: []*Template{apiTmpl, dbTmpl},
-		Chunks:    []*Chunk{chunkFor(api, apiTmpl), chunkFor(db, dbTmpl)},
-		Streams:   []*Stream{api, db},
-		ProxyMap:  map[string]string{"api": "acct:arn:api"},
-		Resolver:  newResolver(map[string]string{"api": "arn:api", "db": "arn:db"}),
-		Oracle:    newOracle([2]string{"arn:api", "arn:db"}),
-	})
-	if err != nil {
-		t.Fatalf("FindCorrelations: %v", err)
-	}
-	if len(results) != 1 {
-		t.Fatalf("expected 1 correlation, got %d", len(results))
-	}
-	r := results[0]
-	if !r.StructurallyConfirmed {
-		t.Fatalf("the pair resolves and is declared, so it confirms: %+v", r)
-	}
-	if r.ResourceA != "acct:arn:api" || r.ResourceB != "" {
-		t.Errorf("resources must come from the proxy map alone: %+v", r)
-	}
-	// AND THE EMITTED EVIDENCE CARRIES THE EMPTY SIDE, which is what a consumer
-	// reads. The expectation is a literal, not a value read back.
-	edges := MaterializeCorrelations(results)
-	if len(edges) != 1 {
-		t.Fatalf("expected 1 edge, got %d", len(edges))
-	}
-	if want := "services=api,db resources=acct:arn:api, score=1.000"; edges[0].Evidence != want {
-		t.Errorf("Evidence = %q, want %q", edges[0].Evidence, want)
+	for _, row := range []struct {
+		name         string
+		proxyMap     map[string]string
+		wantA, wantB string
+		wantEvidence string
+	}{{
+		name:         "WithOracle_Confirmed",
+		proxyMap:     map[string]string{"api": "acct:arn:api", "db": "acct:arn:db"},
+		wantA:        "acct:arn:api",
+		wantB:        "acct:arn:db",
+		wantEvidence: "services=api,db resources=acct:arn:api,acct:arn:db score=1.000",
+	}, {
+		// The proxy map names api only: db's service label was high-cardinality,
+		// so no proxy entry was built for it — but it still RESOLVES and still
+		// confirms.
+		name:         "axis_c_a_high_cardinality_service_label",
+		proxyMap:     map[string]string{"api": "acct:arn:api"},
+		wantA:        "acct:arn:api",
+		wantB:        "",
+		wantEvidence: "services=api,db resources=acct:arn:api, score=1.000",
+	}} {
+		t.Run(row.name, func(t *testing.T) {
+			oracle := newOracle([2]string{"arn:api", "arn:db"})
+			results, err := FindCorrelations(Input{
+				Templates: []*Template{apiTmpl, dbTmpl},
+				Chunks:    []*Chunk{chunkFor(api, apiTmpl), chunkFor(db, dbTmpl)},
+				Streams:   []*Stream{api, db},
+				ProxyMap:  row.proxyMap,
+				Resolver:  newResolver(map[string]string{"api": "arn:api", "db": "arn:db"}),
+				Oracle:    oracle,
+			})
+			if err != nil {
+				t.Fatalf("FindCorrelations: %v", err)
+			}
+			if len(results) != 1 {
+				t.Fatalf("expected 1 correlation, got %d", len(results))
+			}
+			r := results[0]
+			if !r.StructurallyConfirmed {
+				t.Fatalf("the pair resolves and is declared, so it confirms: %+v", r)
+			}
+			if r.ServiceA == r.ServiceB {
+				t.Errorf("expected a cross-service correlation, got %s and %s", r.ServiceA, r.ServiceB)
+			}
+			if oracle.calls() == 0 {
+				t.Error("expected HasDependency to be invoked")
+			}
+			if r.ResourceA != row.wantA || r.ResourceB != row.wantB {
+				t.Errorf("resources must come from the proxy map alone: %+v, want %q and %q",
+					r, row.wantA, row.wantB)
+			}
+			// AND THE EMITTED EVIDENCE CARRIES THE PROXY ENTRIES, which is what a
+			// consumer reads. The expectation is a literal, not a value read back.
+			edges := MaterializeCorrelations(results)
+			if len(edges) != 1 {
+				t.Fatalf("expected 1 edge, got %d", len(edges))
+			}
+			if edges[0].Evidence != row.wantEvidence {
+				t.Errorf("Evidence = %q, want %q", edges[0].Evidence, row.wantEvidence)
+			}
+		})
 	}
 }
 

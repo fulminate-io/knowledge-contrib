@@ -4,6 +4,7 @@ package k8slogs
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"testing"
 
@@ -34,6 +35,11 @@ import (
 // dropped key from a key nobody declared.
 var correlationMetadataKeys = []string{"namespace", "cluster_name", "resource_type", "region", "provider"}
 
+// correlatedFamilies is every graph family this collector correlates against,
+// sorted. It is written here rather than read from the declaration, so a family
+// added to or dropped from the declaration reds the rows that compare against it.
+var correlatedFamilies = []string{"aws", "azure", "gcp", "k8s"}
+
 // TestDescribedForeignContext_CarriesTheWholeCorrelationSlicePerFamily is row
 // 29a's assertion (a): every declared family selects EVERY node type, carries
 // the node fields the edge read pivots on, the five metadata keys the
@@ -43,7 +49,7 @@ func TestDescribedForeignContext_CarriesTheWholeCorrelationSlicePerFamily(t *tes
 	if len(declared) == 0 {
 		t.Fatal("this collector declares no foreign-graph context at all; every row below would pass vacuously")
 	}
-	for _, family := range []string{"aws", "azure", "gcp", "k8s"} {
+	for _, family := range correlatedFamilies {
 		decl, present := declared[family]
 		if !present {
 			t.Errorf("the rendered declaration names no %q family; this collector correlates against it", family)
@@ -110,11 +116,11 @@ func TestDescribedForeignContext_RendersTheEntrysOwnShape(t *testing.T) {
 			t.Errorf("family %q renders all_node_types=%v", family, arm["all_node_types"])
 		}
 	}
-	// EVERY FAMILY THIS COLLECTOR DECLARES IS IN THE DOCUMENT, which is what
-	// makes the per-family rows above a census rather than a spot check.
-	if len(doc) != len(cloudProviderFamilies()) {
-		t.Errorf("the rendered document carries %d families and this collector declares %d",
-			len(doc), len(cloudProviderFamilies()))
+	// THE DOCUMENT CARRIES EXACTLY THE FAMILIES THIS COLLECTOR CORRELATES
+	// AGAINST, which is what makes the per-family rows above a census rather
+	// than a spot check.
+	if got := slices.Sorted(maps.Keys(doc)); !slices.Equal(got, correlatedFamilies) {
+		t.Errorf("the rendered document carries the families %v, want %v", got, correlatedFamilies)
 	}
 }
 

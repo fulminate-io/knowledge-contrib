@@ -5,6 +5,7 @@ package collect_test
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -128,129 +129,156 @@ func checkPresentAndDangling(
 }
 
 // TestTheTagEdgesResolveToOneNodePerDistinctTag is the first deviation from the
-// source provider, and it carries the four arms the distinctness rule has.
+// source provider: one table over the runners enumeration, each row editing the
+// runners' tag lists and asserting which RunnerTag nodes the walk minted.
+//
+// THE UNMODIFIED ROW carries the four arms the distinctness rule has: the distinct
+// set of tag ids, three edges from a runner carrying three tags, the shared tag
+// reached by both runners at two scopes and minted twice before the builder, and
+// one built node for it with both edges into it. THE NO-TAGS ROW is the empty arm.
+// THE UNNAMED-TAG ROW pins the one value the tag reader drops: a node keyed on an
+// empty name would be one node standing for every unnamed tag in the group.
 func TestTheTagEdgesResolveToOneNodePerDistinctTag(t *testing.T) {
-	got := runOne(t, fixtureAPI(), "gitlab-runners")
+	for _, arm := range []struct {
+		name        string
+		edit        func(api *fakeAPI)
+		mint        []string
+		exactly     bool
+		mustNotMint []string
+		check       func(t *testing.T, got glgraph.Result, minted map[string]int)
+	}{
+		{
+			name: "unmodified",
+			edit: func(*fakeAPI) {},
+			mint: []string{
+				"gitlab:acme/RunnerTag/arm64",
+				"gitlab:acme/RunnerTag/docker",
+				"gitlab:acme/RunnerTag/linux",
+				"gitlab:acme/RunnerTag/shared",
+			},
+			exactly: true,
+			check: func(t *testing.T, got glgraph.Result, minted map[string]int) {
+				// ARM 2: a runner carrying THREE tags produces three nodes and three edges.
+				const groupRunner = "gitlab:acme/Runner/1"
+				edgesFromGroupRunner := 0
+				for _, rel := range got.Relations {
+					if rel.FromID == groupRunner && rel.Type == glgraph.EdgeHasLabel {
+						edgesFromGroupRunner++
+					}
+				}
+				if edgesFromGroupRunner != 3 {
+					t.Errorf("the group runner carries 3 tags and produced %d HAS_LABEL edges",
+						edgesFromGroupRunner)
+				}
 
-	// ARM 1: the distinct SET of tag ids. Counted over the resource list rather
-	// than over a set, because a set deduplicates the very thing this row asserts.
-	minted := map[string]int{}
-	for _, res := range got.Resources {
-		if res.ResourceType == glgraph.ResourceTypeRunnerTag {
-			minted[res.ID]++
-		}
-	}
-	distinct := make([]string, 0, len(minted))
-	for id := range minted {
-		distinct = append(distinct, id)
-	}
-	slices.Sort(distinct)
-	want := []string{
-		"gitlab:acme/RunnerTag/arm64",
-		"gitlab:acme/RunnerTag/docker",
-		"gitlab:acme/RunnerTag/linux",
-		"gitlab:acme/RunnerTag/shared",
-	}
-	if !slices.Equal(distinct, want) {
-		t.Errorf("the walk minted the tag nodes %v, want exactly %v", distinct, want)
-	}
+				// ARM 3: the shared tag is reached by BOTH runners, at two different scopes.
+				// That is what proves the id carries no project — a per-runner or per-project
+				// tag id would produce two nodes here and this would pass while the graph
+				// carried a tag node per runner.
+				const shared = "gitlab:acme/RunnerTag/docker"
+				for _, runner := range []string{"gitlab:acme/Runner/1", "gitlab:acme/Runner/2"} {
+					if !hasRelation(got, runner, shared, glgraph.EdgeHasLabel) {
+						t.Errorf("no HAS_LABEL edge from %q to %q", runner, shared)
+					}
+				}
+				if minted[shared] != 2 {
+					t.Errorf("the shared tag was minted %d time(s) before the builder deduplicates; two "+
+						"runners carry it, so the raw walk mints it twice and the builder is what keeps one",
+						minted[shared])
+				}
 
-	// ARM 2: a runner carrying THREE tags produces three nodes and three edges.
-	const groupRunner = "gitlab:acme/Runner/1"
-	edgesFromGroupRunner := 0
-	for _, rel := range got.Relations {
-		if rel.FromID == groupRunner && rel.Type == glgraph.EdgeHasLabel {
-			edgesFromGroupRunner++
-		}
-	}
-	if edgesFromGroupRunner != 3 {
-		t.Errorf("the group runner carries 3 tags and produced %d HAS_LABEL edges",
-			edgesFromGroupRunner)
-	}
+				// ARM 4: after the builder deduplicates, ONE node stands for the shared tag
+				// and BOTH edges into it survive.
+				nodes, edges, err := glgraph.Build(got)
+				if err != nil {
+					t.Errorf("building the fixture walk: %v", err)
+					return
+				}
+				built := 0
+				for _, node := range nodes {
+					if node.ID == shared {
+						built++
+					}
+				}
+				if built != 1 {
+					t.Errorf("the built graph carries %d nodes with the id %q, want exactly 1", built, shared)
+				}
+				into := 0
+				for _, edge := range edges {
+					if edge.ToID == shared && edge.Type == glgraph.EdgeHasLabel {
+						into++
+					}
+				}
+				if into != 2 {
+					t.Errorf("the built graph carries %d HAS_LABEL edges into %q, want 2 — one per runner "+
+						"carrying it", into, shared)
+				}
+			},
+		},
+		{
+			name: "no-tags",
+			edit: func(api *fakeAPI) {
+				for id, details := range api.runnerDetails {
+					details.TagList = nil
+					api.runnerDetails[id] = details
+				}
+			},
+			exactly: true,
+			check: func(t *testing.T, got glgraph.Result, _ map[string]int) {
+				for _, rel := range got.Relations {
+					if rel.Type == glgraph.EdgeHasLabel {
+						t.Errorf("a walk whose runners carry no tags emitted %s -> %s", rel.FromID, rel.ToID)
+					}
+				}
+				// The known positive: the runners themselves were still enumerated,
+				// so this is a walk that found runners and no tags rather than one
+				// that found nothing.
+				if countByType(got, glgraph.ResourceTypeRunner) == 0 {
+					t.Error("the walk emitted no runners either; the absence above means nothing")
+				}
+			},
+		},
+		{
+			name: "unnamed-tag",
+			edit: func(api *fakeAPI) {
+				api.runnerDetails[1].TagList = []string{"", "kept"}
+			},
+			// The named tag beside it is the known positive that the absence is
+			// measuring the empty name.
+			mint:        []string{"gitlab:acme/RunnerTag/kept"},
+			mustNotMint: []string{"gitlab:acme/RunnerTag/"},
+		},
+	} {
+		t.Run(arm.name, func(t *testing.T) {
+			api := fixtureAPI()
+			arm.edit(api)
+			got := runOne(t, api, "gitlab-runners")
 
-	// ARM 3: the shared tag is reached by BOTH runners, at two different scopes.
-	// That is what proves the id carries no project — a per-runner or per-project
-	// tag id would produce two nodes here and this would pass while the graph
-	// carried a tag node per runner.
-	const shared = "gitlab:acme/RunnerTag/docker"
-	for _, runner := range []string{"gitlab:acme/Runner/1", "gitlab:acme/Runner/2"} {
-		if !hasRelation(got, runner, shared, glgraph.EdgeHasLabel) {
-			t.Errorf("no HAS_LABEL edge from %q to %q", runner, shared)
-		}
-	}
-	if minted[shared] != 2 {
-		t.Errorf("the shared tag was minted %d time(s) before the builder deduplicates; two "+
-			"runners carry it, so the raw walk mints it twice and the builder is what keeps one",
-			minted[shared])
-	}
-
-	// ARM 4: after the builder deduplicates, ONE node stands for the shared tag
-	// and BOTH edges into it survive.
-	nodes, edges, err := glgraph.Build(got)
-	if err != nil {
-		t.Fatalf("building the fixture walk: %v", err)
-	}
-	built := 0
-	for _, node := range nodes {
-		if node.ID == shared {
-			built++
-		}
-	}
-	if built != 1 {
-		t.Errorf("the built graph carries %d nodes with the id %q, want exactly 1", built, shared)
-	}
-	into := 0
-	for _, edge := range edges {
-		if edge.ToID == shared && edge.Type == glgraph.EdgeHasLabel {
-			into++
-		}
-	}
-	if into != 2 {
-		t.Errorf("the built graph carries %d HAS_LABEL edges into %q, want 2 — one per runner "+
-			"carrying it", into, shared)
-	}
-}
-
-// TestARunnerWithNoTagsMintsNothing is the empty arm of the same rule.
-func TestARunnerWithNoTagsMintsNothing(t *testing.T) {
-	api := fixtureAPI()
-	for id, details := range api.runnerDetails {
-		details.TagList = nil
-		api.runnerDetails[id] = details
-	}
-
-	got := runOne(t, api, "gitlab-runners")
-	for _, res := range got.Resources {
-		if res.ResourceType == glgraph.ResourceTypeRunnerTag {
-			t.Errorf("a walk whose runners carry no tags minted the tag node %q", res.ID)
-		}
-	}
-	for _, rel := range got.Relations {
-		if rel.Type == glgraph.EdgeHasLabel {
-			t.Errorf("a walk whose runners carry no tags emitted %s -> %s", rel.FromID, rel.ToID)
-		}
-	}
-	// The known positive: the runners themselves were still enumerated, so this is
-	// a walk that found runners and no tags rather than one that found nothing.
-	if countByType(got, glgraph.ResourceTypeRunner) == 0 {
-		t.Fatal("the walk emitted no runners either; the absence above means nothing")
-	}
-}
-
-// TestARunnerTagWithNoNameMintsNothing pins the one value the tag reader drops. A
-// node keyed on an empty name would be one node standing for every unnamed tag in
-// the group.
-func TestARunnerTagWithNoNameMintsNothing(t *testing.T) {
-	api := fixtureAPI()
-	api.runnerDetails[1].TagList = []string{"", "kept"}
-
-	got := runOne(t, api, "gitlab-runners")
-	ids := resourceIDs(got)
-	if _, minted := ids["gitlab:acme/RunnerTag/"]; minted {
-		t.Error("a tag with no name minted a node keyed on the empty name")
-	}
-	if _, minted := ids["gitlab:acme/RunnerTag/kept"]; !minted {
-		t.Error("the named tag beside it was dropped too; the assertion above is not measuring " +
-			"the empty name")
+			// Counted over the resource list rather than over a set, because a set
+			// deduplicates the very thing the unmodified row asserts.
+			minted := map[string]int{}
+			for _, res := range got.Resources {
+				if res.ResourceType == glgraph.ResourceTypeRunnerTag {
+					minted[res.ID]++
+				}
+			}
+			distinct := slices.Sorted(maps.Keys(minted))
+			if arm.exactly && !slices.Equal(distinct, arm.mint) {
+				t.Errorf("the walk minted the tag nodes %v, want exactly %v", distinct, arm.mint)
+			}
+			for _, want := range arm.mint {
+				if minted[want] == 0 {
+					t.Errorf("the walk did not mint the tag node %q; it minted %v", want, distinct)
+				}
+			}
+			for _, banned := range arm.mustNotMint {
+				if minted[banned] != 0 {
+					t.Errorf("the walk minted the tag node %q", banned)
+				}
+			}
+			if arm.check != nil {
+				arm.check(t, got, minted)
+			}
+		})
 	}
 }

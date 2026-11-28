@@ -20,9 +20,8 @@ import (
 func (c *Collector) Describe() framework.Declaration {
 	return framework.Declaration{
 		Behavior: framework.BehaviorDeclaration{
-			Summarizable: new(true),
-			Embeddable:   new(true),
-			Syncable:     new(true),
+			Embeddable: new(true),
+			Syncable:   new(true),
 		},
 		NodeTypes: []string{
 			logpipe.NodeLogTemplate, logpipe.NodeLogStream, logpipe.NodeLogChunk,

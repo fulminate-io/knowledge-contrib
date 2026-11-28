@@ -109,66 +109,51 @@ func keysOf(m map[string]any) []string {
 	return out
 }
 
-// TestTheAdvertisedParamsDeclareTheAddress is the address half of the ticket's
-// three named inputs.
-func TestTheAdvertisedParamsDeclareTheAddress(t *testing.T) {
+// TestTheAdvertisedParamsDeclareEveryInput reads the advertised params object
+// once and checks each property: the ticket's three named inputs (the address,
+// the LogQL selector and both bounds of the time window) by type and whether
+// they are required, and every remaining filter by carrying a type, so a field
+// silently dropped from the inference is a failure rather than a parameter an
+// operator sets and finds ignored. The selector is deliberately OPTIONAL: an
+// empty selector falls back to the structured fields and then to every
+// namespaced stream.
+func TestTheAdvertisedParamsDeclareEveryInput(t *testing.T) {
 	params := advertisedParams(t)
-	prop := paramProperty(t, params, "address")
-	if prop["type"] != "string" {
-		t.Fatalf("address is typed %v, want string", prop["type"])
-	}
-	if !requiredParams(t, params)["address"] {
-		t.Fatalf("address is not required; the required list is %v", params["required"])
-	}
-	if desc, _ := prop["description"].(string); desc == "" {
-		t.Fatal("address carries no description; the description is what an operator reads in a tool listing")
-	}
-}
-
-// TestTheAdvertisedParamsDeclareTheSelector is the LogQL-selector half.
-func TestTheAdvertisedParamsDeclareTheSelector(t *testing.T) {
-	params := advertisedParams(t)
-	prop := paramProperty(t, params, "selector")
-	if prop["type"] != "string" {
-		t.Fatalf("selector is typed %v, want string", prop["type"])
-	}
-	// It is deliberately OPTIONAL: an empty selector falls back to the
-	// structured fields and then to every namespaced stream, which is the
-	// behavior the built-in adapter has.
-	if requiredParams(t, params)["selector"] {
-		t.Fatal("selector is required; an empty selector has a defined meaning, so it must be optional")
-	}
-}
-
-// TestTheAdvertisedParamsDeclareBothTimeWindowBounds is the time-range half.
-// It asserts BOTH bounds: a row that checked one would leave the other to the
-// inference this whole file exists to distrust.
-func TestTheAdvertisedParamsDeclareBothTimeWindowBounds(t *testing.T) {
-	params := advertisedParams(t)
-	required := requiredParams(t, params)
-	for _, name := range []string{"start", "end"} {
-		prop := paramProperty(t, params, name)
-		if prop["type"] != "string" {
-			t.Fatalf("%s is typed %v, want string", name, prop["type"])
-		}
-		if !required[name] {
-			t.Fatalf("%s is not required; the required list is %v", name, params["required"])
-		}
-	}
-}
-
-// TestTheAdvertisedParamsDeclareEveryFilter covers the remaining properties, so
-// a field silently dropped from the inference is a failure rather than a
-// parameter an operator sets and finds ignored.
-func TestTheAdvertisedParamsDeclareEveryFilter(t *testing.T) {
-	params := advertisedParams(t)
-	for _, name := range []string{"source", "field_filters", "text_filter", "severity_min", "raw_query"} {
-		prop := paramProperty(t, params, name)
-		if prop["type"] == nil {
-			t.Fatalf("%s carries no type", name)
-		}
-	}
 	if params["type"] != "object" {
 		t.Fatalf("the params schema is typed %v, want object", params["type"])
+	}
+	required := requiredParams(t, params)
+	for _, row := range []struct {
+		name      string
+		wantType  string // "" means any type, but one must be declared
+		required  string // "yes", "no", or "" when either is right
+		described bool
+	}{
+		{name: "address", wantType: "string", required: "yes", described: true},
+		{name: "selector", wantType: "string", required: "no"},
+		{name: "start", wantType: "string", required: "yes"},
+		{name: "end", wantType: "string", required: "yes"},
+		{name: "source"},
+		{name: "field_filters"},
+		{name: "text_filter"},
+		{name: "severity_min"},
+		{name: "raw_query"},
+	} {
+		prop := paramProperty(t, params, row.name)
+		switch {
+		case prop["type"] == nil:
+			t.Errorf("%s carries no type", row.name)
+		case row.wantType != "" && prop["type"] != row.wantType:
+			t.Errorf("%s is typed %v, want %s", row.name, prop["type"], row.wantType)
+		}
+		switch {
+		case row.required == "yes" && !required[row.name]:
+			t.Errorf("%s is not required; the required list is %v", row.name, params["required"])
+		case row.required == "no" && required[row.name]:
+			t.Errorf("%s is required; an empty %s has a defined meaning, so it must be optional", row.name, row.name)
+		}
+		if desc, _ := prop["description"].(string); row.described && desc == "" {
+			t.Errorf("%s carries no description; the description is what an operator reads in a tool listing", row.name)
+		}
 	}
 }

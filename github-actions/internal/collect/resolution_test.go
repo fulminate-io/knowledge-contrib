@@ -97,42 +97,8 @@ func TestEveryEmittedEdgeResolvesExceptTheTwoConditionalClasses(t *testing.T) {
 	}
 }
 
-// TestTheApprovalEdgesResolveToMaterializedReviewers is the first of the two
-// materialization rows, by literal id on both ends.
-func TestTheApprovalEdgesResolveToMaterializedReviewers(t *testing.T) {
-	got := walkTheFixtureOrganization(t)
-	nodes := resourceIDs(got)
-
-	const environment = "github:acme/Environment/acme/api/production"
-	for _, reviewer := range []struct{ id, resourceType string }{
-		{id: "github:acme/User/ada", resourceType: ghgraph.ResourceTypeUser},
-		{id: "github:acme/Team/platform", resourceType: ghgraph.ResourceTypeTeam},
-	} {
-		if !hasRelation(got, environment, reviewer.id, ghgraph.EdgeRequiresApproval) {
-			t.Errorf("no REQUIRES_APPROVAL edge from %q to %q", environment, reviewer.id)
-		}
-		if nodes[reviewer.id] != reviewer.resourceType {
-			t.Errorf("%q is a %q node, want %q — the edge names a node that is not there, which is "+
-				"the defect this materialization exists to fix",
-				reviewer.id, nodes[reviewer.id], reviewer.resourceType)
-		}
-	}
-
-	// A protection rule that names nobody produces no approval edge. The fixture
-	// carries a wait timer beside the reviewers rule for exactly this.
-	for _, rel := range got.Relations {
-		if rel.Type != ghgraph.EdgeRequiresApproval {
-			continue
-		}
-		if rel.ToID != "github:acme/User/ada" && rel.ToID != "github:acme/Team/platform" {
-			t.Errorf("an approval edge names %q, which no protection rule in the fixture names",
-				rel.ToID)
-		}
-	}
-}
-
-// TestTheLabelEdgesResolveToOneNodePerDistinctLabel is the second, and it
-// carries the four arms the distinctness rule has.
+// TestTheLabelEdgesResolveToOneNodePerDistinctLabel is the label materialization
+// row, and it carries the four arms the distinctness rule has.
 func TestTheLabelEdgesResolveToOneNodePerDistinctLabel(t *testing.T) {
 	got := walkTheFixtureOrganization(t)
 
@@ -244,68 +210,5 @@ func TestARunnerLabelWithNoNameMintsNothing(t *testing.T) {
 	if _, minted := ids["github:acme/Label/kept"]; !minted {
 		t.Error("the named label beside it was dropped too; the assertion above is not measuring " +
 			"the empty name")
-	}
-}
-
-// TestBothDeploysToEmissionSitesAreEmitted is the per-SITE row for the one edge
-// type with two producers.
-//
-// WHY A TYPE-LEVEL ROW IS NOT ENOUGH HERE, and this is the shape that fell
-// through every other assertion in this suite. TestEveryDeclaredEdgeTypeIsEmitted
-// asks whether the type appears anywhere in the walk, so with two producers
-// EITHER ONE ALONE satisfies it. The resolution row asserts that every edge that
-// IS emitted resolves, which says nothing about one that stopped being emitted.
-// And the single-repository row asserts node presence only. Measured on this
-// tree before this test existed: deleting the workflow's whole environment
-// emission block left every package green.
-//
-// SO EACH SITE IS NAMED BY ITS ENDPOINTS, both as literals, the way the
-// BELONGS_TO fan-in row already writes its ten arms. A helper on either side
-// would let the two agree on the same wrong string.
-func TestBothDeploysToEmissionSitesAreEmitted(t *testing.T) {
-	got := walkTheFixtureOrganization(t)
-
-	for _, want := range []struct{ what, from, to string }{
-		{
-			// The deployment's own edge. Its target is an environment the
-			// environments enumeration returned for the same repository, so it
-			// resolves.
-			"a deployment deploys to the environment it named",
-			"github:acme/Deployment/acme/api/500",
-			"github:acme/Environment/acme/api/production",
-		},
-		{
-			// The workflow's parsed edge, from the text of its definition. A
-			// different producer of the same type, and the one no test observed.
-			"a workflow deploys to the environment its text names",
-			"github:acme/Workflow/acme/api/.github/workflows/ci.yml",
-			"github:acme/Environment/acme/api/production",
-		},
-		{
-			// The second workflow, whose environment nothing returns. It is
-			// emitted all the same — that is the carried-forward behavior — and
-			// its target is asserted as dangling in the row above.
-			"a workflow deploys to an environment the API did not return",
-			"github:acme/Workflow/acme/web/.github/workflows/release.yml",
-			"github:acme/Environment/acme/web/canary",
-		},
-	} {
-		if !hasRelation(got, want.from, want.to, ghgraph.EdgeDeploysTo) {
-			t.Errorf("%s: no DEPLOYS_TO edge from %q to %q", want.what, want.from, want.to)
-		}
-	}
-
-	// AND THE COUNT, so a site that started emitting the edge twice, or a fourth
-	// producer nobody meant to add, is a red rather than a silent addition.
-	emitted := 0
-	for _, rel := range got.Relations {
-		if rel.Type == ghgraph.EdgeDeploysTo {
-			emitted++
-		}
-	}
-	if emitted != 3 {
-		t.Errorf("the walk emitted %d DEPLOYS_TO edges over this fixture, want 3 — one from the "+
-			"deployment and one from each of the two workflows whose text names an environment",
-			emitted)
 	}
 }

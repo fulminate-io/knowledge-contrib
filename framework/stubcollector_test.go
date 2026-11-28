@@ -4,9 +4,11 @@ package framework
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"os"
@@ -14,7 +16,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -55,25 +59,62 @@ func fenceTestCacheOnStubSources(t *testing.T) {
 	}
 }
 
-// buildStubCollector builds the fixture into a scratch directory and returns
-// the binary's path. The build's output goes to a file whose contents a
-// failure reports.
+// stubDefaultBuild is the fixture built with no build flags, once per test
+// binary, into a directory TestMain removes before the binary exits.
+var stubDefaultBuild struct {
+	once sync.Once
+	dir  string
+	bin  string
+	err  error
+}
+
+// buildStubCollector returns the fixture built with no build flags: built on the
+// first call of the process and returned by every later call. A failed build
+// fails every caller with the stored error.
 func buildStubCollector(t *testing.T) string {
 	t.Helper()
-	return buildStubCollectorWith(t)
+	fenceTestCacheOnStubSources(t)
+	stubDefaultBuild.once.Do(func() {
+		stubDefaultBuild.dir, stubDefaultBuild.err = os.MkdirTemp("", "framework-stubcollector-")
+		if stubDefaultBuild.err == nil {
+			stubDefaultBuild.bin, stubDefaultBuild.err = goBuildStub(stubDefaultBuild.dir)
+		}
+	})
+	if stubDefaultBuild.err != nil {
+		t.Fatal(stubDefaultBuild.err)
+	}
+	return stubDefaultBuild.bin
+}
+
+// removeStubDefaultBuild removes the directory buildStubCollector built into,
+// when it built.
+func removeStubDefaultBuild() {
+	if stubDefaultBuild.dir != "" {
+		_ = os.RemoveAll(stubDefaultBuild.dir)
+	}
 }
 
 // buildStubCollectorWith builds the fixture with buildArgs passed to go build
-// before the package path, and returns the binary's path.
+// before the package path into a t.TempDir(), and returns the binary's path.
 func buildStubCollectorWith(t *testing.T, buildArgs ...string) string {
 	t.Helper()
 	fenceTestCacheOnStubSources(t)
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "stubcollector")
-	logPath := filepath.Join(dir, "build.log")
-	logFile, err := os.Create(logPath) //nolint:gosec // a t.TempDir() path.
+	bin, err := goBuildStub(t.TempDir(), buildArgs...)
 	if err != nil {
 		t.Fatal(err)
+	}
+	return bin
+}
+
+// goBuildStub runs go build of the fixture with buildArgs into dir and returns
+// the binary's path, or an error carrying the build's output, which goes to a
+// file in dir.
+func goBuildStub(dir string, buildArgs ...string) (string, error) {
+	bin := filepath.Join(dir, "stubcollector")
+	logPath := filepath.Join(dir, "build.log")
+	logFile, err := os.Create(logPath) //nolint:gosec // a path under the test's own scratch directory.
+	if err != nil {
+		return "", err
 	}
 	args := append([]string{"build", "-o", bin}, buildArgs...)
 	cmd := exec.Command("go", append(args, "./"+stubSourceDir)...) //nolint:gosec // the test's own arguments.
@@ -81,10 +122,10 @@ func buildStubCollectorWith(t *testing.T, buildArgs ...string) string {
 	runErr := cmd.Run()
 	_ = logFile.Close()
 	if runErr != nil {
-		out, _ := os.ReadFile(logPath) //nolint:gosec // a t.TempDir() path.
-		t.Fatalf("building %s: %v\n%s", stubSourceDir, runErr, out)
+		out, _ := os.ReadFile(logPath) //nolint:gosec // a path under the test's own scratch directory.
+		return "", fmt.Errorf("building %s:\n%s\n%w", stubSourceDir, out, runErr)
 	}
-	return bin
+	return bin, nil
 }
 
 // stubSHA256 is the lowercase hex sha256 of v.
@@ -302,7 +343,9 @@ func TestStubCollector_DeclaresStubSecretsAndWritesTheStartReport(t *testing.T) 
 
 // startStubHTTP starts the fixture with --http on a free loopback port and
 // returns its URL once it has printed it. Its stderr goes to a file whose
-// contents a failure reports.
+// contents a failure reports. The child runs under stubContext, and the context
+// ending kills the child and ends the read, so a stub that never prints its
+// address fails here by name instead of hanging to the -timeout panic.
 func startStubHTTP(t *testing.T, bin string) string {
 	t.Helper()
 	stderrPath := filepath.Join(t.TempDir(), "stderr.log")
@@ -310,7 +353,9 @@ func startStubHTTP(t *testing.T, bin string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(bin, "--http", "127.0.0.1:0") //nolint:gosec // the test's own build.
+	ctx, cancel := stubContext(t)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, bin, "--http", "127.0.0.1:0") //nolint:gosec // the test's own build.
 	cmd.Env = []string{}
 	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()
@@ -335,6 +380,16 @@ func startStubHTTP(t *testing.T, bin string) string {
 		t.Fatalf("unexpected first line %q", line)
 	}
 	return url
+}
+
+// stubContext returns the context a stub child runs under: it ends a tenth of
+// the remaining time before go test's deadline, and only when canceled if the
+// binary runs with -timeout 0.
+func stubContext(t *testing.T) (context.Context, context.CancelFunc) {
+	if deadline, ok := t.Deadline(); ok {
+		return context.WithDeadline(context.Background(), deadline.Add(-time.Until(deadline)/10))
+	}
+	return context.WithCancel(context.Background())
 }
 
 // assertNoStubValue fails when text carries stubTokenValue raw or JSON-escaped.

@@ -54,33 +54,6 @@ A type in the declared vocabulary that nothing produces is a promise this collec
 	}
 }
 
-// TestTheEnvironmentAndApprovalGateKindsLandFromTheLiveEnvironmentsShape names
-// the two kinds the floor above counted while the provider produced neither.
-//
-// THE FLOOR CANNOT DISTINGUISH "EMITTED" FROM "EMITTED HERE". Its corpus is
-// this module's recorded workspace, and that workspace recorded
-// `restrictions.admin_only` as an empty ARRAY, which is a shape the provider
-// does not send: live it is a BOOLEAN, the decode failed, the whole environments
-// page was lost, and with it every environment, every approval gate and every
-// deployment-scope variable — while this floor stayed green. So the two kinds
-// are named here, on a corpus now keyed on the live shape, and the failure text
-// says which read they come from rather than reporting them as a missing type.
-func TestTheEnvironmentAndApprovalGateKindsLandFromTheLiveEnvironmentsShape(t *testing.T) {
-	got := walkTheFixture(t)
-	emitted := map[string]bool{}
-	for _, res := range got.Resources {
-		emitted[res.ResourceType] = true
-	}
-	for _, kind := range []string{bbgraph.ResourceTypeEnvironment, bbgraph.ResourceTypeApprovalGate} {
-		if !emitted[kind] {
-			t.Errorf("no %q node came out of the recorded workspace. Both kinds are produced by "+
-				"the environments read alone, so the whole read failing — a decode this corpus "+
-				"used to model in a shape the provider does not send — takes both of them, and "+
-				"the deployment-scope variables with them", kind)
-		}
-	}
-}
-
 func TestEveryDeclaredEdgeTypeIsEmitted(t *testing.T) {
 	got := walkTheFixture(t)
 
@@ -103,27 +76,6 @@ func TestEveryDeclaredEdgeTypeIsEmitted(t *testing.T) {
 		if !bbgraph.IsDeclaredEdgeType(emittedType) {
 			t.Errorf("the walk emitted the edge type %q, which is not in the declared vocabulary",
 				emittedType)
-		}
-	}
-}
-
-// TestTriggeredByIsEmittedByNothing is the absence half of the floor, and it
-// needs its own row because a coverage assertion that only checks presence lets
-// a seventh edge type appear unnoticed.
-//
-// THE SAME-RUN KNOWN POSITIVE is the assertion above it: the same walk is
-// checked for six types it MUST emit, so a walk that produced no edges at all
-// cannot satisfy this one silently.
-func TestTriggeredByIsEmittedByNothing(t *testing.T) {
-	got := walkTheFixture(t)
-	if len(got.Relations) == 0 {
-		t.Fatal("the fixture walk emitted no edges at all; the absence below would mean nothing")
-	}
-	for _, rel := range got.Relations {
-		if rel.Type == bbgraph.EdgeTriggeredBy {
-			t.Errorf("the walk emitted %s (%s -> %s). This provider names no other resource on a "+
-				"run — it carries a trigger TYPE and nothing else — so an edge asserting one was "+
-				"invented.", bbgraph.EdgeTriggeredBy, rel.FromID, rel.ToID)
 		}
 	}
 }

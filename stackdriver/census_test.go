@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build policing
+
 package main
 
 import (
@@ -55,15 +57,24 @@ var admittedOurImports = []string{
 	"github.com/fulminate-io/knowledge-contrib/common/correlation",
 }
 
+// refusedPrefixOf returns the refused prefix an import path falls under, and
+// whether it falls under one. The census and its control both match through it.
+func refusedPrefixOf(path string) (string, bool) {
+	for _, prefix := range refusedImportPrefixes {
+		if strings.HasPrefix(path, prefix) {
+			return prefix, true
+		}
+	}
+	return "", false
+}
+
 // TestNoFileImportsTheClientOrServerModules is the census.
 func TestNoFileImportsTheClientOrServerModules(t *testing.T) {
 	imports, files := moduleImports(t)
 
 	for path, where := range imports {
-		for _, refused := range refusedImportPrefixes {
-			if strings.HasPrefix(path, refused) {
-				t.Errorf("%s imports %q, which is under the refused prefix %q", where, path, refused)
-			}
+		if refused, ok := refusedPrefixOf(path); ok {
+			t.Errorf("%s imports %q, which is under the refused prefix %q", where, path, refused)
 		}
 	}
 
@@ -92,17 +103,13 @@ func TestNoFileImportsTheClientOrServerModules(t *testing.T) {
 }
 
 // TestTheRefusedPrefixesWouldActuallyFire is the census's own control: the
-// matching rule is exercised against a path that must be refused and one that
-// must not, so a rule that matched nothing at all is distinguishable from a
-// clean module.
+// census's matching rule, refusedPrefixOf, is exercised against paths that must
+// be refused and paths that must not, so a rule that matched nothing at all is
+// distinguishable from a clean module.
 func TestTheRefusedPrefixesWouldActuallyFire(t *testing.T) {
 	refuse := func(path string) bool {
-		for _, prefix := range refusedImportPrefixes {
-			if strings.HasPrefix(path, prefix) {
-				return true
-			}
-		}
-		return false
+		_, ok := refusedPrefixOf(path)
+		return ok
 	}
 	for _, bad := range []string{
 		"github.com/fulminate-io/knowledge/cmd/knowledge/internal/logwire",

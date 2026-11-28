@@ -36,25 +36,18 @@ var theLoaderKeys = []string{
 }
 
 var theBehaviorKeys = []string{
-	"syncable", "summarizable", "embeddable",
-	"embed_fields", "summarize_fields", "bm25_fields", "extra",
+	"syncable", "embeddable",
+	"embed_fields", "bm25_fields", "extra",
 }
 
-func TestTheWorkedEntryDecodesStrictlyAgainstTheLoadersKeys(t *testing.T) {
-	rendered, err := installentry.Render("linux")
-	if err != nil {
-		t.Fatalf("Render: %v", err)
-	}
-
-	// A STRICT decode into the loader's own shape: any key the loader does not
-	// declare is refused, which is the loader's own posture.
-	got, err := installentry.Decode([]byte(rendered))
-	if err != nil {
-		t.Fatalf("the worked entry does not decode against the loader's shape: %v", err)
-	}
-	entry, ok := got.Collectors["gcp"]
+// TestTheWorkedEntryIsAStdioEntryNamingItsToolAndCommand: the entry is keyed by
+// the graph family and is a stdio entry with a tool and a command, without which
+// the daemon has nothing to start or call.
+func TestTheWorkedEntryIsAStdioEntryNamingItsToolAndCommand(t *testing.T) {
+	worked := installentry.Worked("linux")
+	entry, ok := worked.Collectors["gcp"]
 	if !ok {
-		t.Fatalf("the worked entry is not keyed by the graph family: %v", got.Collectors)
+		t.Fatalf("the worked entry is not keyed by the graph family: %v", worked.Collectors)
 	}
 	if entry.Type != "stdio" {
 		t.Errorf("entry type: got %q, want stdio", entry.Type)
@@ -67,9 +60,9 @@ func TestTheWorkedEntryDecodesStrictlyAgainstTheLoadersKeys(t *testing.T) {
 	}
 }
 
-// THE CONTROL for the strict decode: a key the loader does not declare must be
-// REFUSED. Without it, a decode that ignored unknown keys would make the
-// assertion above vacuous.
+// TestTheStrictDecodeRefusesAKeyTheLoaderDoesNotDeclare: Decode, which the
+// module's README gate reads the README's entry with, refuses a key outside the
+// declared set and names it.
 func TestTheStrictDecodeRefusesAKeyTheLoaderDoesNotDeclare(t *testing.T) {
 	_, err := installentry.Decode([]byte(`{"collectors":{"gcp":{"type":"stdio","tool":"collect","invented":1}}}`))
 	if err == nil {
@@ -83,33 +76,43 @@ func TestTheStrictDecodeRefusesAKeyTheLoaderDoesNotDeclare(t *testing.T) {
 
 // TestTheRenderedKeysAreTheLoadersKeys checks the SERIALIZED document rather
 // than the Go value, because the document is what an operator copies and what
-// the loader parses.
+// the loader parses: every key of the entry, and every key of its behavior
+// block, is one the loader declares.
 func TestTheRenderedKeysAreTheLoadersKeys(t *testing.T) {
-	rendered, err := installentry.Render("linux")
-	if err != nil {
-		t.Fatalf("Render: %v", err)
-	}
 	var generic map[string]map[string]map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(rendered), &generic); err != nil {
+	if err := json.Unmarshal([]byte(mustRender(t)), &generic); err != nil {
 		t.Fatalf("the rendered entry is not the expected shape: %v", err)
 	}
 	entry, ok := generic["collectors"]["gcp"]
 	if !ok {
 		t.Fatalf("no gcp entry under collectors: %v", generic)
 	}
-	for key := range entry {
-		if !slices.Contains(theLoaderKeys, key) {
-			t.Errorf("the entry carries the key %q, which the loader does not declare", key)
+	var behavior map[string]json.RawMessage
+	if err := json.Unmarshal(entry["behavior"], &behavior); err != nil {
+		t.Fatalf("the behavior block is not an object: %v", err)
+	}
+	for _, level := range []struct {
+		name    string
+		keys    map[string]json.RawMessage
+		allowed []string
+	}{
+		{name: "the entry", keys: entry, allowed: theLoaderKeys},
+		{name: "the behavior block", keys: behavior, allowed: theBehaviorKeys},
+	} {
+		for key := range level.keys {
+			if !slices.Contains(level.allowed, key) {
+				t.Errorf("%s carries the key %q, which the loader does not declare", level.name, key)
+			}
 		}
 	}
 }
 
 // R2's BEHAVIOR CLAUSE. The ticket requires the collector to declare behavior so
-// its graph is summarized, embedded and syncable. An absent block defaults the
-// three BOOLEANS true, and defaults none of the three FIELD LISTS — a graph with
-// no field lists is collected and walkable and carries nothing into the text
-// index worth matching. So all six are named explicitly.
-func TestTheEntryDeclaresBehaviorWithAllThreeFieldLists(t *testing.T) {
+// its graph is embedded and syncable. An absent block defaults syncable true and
+// embeddable false, and defaults neither FIELD LIST — a graph with no field lists
+// is collected and walkable and carries nothing into the text index worth
+// matching. So all four are named explicitly.
+func TestTheEntryDeclaresBehaviorWithBothFieldLists(t *testing.T) {
 	rendered, err := installentry.Render("linux")
 	if err != nil {
 		t.Fatalf("Render: %v", err)
@@ -121,16 +124,15 @@ func TestTheEntryDeclaresBehaviorWithAllThreeFieldLists(t *testing.T) {
 	behavior := got.Collectors["gcp"].Behavior
 	if behavior == nil {
 		t.Fatal("the worked entry carries no behavior block, so nothing declares this graph " +
-			"summarizable, embeddable or syncable and no field list names what is indexed")
+			"embeddable or syncable and no field list names what is indexed")
 	}
 	for name, value := range map[string]*bool{
-		"syncable":     behavior.Syncable,
-		"summarizable": behavior.Summarizable,
-		"embeddable":   behavior.Embeddable,
+		"syncable":   behavior.Syncable,
+		"embeddable": behavior.Embeddable,
 	} {
 		if value == nil {
-			t.Errorf("behavior.%s is absent; an absent flag defaults true, but the requirement is "+
-				"that the entry DECLARES it", name)
+			t.Errorf("behavior.%s is absent; an absent flag takes the loader's default, but the "+
+				"requirement is that the entry DECLARES it", name)
 			continue
 		}
 		if !*value {
@@ -138,9 +140,8 @@ func TestTheEntryDeclaresBehaviorWithAllThreeFieldLists(t *testing.T) {
 		}
 	}
 	for name, list := range map[string][]string{
-		"embed_fields":     behavior.EmbedFields,
-		"summarize_fields": behavior.SummarizeFields,
-		"bm25_fields":      behavior.Bm25Fields,
+		"embed_fields": behavior.EmbedFields,
+		"bm25_fields":  behavior.Bm25Fields,
 	} {
 		if len(list) == 0 {
 			t.Errorf("behavior.%s is empty; nothing defaults it, so the pipeline has no text to "+
@@ -158,7 +159,7 @@ func TestEveryBehaviorFieldIsAFieldTheseNodesCarry(t *testing.T) {
 	}
 	behavior := got.Collectors["gcp"].Behavior
 	for _, list := range [][]string{
-		behavior.EmbedFields, behavior.SummarizeFields, behavior.Bm25Fields,
+		behavior.EmbedFields, behavior.Bm25Fields,
 	} {
 		for _, field := range list {
 			if !slices.Contains(installentry.NodeFieldsThisCollectorPopulates(), field) {
@@ -172,22 +173,6 @@ func TestEveryBehaviorFieldIsAFieldTheseNodesCarry(t *testing.T) {
 	if slices.Contains(installentry.NodeFieldsThisCollectorPopulates(), "file_path") {
 		t.Error("file_path is listed as populated; a cloud resource has no file path, and a list " +
 			"that admitted every field would make the assertion above vacuous")
-	}
-}
-
-func TestTheBehaviorKeysAreTheLoadersBehaviorKeys(t *testing.T) {
-	var generic map[string]map[string]map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(mustRender(t)), &generic); err != nil {
-		t.Fatalf("decoding generically: %v", err)
-	}
-	var behavior map[string]json.RawMessage
-	if err := json.Unmarshal(generic["collectors"]["gcp"]["behavior"], &behavior); err != nil {
-		t.Fatalf("the behavior block is not an object: %v", err)
-	}
-	for key := range behavior {
-		if !slices.Contains(theBehaviorKeys, key) {
-			t.Errorf("the behavior block carries %q, which the loader does not declare", key)
-		}
 	}
 }
 

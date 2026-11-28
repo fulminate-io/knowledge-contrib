@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -35,19 +34,12 @@ import (
 // failure rather than as the print it was. The one diagnostic below goes to
 // stderr.
 
-// The switch variable and its two modes.
+// The switch variable and its modes.
 const (
 	testModeEnv = "KN_CLOUDWATCH_TEST_MODE"
 	// modeServe serves the REAL collector, so the advertised schemas and the
 	// refusal arms are read off the shipped code path.
 	modeServe = "serve"
-	// modeEnvProbe serves a collector that reports, per name, whether that name
-	// is present in the child's own environment.
-	modeEnvProbe = "envprobe"
-	// modeTransport serves a collector that walks a caller-supplied endpoint
-	// through a REAL SDK client, so a transport failure is produced by the
-	// transport rather than simulated.
-	modeTransport = "transport"
 	// modeRoundTrip serves the SHIPPED collector against recorded pages, so a
 	// collect can be driven end to end over the wire with no credential and no
 	// network. It is the only mode whose subject is the production Walk.
@@ -67,10 +59,6 @@ func TestMain(m *testing.M) {
 	switch os.Getenv(testModeEnv) {
 	case modeServe:
 		serveOverStdio(New())
-	case modeEnvProbe:
-		serveOverStdio(&envProbeCollector{})
-	case modeTransport:
-		serveOverStdio(&transportProbeCollector{})
 	case modeRoundTrip:
 		serveOverStdio(roundTripCollector())
 	case modeCorrelate:
@@ -87,46 +75,6 @@ func serveOverStdio[P any](c framework.Collector[P]) {
 		os.Exit(1)
 	}
 	os.Exit(0)
-}
-
-// envProbeParams names the environment variables the probe should report on.
-type envProbeParams struct {
-	Names []string `json:"names"`
-}
-
-// envProbeCollector answers PER-NAME lookups and never serializes its whole
-// environment.
-//
-// THAT RESTRAINT IS THE POINT. A probe that dumped its environment would put
-// every value an operator supplied into a test log, and it would answer
-// questions the test did not ask — including whether a name the test never
-// declared happens to be present, which is exactly the assertion the negative
-// control has to make for itself.
-type envProbeCollector struct{}
-
-func (e *envProbeCollector) Tool() framework.ToolSpec {
-	return framework.ToolSpec{Name: toolName, Description: "environment probe"}
-}
-
-// Walk emits one node per requested name: its id is the name, its status says
-// whether the name was present, and its content is the value.
-//
-// ABSENT AND EMPTY ARE DISTINGUISHED, which is the whole question: an absent
-// name and a name set to the empty string both read as "" through the ordinary
-// lookup, and the contract's claim is about absence.
-func (e *envProbeCollector) Walk(
-	_ context.Context, _ string, params envProbeParams, _ framework.ForeignContext,
-) (framework.Result, error) {
-	nodes := make([]framework.Node, 0, len(params.Names))
-	for _, name := range params.Names {
-		value, present := os.LookupEnv(name)
-		status := "absent"
-		if present {
-			status = "present"
-		}
-		nodes = append(nodes, framework.Node{ID: name, Type: "env", Status: status, Content: value})
-	}
-	return framework.Result{Nodes: nodes, Complete: framework.Complete()}, nil
 }
 
 // stdioProvider is a live connection to a spawned child collector.
@@ -194,82 +142,4 @@ func (p *stdioProvider) advertised(t *testing.T) *mcp.Tool {
 func (p *stdioProvider) call(t *testing.T, args map[string]any) (*mcp.CallToolResult, error) {
 	t.Helper()
 	return p.session.CallTool(t.Context(), &mcp.CallToolParams{Name: p.advertised(t).Name, Arguments: args})
-}
-
-// probeEnv asks the child about a set of names and returns, per name, whether
-// it was present and what value it held.
-func (p *stdioProvider) probeEnv(t *testing.T, names ...string) map[string]envObservation {
-	t.Helper()
-	res, err := p.call(t, map[string]any{"id": "probe", "params": map[string]any{"names": names}})
-	if err != nil {
-		t.Fatalf("the environment probe failed at the transport: %v", err)
-	}
-	if res.IsError {
-		t.Fatalf("the environment probe was refused: %s", refusalText(res, nil))
-	}
-	nodes, ok := res.StructuredContent.(map[string]any)["nodes"].([]any)
-	if !ok {
-		t.Fatalf("the probe returned no nodes: %v", res.StructuredContent)
-	}
-	out := make(map[string]envObservation, len(nodes))
-	for _, raw := range nodes {
-		node, ok := raw.(map[string]any)
-		if !ok {
-			t.Fatalf("the probe returned a node of an unexpected shape: %v", raw)
-		}
-		name, _ := node["id"].(string)
-		status, _ := node["status"].(string)
-		value, _ := node["content"].(string)
-		out[name] = envObservation{Present: status == "present", Value: value}
-	}
-	return out
-}
-
-// envObservation is one name's answer from the child.
-type envObservation struct {
-	Present bool
-	Value   string
-}
-
-// TestCredentialChainFailureNamesTheChain is the credential arm, driven through
-// a REAL spawned child whose environment block leaves it no credential: the
-// state of an operator who declared no credential names. The block is not
-// empty, because an empty one still reaches the operator's shared files on a
-// machine that has them (credentialFreeBlock says how).
-//
-// It is the loud-failure half of the credential requirement: the collect must
-// name the chain rather than return an empty successful graph.
-func TestCredentialChainFailureNamesTheChain(t *testing.T) {
-	p := dialStdioProviderWithEnv(t, modeServe, credentialFreeBlock(t))
-	res, err := p.call(t, map[string]any{
-		"id":     "instance-1",
-		"params": map[string]any{"log_groups": []any{"/aws/lambda/absent"}},
-	})
-	if err == nil && (res == nil || !res.IsError) {
-		t.Fatalf("a collect with no credential in the child's environment succeeded: %v", res)
-	}
-	text := refusalText(res, err)
-	for _, want := range []string{"credential", "chain"} {
-		if !strings.Contains(strings.ToLower(text), want) {
-			t.Errorf("the refusal does not name %q: %s", want, text)
-		}
-	}
-	if strings.Contains(text, "nodes") {
-		t.Errorf("the refusal looks like a successful empty result: %s", text)
-	}
-}
-
-// Describe is the minimum a probe collector owes the contract: the framework
-// refuses to build a server for a declaration that never said, so a fixture
-// serving no declaration would fail at its own TestMain rather than in the row
-// it exists for.
-func (e *envProbeCollector) Describe() framework.Declaration {
-	return framework.Declaration{
-		Behavior: framework.BehaviorDeclaration{
-			Summarizable: new(false), Embeddable: new(false), Syncable: new(true),
-		},
-		NodeTypes:   []string{"env-probe"},
-		EdgeTypes:   []string{},
-		Environment: []framework.EnvDeclaration{},
-	}
 }

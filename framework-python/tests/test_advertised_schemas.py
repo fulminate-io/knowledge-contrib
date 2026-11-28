@@ -52,7 +52,7 @@ class FixtureCollector(Collector):
 
     def describe(self):
         return Declaration(
-            behavior=BehaviorDefaults(summarizable=False, embeddable=False, syncable=True),
+            behavior=BehaviorDefaults(embeddable=False, syncable=True),
             node_types=["issue"],
             edge_types=["blocks"],
         )

@@ -26,11 +26,31 @@ import (
 // verdict line.
 
 // TestDescribe_IsServable is the gate this collector's own main hits first: the
-// framework refuses to build a server for an incomplete declaration, so a
-// declaration that would fail an operator's install fails here instead.
+// framework refuses to build a server for an incomplete declaration, which
+// includes an empty or duplicated type name, so a declaration that would fail an
+// operator's install fails here instead. The declaration also names at least one
+// node type, since a collector that declares none refuses every node it emits at
+// ingest, and lists its environment sorted, so one unchanged collector renders
+// one byte-identical declaration.
 func TestDescribe_IsServable(t *testing.T) {
 	if _, err := framework.NewServer[collect.Params](&collect.Collector{}); err != nil {
 		t.Fatalf("this collector's declaration must be servable: %v", err)
+	}
+	decl := (&collect.Collector{}).Describe()
+	if len(decl.NodeTypes) == 0 {
+		t.Fatal("a collector that declares no node type refuses every node it emits at ingest")
+	}
+	if !slices.IsSortedFunc(decl.Environment, func(a, b framework.EnvDeclaration) int {
+		switch {
+		case a.Name < b.Name:
+			return -1
+		case a.Name > b.Name:
+			return 1
+		default:
+			return 0
+		}
+	}) {
+		t.Error("the declared environment must be sorted, so one unchanged collector renders one byte-identical declaration")
 	}
 }
 
@@ -51,42 +71,5 @@ func TestDescribe_EveryEnumeratedEnvNameHasADisposition(t *testing.T) {
 			t.Errorf("this collector reads %q and its declaration says nothing about it — an installer has no rule "+
 				"for the name and an operator cannot tell an omission from a decision", name)
 		}
-	}
-}
-
-// TestDescribe_TheDeclaredVocabularyIsWellFormed pins the two properties the
-// server's ingest refusal depends on: every declared type is a non-empty name,
-// and no type is declared twice.
-func TestDescribe_TheDeclaredVocabularyIsWellFormed(t *testing.T) {
-	decl := (&collect.Collector{}).Describe()
-	if len(decl.NodeTypes) == 0 {
-		t.Fatal("a collector that declares no node type refuses every node it emits at ingest")
-	}
-	for _, pair := range []struct {
-		label string
-		types []string
-	}{{label: "node", types: decl.NodeTypes}, {label: "edge", types: decl.EdgeTypes}} {
-		seen := map[string]struct{}{}
-		for _, ty := range pair.types {
-			if ty == "" {
-				t.Errorf("the declared %s vocabulary carries an empty type name", pair.label)
-			}
-			if _, dup := seen[ty]; dup {
-				t.Errorf("the declared %s vocabulary names %q twice", pair.label, ty)
-			}
-			seen[ty] = struct{}{}
-		}
-	}
-	if !slices.IsSortedFunc(decl.Environment, func(a, b framework.EnvDeclaration) int {
-		switch {
-		case a.Name < b.Name:
-			return -1
-		case a.Name > b.Name:
-			return 1
-		default:
-			return 0
-		}
-	}) {
-		t.Error("the declared environment must be sorted, so one unchanged collector renders one byte-identical declaration")
 	}
 }

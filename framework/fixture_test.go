@@ -77,7 +77,7 @@ func (f *fixtureCollector) Tool() ToolSpec {
 }
 
 // Describe is the fixture's declaration, and it is deliberately a FULL one:
-// every half of the document (the three booleans, the three field lists, a
+// every half of the document (the two booleans, the two field lists, a
 // per-node-type override, both vocabularies, all FOUR environment classes and a
 // foreign-context family) so the describe rows assert against a value with
 // something in every arm rather than against a mostly-zero one.
@@ -87,7 +87,7 @@ func (f *fixtureCollector) Tool() ToolSpec {
 func (f *fixtureCollector) Describe() Declaration {
 	if f.declBad {
 		return Declaration{
-			Behavior:  BehaviorDeclaration{Summarizable: new(false), Embeddable: new(false), Syncable: new(true)},
+			Behavior:  BehaviorDeclaration{Embeddable: new(false), Syncable: new(true)},
 			NodeTypes: []string{"issue"},
 			EdgeTypes: []string{},
 			Environment: []EnvDeclaration{
@@ -104,15 +104,13 @@ func (f *fixtureCollector) Describe() Declaration {
 func fixtureDeclaration() Declaration {
 	return Declaration{
 		Behavior: BehaviorDeclaration{
-			Summarizable:    new(true),
-			Embeddable:      new(false),
-			Syncable:        new(true),
-			EmbedFields:     []string{"summary", "content"},
-			SummarizeFields: []string{"content"},
-			Bm25Fields:      []string{"keywords", "symbol_name"},
+			Embeddable:  new(false),
+			Syncable:    new(true),
+			EmbedFields: []string{"summary", "content"},
+			Bm25Fields:  []string{"keywords", "symbol_name"},
 		},
 		NodeTypeOverrides: map[string]NodeTypeOverrideDeclaration{
-			"issue": {Summarizable: new(false), EmbedFields: []string{"summary"}},
+			"issue": {Embeddable: new(true), EmbedFields: []string{"summary"}},
 		},
 		NodeTypes: []string{"issue"},
 		EdgeTypes: []string{"blocks"},

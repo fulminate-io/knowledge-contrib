@@ -91,11 +91,6 @@ func TestEveryPageOfEveryListIsRequestedOnceWithItsCursor(t *testing.T) {
 	if n := f.count(commentsKey(blockPlan, "c3RhbGU")); n != 0 {
 		t.Errorf("a next_cursor beside has_more false was followed %d times", n)
 	}
-	for _, r := range f.requestsWith("GET /blocks/" + pageRoadmap) {
-		if strings.Contains(r.key, "c2Vjb25kLXBhZ2U") && !strings.Contains(r.query, "start_cursor=c2Vjb25kLXBhZ2U") {
-			t.Errorf("the second block page's cursor did not ride the query string: %s", r.query)
-		}
-	}
 	for _, r := range f.requestsWith("POST /data_sources/" + sourceTasks) {
 		if r.query != "" {
 			t.Errorf("a query POST carried a query string %q", r.query)

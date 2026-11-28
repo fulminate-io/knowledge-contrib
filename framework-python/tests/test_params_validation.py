@@ -39,7 +39,7 @@ class _RecordingCollector(Collector):
         return self._params_schema
 
     def describe(self):
-        return Declaration(behavior=BehaviorDefaults(summarizable=False, embeddable=False, syncable=True), node_types=["issue"], edge_types=[])
+        return Declaration(behavior=BehaviorDefaults(embeddable=False, syncable=True), node_types=["issue"], edge_types=[])
 
     def walk(self, collect_id, params, foreign):
         self.reached.append((collect_id, params))

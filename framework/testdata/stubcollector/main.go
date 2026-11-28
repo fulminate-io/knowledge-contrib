@@ -114,7 +114,7 @@ func (s *stub) Tool() framework.ToolSpec {
 
 func (s *stub) Describe() framework.Declaration {
 	return framework.Declaration{
-		Behavior:    framework.BehaviorDeclaration{Summarizable: new(false), Embeddable: new(false), Syncable: new(true)},
+		Behavior:    framework.BehaviorDeclaration{Embeddable: new(false), Syncable: new(true)},
 		NodeTypes:   []string{"probe", "peer"},
 		EdgeTypes:   []string{"reaches"},
 		Environment: s.environment,

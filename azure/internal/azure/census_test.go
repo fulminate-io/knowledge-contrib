@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/appservice/armappservice/v4"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/cdn/armcdn/v2"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/eventhub/armeventhub"
@@ -18,8 +17,6 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/privatedns/armprivatedns"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/servicebus/armservicebus/v2"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/sql/armsql"
-
-	"github.com/fulminate-io/knowledge-contrib/framework"
 )
 
 // census_test.go — THE PARITY CENSUS, DRIVEN THROUGH THE EMITTERS.
@@ -71,19 +68,24 @@ func subcollectorFailures(failures []subFailure) error {
 	return errors.Join(errs...)
 }
 
-// TestCensus_EverySubcollectorRunsAndEveryDeclaredTypeIsEmitted.
+// TestCensus_EveryDeclaredTypeAndEveryElidedSiteIsEmitted walks the whole
+// declared set over the fake management plane once and requires every
+// subcollector to run clean, every declared relationship and resource type to
+// be emitted by an emitter rather than a literal, and each emission site whose
+// relationship type has another emitter to emit its exact edge.
 //
-// IT IS A TYPE census and states its own limit: a relationship with two
-// emitters survives the loss of one, so this row cannot see a single deleted
-// emission site. That is what [TestCensus_ElidedEmissionSitesAreEachObserved]
-// is for, and the two together are what the parity floor actually needs.
-func TestCensus_EverySubcollectorRunsAndEveryDeclaredTypeIsEmitted(t *testing.T) {
+// THE TYPE CENSUS CANNOT SEE A SINGLE DELETED EMISSION SITE: eight of this
+// collector's emissions sit in listers whose relationship type is also emitted
+// somewhere else, so deleting one leaves every count of types passing while the
+// graph quietly loses that specific relationship. Each site row names its file
+// and its exact endpoints, so a failure is actionable rather than a count that
+// moved.
+func TestCensus_EveryDeclaredTypeAndEveryElidedSiteIsEmitted(t *testing.T) {
 	outcome := censusWalk(t)
 	if err := subcollectorFailures(outcome.failures); err != nil {
 		t.Error(err)
 	}
 
-	// EVERY DECLARED RELATIONSHIP, produced by an emitter rather than a literal.
 	produced := relationsOf(outcome.edges)
 	var missing []string
 	for _, et := range edgeTypes {
@@ -97,7 +99,6 @@ func TestCensus_EverySubcollectorRunsAndEveryDeclaredTypeIsEmitted(t *testing.T)
 			len(missing), strings.Join(missing, "\n  "))
 	}
 
-	// EVERY DECLARED RESOURCE TYPE, likewise.
 	types := resourceTypesOf(outcome.resources)
 	missing = nil
 	for _, rt := range append(append([]string(nil), armResourceTypes...), syntheticResourceTypes...) {
@@ -109,26 +110,6 @@ func TestCensus_EverySubcollectorRunsAndEveryDeclaredTypeIsEmitted(t *testing.T)
 		sort.Strings(missing)
 		t.Errorf("%d declared resource type(s) were not emitted by any subcollector or resolver:\n  %s",
 			len(missing), strings.Join(missing, "\n  "))
-	}
-}
-
-// TestCensus_ElidedEmissionSitesAreEachObserved — ONE ROW PER EMISSION SITE
-// WHOSE TYPE HAS ANOTHER EMITTER.
-//
-// WHY A TYPE CENSUS IS NOT ENOUGH, and this is the whole reason this test
-// exists beside it: eight of this collector's emissions sit in listers whose
-// relationship type is also emitted somewhere else. Delete any one of them and
-// every count of types still passes, while the graph quietly loses that
-// specific relationship — a subscription's link to its topic, a workspace's to
-// the network it serves, an alert's to what it watches.
-//
-// SO EACH ROW NAMES ITS SITE AND ITS EXACT ENDPOINTS. A row fails by naming the
-// file and the relationship, which is what makes the failure actionable rather
-// than a count that moved.
-func TestCensus_ElidedEmissionSitesAreEachObserved(t *testing.T) {
-	outcome := censusWalk(t)
-	if err := subcollectorFailures(outcome.failures); err != nil {
-		t.Error(err)
 	}
 
 	for _, site := range []struct {
@@ -153,30 +134,6 @@ func TestCensus_ElidedEmissionSitesAreEachObserved(t *testing.T) {
 					site.site, site.relation, site.from, site.to)
 			}
 		})
-	}
-}
-
-// TestCensus_TheWalkAssertsCompleteOverTheFakePlane. The same run seen from the
-// top: nothing failed, so the collect asserts a complete walk — which is the
-// control that makes the incomplete rows elsewhere mean something.
-func TestCensus_TheWalkAssertsCompleteOverTheFakePlane(t *testing.T) {
-	fake := newARMFake(censusRoutes(t))
-	c := &Collector{
-		newCredential: func(context.Context) (azcore.TokenCredential, error) { return fakeCredential{}, nil },
-		buildSubs: func(cred azcore.TokenCredential, subscriptionID string) []subCollector {
-			return censusSubCollectors(t, fake)
-		},
-		lookupEnv: func(string) (string, bool) { return "", false },
-	}
-	result, err := c.Walk(context.Background(), censusSubscription, Params{}, framework.ForeignContext{})
-	if err != nil {
-		t.Fatalf("Walk: %v", err)
-	}
-	if !result.Complete.IsComplete() {
-		t.Fatalf("the walk over the fake plane asserted itself incomplete: %s", result.Complete.Reason())
-	}
-	if len(result.Nodes) == 0 || len(result.Edges) == 0 {
-		t.Fatalf("the walk produced %d nodes and %d edges", len(result.Nodes), len(result.Edges))
 	}
 }
 

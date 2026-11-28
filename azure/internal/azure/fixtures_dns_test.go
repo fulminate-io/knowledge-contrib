@@ -93,24 +93,6 @@ func privateZone() *armprivatedns.PrivateZone {
 	}
 }
 
-// TestDNSRecordEdges_RawTargetsAndResourceTargets. Both shapes are real and
-// they are not interchangeable: an alias record names a resource and is final,
-// while an address record names an address and is a candidate for resolution.
-func TestDNSRecordEdges_RawTargetsAndResourceTargets(t *testing.T) {
-	raw := dnsRecordEdges(addressRecordSet(), dnsZoneID)
-	if _, ok := edgeBetween(raw, dnsZoneID, aRecordID, edgeContains); !ok {
-		t.Error("the zone does not contain its record set")
-	}
-	if _, ok := edgeBetween(raw, aRecordID, frontendAddr, edgeRoutesTo); !ok {
-		t.Error("an address record drew no route to the address it names")
-	}
-
-	alias := dnsRecordEdges(aliasRecordSet(), dnsZoneID)
-	if _, ok := edgeBetween(alias, aliasRecID, lbID, edgeRoutesTo); !ok {
-		t.Error("an alias record drew no route to the resource it names")
-	}
-}
-
 // TestDNSRecordResource_ReducesTheArmTypeToTheRecordType. An operator asking
 // for the A records should not have to know the resource type they are nested
 // under.

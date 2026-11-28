@@ -3,6 +3,9 @@
 package resolve_test
 
 import (
+	"cmp"
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/fulminate-io/knowledge-contrib/gcp/internal/gcpcontent"
@@ -30,128 +33,111 @@ func groupResource(t *testing.T) gcpgraph.Resource {
 	}
 }
 
-func TestIAMBindingGroupsRetargetsAndDropsThePlaceholder(t *testing.T) {
-	got := resolve.IAMBindingGroups(gcpgraph.Result{
-		Resources: []gcpgraph.Resource{groupResource(t)},
-		Relations: []gcpgraph.Relation{{
-			From: "roles/viewer", To: "group:team@example.com", Type: gcpgraph.EdgeGrants,
-		}},
-	})
-	if !hasEdge(got.Relations, "roles/viewer", groupID, gcpgraph.EdgeGrants) {
-		t.Fatalf("the grant was not re-targeted onto the group node: %v", edgeKeys(got.Relations))
+// TestIAMBindingGroupsRewritesOnlyACollectedGroupPlaceholder compares the whole
+// relation list each row yields, method and metadata included, and requires
+// every resource to pass through. A placeholder for a collected group is
+// re-targeted onto the group node with the placeholder dropped, once however
+// often it repeats; a placeholder for an uncollected group, a grant already
+// naming the group node, and every other relation pass through unchanged, as
+// does the whole walk when no group is collected.
+func TestIAMBindingGroupsRewritesOnlyACollectedGroupPlaceholder(t *testing.T) {
+	placeholder := gcpgraph.Relation{From: "roles/viewer", To: "group:team@example.com", Type: gcpgraph.EdgeGrants}
+	retargeted := gcpgraph.Relation{
+		From: "roles/viewer", To: groupID, Type: gcpgraph.EdgeGrants, Method: resolve.MethodIAMGroupResolve,
 	}
-	if hasEdge(got.Relations, "roles/viewer", "group:team@example.com", gcpgraph.EdgeGrants) {
-		t.Error("the raw group placeholder edge survived; it is a permanently dangling endpoint")
-	}
-	if len(got.Relations) != 1 {
-		t.Errorf("IAMBindingGroups(collected group) = %d relations, want 1: %v", len(got.Relations), edgeKeys(got.Relations))
-	}
-	if got.Relations[0].Method != resolve.MethodIAMGroupResolve {
-		t.Errorf("edge method: got %q, want %q", got.Relations[0].Method, resolve.MethodIAMGroupResolve)
-	}
-}
-
-// The cell that closes the axis: a placeholder whose email is NOT in the
-// collected group index is LEFT ALONE rather than dropped. Dropping it would
-// delete the only record that the binding exists.
-func TestIAMBindingGroupsLeavesAnUncollectedGroupAlone(t *testing.T) {
-	got := resolve.IAMBindingGroups(gcpgraph.Result{
-		Resources: []gcpgraph.Resource{groupResource(t)},
-		Relations: []gcpgraph.Relation{{
-			From: "roles/viewer", To: "group:other@example.com", Type: gcpgraph.EdgeGrants,
-		}},
-	})
-	if !hasEdge(got.Relations, "roles/viewer", "group:other@example.com", gcpgraph.EdgeGrants) {
-		t.Errorf("a placeholder for an uncollected group was dropped: %v", edgeKeys(got.Relations))
-	}
-	if len(got.Relations) != 1 {
-		t.Errorf("IAMBindingGroups(uncollected group) = %d relations, want 1: %v", len(got.Relations), edgeKeys(got.Relations))
-	}
-}
-
-// Every other relation passes through untouched, which is what makes this a
-// rewrite of one shape rather than a filter over the whole walk.
-func TestIAMBindingGroupsPassesEveryOtherRelationThrough(t *testing.T) {
-	got := resolve.IAMBindingGroups(gcpgraph.Result{
-		Resources: []gcpgraph.Resource{groupResource(t)},
-		Relations: []gcpgraph.Relation{
-			{From: "a", To: "b", Type: gcpgraph.EdgeBoundTo},
-			{From: "roles/viewer", To: "group:team@example.com", Type: gcpgraph.EdgeGrants},
-			{From: "c", To: "user:someone@example.com", Type: gcpgraph.EdgeGrants},
+	for _, tc := range []struct {
+		name      string
+		resources func(t *testing.T) []gcpgraph.Resource
+		relations []gcpgraph.Relation
+		want      []gcpgraph.Relation
+	}{
+		{
+			name:      "collected group",
+			resources: func(t *testing.T) []gcpgraph.Resource { return []gcpgraph.Resource{groupResource(t)} },
+			relations: []gcpgraph.Relation{placeholder},
+			want:      []gcpgraph.Relation{retargeted},
 		},
-	})
-	if !hasEdge(got.Relations, "a", "b", gcpgraph.EdgeBoundTo) {
-		t.Error("an unrelated edge was dropped")
-	}
-	if !hasEdge(got.Relations, "c", "user:someone@example.com", gcpgraph.EdgeGrants) {
-		t.Error("a grant to a non-group principal was dropped")
-	}
-	if len(got.Relations) != 3 {
-		t.Errorf("IAMBindingGroups(mixed relations) = %d relations, want 3: %v", len(got.Relations), edgeKeys(got.Relations))
-	}
-}
-
-// A membership edge that already names the group node is not a placeholder and
-// is not rewritten, so the resolver is keyed on the placeholder shape and not on
-// the edge type alone.
-func TestIAMBindingGroupsLeavesAnAlreadyResolvedGrantAlone(t *testing.T) {
-	got := resolve.IAMBindingGroups(gcpgraph.Result{
-		Resources: []gcpgraph.Resource{groupResource(t)},
-		Relations: []gcpgraph.Relation{{
-			From: "roles/viewer", To: groupID, Type: gcpgraph.EdgeGrants,
-			Metadata: map[string]string{"role_name": "roles/viewer"},
-		}},
-	})
-	if len(got.Relations) != 1 {
-		t.Fatalf("IAMBindingGroups(one binding) = %d relations, want 1: %v", len(got.Relations), edgeKeys(got.Relations))
-	}
-	if got.Relations[0].Metadata["role_name"] != "roles/viewer" {
-		t.Errorf("an already-resolved grant lost its metadata: %+v", got.Relations[0])
-	}
-	if got.Relations[0].Method == resolve.MethodIAMGroupResolve {
-		t.Error("an already-resolved grant was restamped as a resolution")
-	}
-}
-
-func TestIAMBindingGroupsDedupesRepeatedBindings(t *testing.T) {
-	got := resolve.IAMBindingGroups(gcpgraph.Result{
-		Resources: []gcpgraph.Resource{groupResource(t)},
-		Relations: []gcpgraph.Relation{
-			{From: "roles/viewer", To: "group:team@example.com", Type: gcpgraph.EdgeGrants},
-			{From: "roles/viewer", To: "group:team@example.com", Type: gcpgraph.EdgeGrants},
+		{
+			name:      "uncollected group",
+			resources: func(t *testing.T) []gcpgraph.Resource { return []gcpgraph.Resource{groupResource(t)} },
+			relations: []gcpgraph.Relation{{From: "roles/viewer", To: "group:other@example.com", Type: gcpgraph.EdgeGrants}},
+			want:      []gcpgraph.Relation{{From: "roles/viewer", To: "group:other@example.com", Type: gcpgraph.EdgeGrants}},
 		},
-	})
-	if len(got.Relations) != 1 {
-		t.Errorf("two identical bindings produced %d relations, want 1: %v",
-			len(got.Relations), edgeKeys(got.Relations))
-	}
-}
-
-// With no groups collected there is nothing to resolve against, and the walk
-// passes through unchanged rather than losing its placeholders.
-func TestIAMBindingGroupsWithNoGroupsIsAPassThrough(t *testing.T) {
-	got := resolve.IAMBindingGroups(gcpgraph.Result{
-		Relations: []gcpgraph.Relation{{
-			From: "roles/viewer", To: "group:team@example.com", Type: gcpgraph.EdgeGrants,
-		}},
-	})
-	if len(got.Relations) != 1 ||
-		!hasEdge(got.Relations, "roles/viewer", "group:team@example.com", gcpgraph.EdgeGrants) {
-		t.Errorf("the walk did not pass through unchanged: %v", edgeKeys(got.Relations))
-	}
-}
-
-// The resources the walk carries survive the rewrite: this resolver rewrites
-// edges and touches no node.
-func TestIAMBindingGroupsKeepsEveryResource(t *testing.T) {
-	in := gcpgraph.Result{
-		Resources: []gcpgraph.Resource{
-			groupResource(t),
-			{ID: "projects/proj-a/topics/t", ResourceType: gcpgraph.ResourceTypePubSubTopic},
+		{
+			name:      "other relations",
+			resources: func(t *testing.T) []gcpgraph.Resource { return []gcpgraph.Resource{groupResource(t)} },
+			relations: []gcpgraph.Relation{
+				{From: "a", To: "b", Type: gcpgraph.EdgeBoundTo},
+				placeholder,
+				{From: "c", To: "user:someone@example.com", Type: gcpgraph.EdgeGrants},
+			},
+			want: []gcpgraph.Relation{
+				{From: "a", To: "b", Type: gcpgraph.EdgeBoundTo},
+				retargeted,
+				{From: "c", To: "user:someone@example.com", Type: gcpgraph.EdgeGrants},
+			},
 		},
+		{
+			name:      "already resolved grant",
+			resources: func(t *testing.T) []gcpgraph.Resource { return []gcpgraph.Resource{groupResource(t)} },
+			relations: []gcpgraph.Relation{{
+				From: "roles/viewer", To: groupID, Type: gcpgraph.EdgeGrants,
+				Metadata: map[string]string{"role_name": "roles/viewer"},
+			}},
+			want: []gcpgraph.Relation{{
+				From: "roles/viewer", To: groupID, Type: gcpgraph.EdgeGrants,
+				Metadata: map[string]string{"role_name": "roles/viewer"},
+			}},
+		},
+		{
+			name:      "repeated binding",
+			resources: func(t *testing.T) []gcpgraph.Resource { return []gcpgraph.Resource{groupResource(t)} },
+			relations: []gcpgraph.Relation{placeholder, placeholder},
+			want:      []gcpgraph.Relation{retargeted},
+		},
+		{
+			name:      "no groups collected",
+			resources: func(*testing.T) []gcpgraph.Resource { return nil },
+			relations: []gcpgraph.Relation{placeholder},
+			want:      []gcpgraph.Relation{placeholder},
+		},
+		{
+			name: "resources only",
+			resources: func(t *testing.T) []gcpgraph.Resource {
+				return []gcpgraph.Resource{
+					groupResource(t),
+					{ID: "projects/proj-a/topics/t", ResourceType: gcpgraph.ResourceTypePubSubTopic},
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := gcpgraph.Result{Resources: tc.resources(t), Relations: tc.relations}
+			got := resolve.IAMBindingGroups(in)
+			if !sameRelations(got.Relations, tc.want) {
+				t.Errorf("IAMBindingGroups(%s) relations = %+v, want %+v", tc.name, got.Relations, tc.want)
+			}
+			if len(got.Resources) != len(in.Resources) {
+				t.Errorf("IAMBindingGroups(in) = %d resources, want %d", len(got.Resources), len(in.Resources))
+			}
+		})
 	}
-	got := resolve.IAMBindingGroups(in)
-	if len(got.Resources) != len(in.Resources) {
-		t.Errorf("IAMBindingGroups(in) = %d resources, want %d", len(got.Resources), len(in.Resources))
+}
+
+// sameRelations reports whether got and want hold the same relations, compared
+// on From, To, Type, Method and Metadata, in any order.
+func sameRelations(got, want []gcpgraph.Relation) bool {
+	if len(got) != len(want) {
+		return false
 	}
+	byKey := func(a, b gcpgraph.Relation) int {
+		return cmp.Or(cmp.Compare(a.From, b.From), cmp.Compare(a.To, b.To), cmp.Compare(a.Type, b.Type))
+	}
+	g, w := slices.Clone(got), slices.Clone(want)
+	slices.SortFunc(g, byKey)
+	slices.SortFunc(w, byKey)
+	return slices.EqualFunc(g, w, func(a, b gcpgraph.Relation) bool {
+		return a.From == b.From && a.To == b.To && a.Type == b.Type && a.Method == b.Method &&
+			maps.Equal(a.Metadata, b.Metadata)
+	})
 }

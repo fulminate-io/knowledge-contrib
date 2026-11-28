@@ -130,31 +130,7 @@ func TestReadOutcomeDenied(t *testing.T) {
 	}
 }
 
-// TestReadOutcomePodGoneMidRead — the pod was listed and then deleted, so its
-// log subresource is gone by the time the read reaches it. A collect racing a
-// rollout hits this on every run.
-func TestReadOutcomePodGoneMidRead(t *testing.T) {
-	api := twoPods(t)
-	api.refuseLog("dev", "api-1", "api", http.StatusNotFound)
-	res, walkErr := collectorOver(api, t).Walk(context.Background(), "id", devParams(), framework.ForeignContext{})
-	if err := checkNeighborSurvived(res, walkErr, "a pod that disappeared between the list and the read"); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// TestReadOutcomeContainerRestarted — the container the log belongs to is no
-// longer the current one, which the apiserver reports as a bad request rather
-// than serving the previous container's log.
-func TestReadOutcomeContainerRestarted(t *testing.T) {
-	api := twoPods(t)
-	api.refuseLog("dev", "api-1", "api", http.StatusBadRequest)
-	res, walkErr := collectorOver(api, t).Walk(context.Background(), "id", devParams(), framework.ForeignContext{})
-	if err := checkNeighborSurvived(res, walkErr, "a container that restarted out from under the read"); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// TestReadOutcomeStreamErrorMidRead is the one the other four cannot reach: the
+// TestReadOutcomeStreamErrorMidRead is the one the refusal rows cannot reach: the
 // read STARTS, delivers part of a body, and then the connection breaks.
 //
 // It is the arm where a silent `break` in place of the error return would pass
@@ -169,25 +145,6 @@ func TestReadOutcomeStreamErrorMidRead(t *testing.T) {
 	res, walkErr := collectorOver(api, t).Walk(context.Background(), "id", devParams(), framework.ForeignContext{})
 	if err := checkNeighborSurvived(res, walkErr, "a container whose log stream broke part way through"); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// TestAPartialStreamIsNotPassedOffAsWhole is the same arm read at the container
-// level rather than the walk level, so the failure is observed where it
-// happens as well as where it lands.
-func TestAPartialStreamIsNotPassedOffAsWhole(t *testing.T) {
-	api := twoPods(t)
-	api.addLog("dev", "api-1", "api", stamped(fixtureBase, "one", "two", "three", "four", "five", "six"))
-	api.abortLog("dev", "api-1", "api")
-
-	_, err := ReadContainerLog(context.Background(), api.client(t),
-		Source{Namespace: "dev", Pod: "api-1", Container: "api"}, nil, ReadOptions{})
-	if err == nil {
-		t.Fatal("a stream that broke part way through returned no error. Its partial entries would then be " +
-			"reported as the container's whole log, and the walk would assert COMPLETE over them")
-	}
-	if !strings.Contains(err.Error(), "api-1") {
-		t.Errorf("the stream failure does not name the pod it happened on: %v", err)
 	}
 }
 

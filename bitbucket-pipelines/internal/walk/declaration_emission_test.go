@@ -4,6 +4,7 @@ package walk_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sort"
 	"testing"
@@ -49,56 +50,64 @@ func walkTheRecordedWorkspace(t *testing.T) framework.Result {
 	return result
 }
 
-func TestEveryEmittedNodeTypeIsDeclaredAndEveryDeclaredOneIsEmitted(t *testing.T) {
+// TestEveryEmittedTypeIsDeclaredAndEveryDeclaredNodeTypeIsEmitted walks the
+// recorded workspace once and holds each vocabulary the walk emitted against the
+// one Describe declares: node types in both directions, edge types emitted within
+// declared.
+func TestEveryEmittedTypeIsDeclaredAndEveryDeclaredNodeTypeIsEmitted(t *testing.T) {
 	got := walkTheRecordedWorkspace(t)
+	decl := walk.Collector{}.Describe()
 
-	// THE KNOWN POSITIVE. Every assertion below passes vacuously over a walk that
-	// emitted nothing, and a fixture that stopped answering would produce exactly
-	// that, so the emitted set is required to be non-empty first.
-	if len(got.Nodes) == 0 {
-		t.Fatal("the fixture walk emitted no nodes at all; the vocabulary assertions below " +
-			"would hold over an empty set and say nothing")
-	}
-
-	declared := walk.Collector{}.Describe().NodeTypes
-	emitted := map[string]int{}
+	type emission struct{ where, typ string }
+	var nodes, edges []emission
 	for _, node := range got.Nodes {
-		emitted[node.Type]++
+		nodes = append(nodes, emission{where: fmt.Sprintf("the node %q", node.ID), typ: node.Type})
 	}
-
-	for _, node := range got.Nodes {
-		if !slices.Contains(declared, node.Type) {
-			t.Errorf(`the walk emitted the node %q with the node type %q, which the describe declaration does not name; it declares %v.
-The server refuses an undeclared node type by name on the first chunk, so this is every collect of this collector failing at ingest.`,
-				node.ID, node.Type, declared)
-			break
-		}
-	}
-
-	for _, want := range declared {
-		if emitted[want] == 0 {
-			t.Errorf(`the describe declaration names the node type %q, which this walk emits on no node; the emitted types are %v.
-A declared type nothing produces is a promise to a consumer that this collector does not keep.`, want, sortedKeys(emitted))
-		}
-	}
-}
-
-func TestEveryEmittedEdgeTypeIsDeclared(t *testing.T) {
-	got := walkTheRecordedWorkspace(t)
-
-	// The known positive, on the same terms as the node row above.
-	if len(got.Edges) == 0 {
-		t.Fatal("the fixture walk emitted no edges at all; the assertion below would hold " +
-			"over an empty set")
-	}
-
-	declared := walk.Collector{}.Describe().EdgeTypes
 	for _, edge := range got.Edges {
-		if !slices.Contains(declared, edge.Type) {
-			t.Errorf("the walk emitted the edge %s -> %s with the edge type %q, which the "+
-				"describe declaration does not name; it declares %v.",
-				edge.FromID, edge.ToID, edge.Type, declared)
-			break
+		edges = append(edges, emission{where: fmt.Sprintf("the edge %s -> %s", edge.FromID, edge.ToID), typ: edge.Type})
+	}
+
+	for _, row := range []struct {
+		vocabulary           string
+		declared             []string
+		emitted              []emission
+		everyDeclaredEmitted bool
+		refusal              string
+	}{
+		{vocabulary: "node", declared: decl.NodeTypes, emitted: nodes, everyDeclaredEmitted: true,
+			refusal: "\nThe server refuses an undeclared node type by name on the first chunk, so this is " +
+				"every collect of this collector failing at ingest."},
+		{vocabulary: "edge", declared: decl.EdgeTypes, emitted: edges},
+	} {
+		// THE KNOWN POSITIVE. Every assertion below passes vacuously over a walk
+		// that emitted nothing, and a fixture that stopped answering would produce
+		// exactly that, so the emitted set is required to be non-empty first.
+		if len(row.emitted) == 0 {
+			t.Errorf("the fixture walk emitted no %ss at all; the vocabulary assertions would hold "+
+				"over an empty set and say nothing", row.vocabulary)
+			continue
+		}
+
+		counts := map[string]int{}
+		for _, e := range row.emitted {
+			counts[e.typ]++
+		}
+		for _, e := range row.emitted {
+			if !slices.Contains(row.declared, e.typ) {
+				t.Errorf("the walk emitted %s with the %s type %q, which the describe declaration "+
+					"does not name; it declares %v.%s", e.where, row.vocabulary, e.typ, row.declared, row.refusal)
+				break
+			}
+		}
+		if !row.everyDeclaredEmitted {
+			continue
+		}
+		for _, want := range row.declared {
+			if counts[want] == 0 {
+				t.Errorf(`the describe declaration names the %s type %q, which this walk emits on no %s; the emitted types are %v.
+A declared type nothing produces is a promise to a consumer that this collector does not keep.`,
+					row.vocabulary, want, row.vocabulary, sortedKeys(counts))
+			}
 		}
 	}
 }

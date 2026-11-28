@@ -4,8 +4,8 @@ package k8slogs
 
 import (
 	"encoding/json"
-	"os"
-	"strings"
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -42,10 +42,10 @@ import (
 
 func TestDeclaredForeignContext_NamesTheProviderFamiliesAndTheFieldsTheReadNeeds(t *testing.T) {
 	decl := DeclaredForeignContext()
-	require.Len(t, decl, len(cloudProviderFamilies()),
+	require.Equal(t, correlatedFamilies, slices.Sorted(maps.Keys(decl)),
 		"one declaration per provider family this collector can correlate against")
 
-	for _, family := range cloudProviderFamilies() {
+	for _, family := range correlatedFamilies {
 		d, ok := decl[family]
 		require.Truef(t, ok, "no declaration for the %q family", family)
 
@@ -182,19 +182,6 @@ func TestExampleEntry_CarriesTheDeclaredContext(t *testing.T) {
 	var gcp map[string]any
 	require.NoError(t, json.Unmarshal(entry.Context[familyGCP], &gcp))
 	assert.Emptyf(t, gcp, "the %q entry renders as the bare family key; it declares no node types", familyGCP)
-}
-
-// TestTheREADMEDisclosesTheGCPEntrySelectsNothing is the prose half of the same
-// disclosure. The Reason is not rendered into the entry, so the README is where
-// an operator reading the block learns that the gcp arm resolves nothing — and
-// without this pin the block ships beside prose that says the opposite.
-func TestTheREADMEDisclosesTheGCPEntrySelectsNothing(t *testing.T) {
-	body, err := os.ReadFile(readmePath)
-	require.NoError(t, err, "this module's README could not be read")
-	for _, phrase := range []string{"no node types", "gcp"} {
-		assert.Containsf(t, strings.ToLower(string(body)), phrase,
-			"the README must say the gcp entry declares %s and therefore resolves nothing", phrase)
-	}
 }
 
 // THE README PIN IS NOT DUPLICATED HERE. env_test.go's

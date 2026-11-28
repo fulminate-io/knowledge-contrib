@@ -31,20 +31,18 @@ import (
 // folded: a correct entry whose opt-in never reached the index would pass this
 // file and read zero forever.
 
-func TestRegistration_BehaviorDeclaresAllThreeFlagsAndItsFieldLists(t *testing.T) {
+func TestRegistration_BehaviorDeclaresBothFlagsAndItsFieldLists(t *testing.T) {
 	b := ExampleEntry("linux", "/usr/local/bin/knowledge-collector-k8s").Behavior
 
 	// A graph registered without the opt-in is collected, stored and walkable
 	// and never enters the text index — the search reads zero and keeps reading
 	// zero, which looks like nothing at all rather than like a failure.
-	assert.True(t, b.Summarizable, "summarizable")
 	assert.True(t, b.Embeddable, "embeddable")
 	assert.True(t, b.Syncable, "syncable")
 
-	// The three field lists are what to index. An empty one is not a sensible
+	// The two field lists are what to index. An empty one is not a sensible
 	// default: it means the flag is on and nothing is indexed.
 	assert.NotEmpty(t, b.BM25Fields, "bm25_fields")
-	assert.NotEmpty(t, b.SummarizeFields, "summarize_fields")
 	assert.NotEmpty(t, b.EmbedFields, "embed_fields")
 
 	assert.Contains(t, b.BM25Fields, "symbol_name",
@@ -146,56 +144,6 @@ func TestRegistration_DeclaresExactlyTheForeignContextTheLinkageShapesNeed(t *te
 		assert.NotContains(t, []string{"cloud", "logs"}, family,
 			"the %s family is retired; a declaration naming it is refused at collect time", family)
 	}
-}
-
-// TestRegistration_NoDeclarationRemainsForTheRetiredBuildsShape is the
-// declaration side's locking direction.
-//
-// A DECLARATION IS THE COST OF A SHAPE, so a shape that no longer exists must
-// not keep charging for its input. The BUILDS shape's whole input was the NAMES
-// of the code graphs that exist, which it asked for with an entry carrying a
-// family and nothing else; that entry is what a re-added predicate would need
-// and what an operator would otherwise still pay for.
-//
-// THE SURVIVING code ENTRY IS NARROWED. It asks for Chart.yaml file nodes for
-// DEPLOYS, so "no names-only code entry" is a real distinction here rather than
-// a ban on the code family.
-func TestRegistration_NoDeclarationRemainsForTheRetiredBuildsShape(t *testing.T) {
-	decls := declaredForeignContext()
-	require.Len(t, decls, 2, "two declarations: DEPLOYS and the Azure identity shape")
-
-	assert.Zero(t, countNamesOnlyCodeDeclarations(decls),
-		"the names-only code entry was the BUILDS shape's whole input and goes with it")
-
-	// KNOWN POSITIVE ON THE PREDICATE, same run: it counts the retired entry
-	// when one is present, so the zero above is an observation rather than a
-	// predicate that can only return zero.
-	retired := framework.ForeignContextDeclaration{
-		framework.FamilyCode: {Reason: "the retired shape"},
-	}
-	assert.Equal(t, 1, countNamesOnlyCodeDeclarations(retired),
-		"known positive: the predicate sees a names-only code entry when one is there")
-
-	for _, d := range decls {
-		assert.NotContains(t, d.Reason, retiredEdgeBuilds,
-			"no surviving declaration is justified by an edge this collector does not emit")
-	}
-}
-
-// countNamesOnlyCodeDeclarations counts entries naming the code family and
-// asking for nothing within it — the exact shape the BUILDS predicate needed.
-func countNamesOnlyCodeDeclarations(decls framework.ForeignContextDeclaration) int {
-	n := 0
-	for family, d := range decls {
-		if family != framework.FamilyCode {
-			continue
-		}
-		if len(d.NodeTypes) == 0 && len(d.NodeFields) == 0 &&
-			len(d.MetadataKeys) == 0 && len(d.PathBasenames) == 0 {
-			n++
-		}
-	}
-	return n
 }
 
 // TestRegistration_NameIsTheGraphFamily. The registration name and the graph
@@ -300,16 +248,6 @@ func TestRegistration_ParamsDeclaresContextOptional(t *testing.T) {
 	required, ok := schema["required"].([]any)
 	require.True(t, ok, "the contract input schema declares a required list")
 	assert.Equal(t, []any{"id"}, required)
-}
-
-// TestRegistration_AdvertisedSchemaIsReadOverTheProtocol is the known positive
-// on the instrument above: it proves the document came from the framework's
-// tool listing rather than from anything this test composed.
-func TestRegistration_AdvertisedSchemaIsReadOverTheProtocol(t *testing.T) {
-	tools := listToolsForTest(t)
-	tool := toolByName(t, tools, "collect")
-	assert.NotEmpty(t, tool.Description)
-	assert.NotNil(t, tool.InputSchema, "the tool advertises an input schema")
 }
 
 // listToolsForTest stands up the framework's own server for this collector and

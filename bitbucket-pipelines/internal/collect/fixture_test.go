@@ -131,8 +131,13 @@ func newFixture(t *testing.T) *fixtureServer {
 
 // client is a client pointed at this fixture, with the credentials the handler
 // asserts on.
+//
+// ITS 429 WAIT IS ZERO: a rate-limited read here retries at once, so a row that
+// drives every attempt of the retry budget spends no wall time on it. The
+// Retry-After parse is bbclient's own row.
 func (f *fixtureServer) client() *bbclient.Client {
-	return bbclient.NewAt(f.server.URL, f.server.Client(), "fixture-user", "fixture-app-password")
+	return bbclient.NewAt(f.server.URL, f.server.Client(), "fixture-user", "fixture-app-password",
+		func(string) time.Duration { return 0 })
 }
 
 // requests is how many times a path was fetched.
@@ -166,10 +171,8 @@ func (f *fixtureServer) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if status, injected := f.status[path]; injected {
 		if status == http.StatusTooManyRequests {
-			// A Retry-After of zero, which the client FLOORS at one second rather
-			// than taking literally. It keeps the four-attempt row honest — every
-			// attempt is really made and really waited on — without spending the
-			// header's two-second default on it four times.
+			// A Retry-After the provider would send; the fixture's client waits
+			// zero whatever it says.
 			w.Header().Set("Retry-After", "0")
 		}
 		w.WriteHeader(status)

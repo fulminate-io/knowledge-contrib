@@ -72,18 +72,26 @@ func TestNoCredentialValueReachesAnyByteOfTheResult(t *testing.T) {
 	}
 }
 
-// TestAVariableNodeCarriesOnlyItsAllowedFields is the same rule stated per field
-// rather than per byte, so a failure names WHICH carrier grew.
-func TestAVariableNodeCarriesOnlyItsAllowedFields(t *testing.T) {
+// TestAVariableNodeCarriesItsKeyAndFlagsAndOnlyItsAllowedFields is the shape row
+// for the one resource whose value is a live credential, stated per field rather
+// than per byte, so a failure names WHICH carrier grew: each variable node is
+// named by its key, carries no content (there is nothing to put in it but the
+// value), carries the wanted metadata values, and carries no metadata key outside
+// its allowlist once built.
+func TestAVariableNodeCarriesItsKeyAndFlagsAndOnlyItsAllowedFields(t *testing.T) {
 	got := runOne(t, fixtureAPI(), "gitlab-variables")
 
 	for _, row := range []struct {
 		id      string
+		name    string
+		want    map[string]string
 		allowed []string
 	}{
-		{id: "gitlab:acme/Variable/acme/api/API_KEY",
+		{id: "gitlab:acme/Variable/acme/api/API_KEY", name: "API_KEY",
+			want:    map[string]string{"scope": "project", "project": apiPath, "protected": "true", "masked": "true"},
 			allowed: []string{"scope", "project", "protected", "masked", "resource_type", "provider"}},
-		{id: "gitlab:acme/Variable/acme/GROUP_DEPLOY_TOKEN",
+		{id: "gitlab:acme/Variable/acme/GROUP_DEPLOY_TOKEN", name: "GROUP_DEPLOY_TOKEN",
+			want:    map[string]string{"scope": "group", "group": fixtureGroup},
 			allowed: []string{"scope", "group", "resource_type", "provider"}},
 	} {
 		res, ok := resourceByID(got, row.id)
@@ -91,12 +99,21 @@ func TestAVariableNodeCarriesOnlyItsAllowedFields(t *testing.T) {
 			t.Errorf("the variable node %q is missing", row.id)
 			continue
 		}
+		if res.Name != row.name {
+			t.Errorf("the variable node %q is named %q, want its key %q", row.id, res.Name, row.name)
+		}
 		if res.Content != "" {
 			t.Errorf("%q carries content %q; a variable node carries none", row.id, res.Content)
 		}
+		for key, want := range row.want {
+			if res.Metadata[key] != want {
+				t.Errorf("%q has %q = %q, want %q", row.id, key, res.Metadata[key], want)
+			}
+		}
 		nodes, _, err := glgraph.Build(glgraph.Result{Resources: []glgraph.Resource{res}})
 		if err != nil {
-			t.Fatalf("building %q: %v", row.id, err)
+			t.Errorf("building %q: %v", row.id, err)
+			continue
 		}
 		for key := range nodes[0].Metadata {
 			if !contains(row.allowed, key) {

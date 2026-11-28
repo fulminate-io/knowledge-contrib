@@ -54,7 +54,7 @@ func TestResolutionsArriveThroughTheCollectInput(t *testing.T) {
 	}))
 	defer loki.Close()
 
-	session := child(t, childModeReal, nil)
+	session := child(t, nil)
 	call := func(context map[string]any) *mcp.CallToolResult {
 		t.Helper()
 		args := map[string]any{
@@ -128,6 +128,22 @@ func TestResolutionsArriveThroughTheCollectInput(t *testing.T) {
 		t.Fatalf("EMITTED_BY carries target_graph %v; the proxy is a node of this collect's own graph", got)
 	}
 
+	// THE DISCRIMINATION: a block of the same family that arrives and names a
+	// resource no label matches yields no proxy, so the assertions above observe
+	// the MATCH rather than the block's mere presence.
+	unmatched := envelopeOf(t, call(map[string]any{
+		family: []any{map[string]any{
+			"graph_name": "acct-1",
+			"nodes": []any{map[string]any{
+				"id": "i-other", "type": DeclaredForeignContext()[family].NodeTypes[0], "symbol_name": "payments",
+			}},
+			"edges": []any{},
+		}},
+	}))
+	if n := len(nodesOfType(unmatched, "proxy")); n != 0 {
+		t.Fatalf("a block naming a resource no label matches produced %d proxy nodes", n)
+	}
+
 	// THE SAME COLLECT WITH NO BLOCK, in the same run, is the control that makes
 	// the assertions above about the BLOCK rather than about this collector
 	// emitting a proxy for every stream it sees.
@@ -145,51 +161,6 @@ func TestResolutionsArriveThroughTheCollectInput(t *testing.T) {
 		if a == 0 || a != b {
 			t.Fatalf("%s nodes: %d with the block, %d without; the block must not change the base floor", want, a, b)
 		}
-	}
-}
-
-// TestADeclaredResourceMatchingNoLabelResolvesNothing is the round trip's
-// discrimination: a block that arrives and names a resource no label matches
-// yields no proxy, so the test above observes the MATCH rather than the
-// block's mere presence.
-func TestADeclaredResourceMatchingNoLabelResolvesNothing(t *testing.T) {
-	end := time.Date(2026, 9, 7, 13, 0, 0, 0, time.UTC)
-	loki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status": "success",
-			"data": map[string]any{"result": []map[string]any{{
-				"stream": map[string]string{"app": "checkout"},
-				"values": [][]string{{strconv.FormatInt(end.UnixNano(), 10), "disk pressure detected"}},
-			}}},
-		})
-	}))
-	defer loki.Close()
-
-	session := child(t, childModeReal, nil)
-	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-		Name: collect.ToolName,
-		Arguments: map[string]any{
-			"id": "my-collect-id",
-			"params": map[string]any{
-				"address": loki.URL, "start": "2026-09-07T12:00:00Z", "end": "2026-09-07T13:00:01Z",
-			},
-			"context": map[string]any{
-				"cloud": []any{map[string]any{
-					"graph_name": "acct-1",
-					"nodes":      []any{map[string]any{"id": "i-other", "symbol_name": "payments"}},
-					"edges":      []any{},
-				}},
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("calling the tool: %v", err)
-	}
-	if res.IsError {
-		t.Fatalf("the collect failed: %s", resultText(res))
-	}
-	if n := len(nodesOfType(envelopeOf(t, res), "proxy")); n != 0 {
-		t.Fatalf("a block naming a resource no label matches produced %d proxy nodes", n)
 	}
 }
 
@@ -237,7 +208,7 @@ func edgesOfType(envelope map[string]any, want string) []map[string]any {
 // thing that separates this run from its control below.
 func TestAConfirmedCorrelationReachesTheGraphThroughTheRealChild(t *testing.T) {
 	loki := correlationLoki(t)
-	session := child(t, childModeReal, nil)
+	session := child(t, nil)
 
 	withDependency := collectWithContext(t, session, loki.URL, map[string]any{
 		"cloud": []any{map[string]any{

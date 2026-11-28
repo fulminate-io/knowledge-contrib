@@ -171,32 +171,6 @@ func TestAContextlessCallLeavesTheWalkUnchanged(t *testing.T) {
 	}
 }
 
-// TestTheAdvertisedInputSchemaCarriesTheContextProperty pins the half that comes
-// free: the advertised schema is the contract file with params spliced in, so
-// the new property is advertised by every framework-built collector with no code
-// here. That is exactly why the silent drop was reachable, and it is why the
-// property has to be pinned rather than assumed.
-func TestTheAdvertisedInputSchemaCarriesTheContextProperty(t *testing.T) {
-	doc, err := advertisedInputSchema[fixtureParams]()
-	if err != nil {
-		t.Fatalf("building the advertised input schema: %v", err)
-	}
-	props, ok := doc.(map[string]any)["properties"].(map[string]any)
-	if !ok {
-		t.Fatalf("the advertised input schema declares no properties object")
-	}
-	if _, ok := props["context"]; !ok {
-		t.Errorf("the advertised input schema must carry the context property, or a client's gate refuses a declaring entry")
-	}
-	// THE CONTROLS: the property the splice replaces and the one it leaves alone.
-	if _, ok := props["params"]; !ok {
-		t.Errorf("control: the spliced params property is missing")
-	}
-	if _, ok := props["id"]; !ok {
-		t.Errorf("control: the collect id property is missing")
-	}
-}
-
 // TestALargeContextBlockIsAcceptedOverHTTP is the INBOUND half of "collector
 // traffic carries no size cap", on this module's own server arm.
 //

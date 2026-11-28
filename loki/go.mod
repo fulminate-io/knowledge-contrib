@@ -2,7 +2,7 @@ module github.com/fulminate-io/knowledge-contrib/loki
 
 go 1.26.4
 
-toolchain go1.27.3
+toolchain go1.27.4
 
 // Dependency-purity lock: this module is a CONTRIB COLLECTOR. It requires the
 // collector framework and nothing else of ours — not the root contract module,
@@ -23,12 +23,12 @@ toolchain go1.27.3
 // github.com/klauspost/compress is a NON-TEST dependency and is forced: a
 // log-chunk's Content is a zstd frame, and Go's standard library carries no
 // usable zstd (internal/zstd is decode-only and importable only inside std).
-// It is pinned at v1.19.1 to match the client module the parity target is
+// It is pinned at v1.20.2 to match the client module the parity target is
 // measured against.
 require (
 	github.com/fulminate-io/knowledge-contrib/common/correlation v0.0.0
 	github.com/fulminate-io/knowledge-contrib/framework v0.0.0
-	github.com/klauspost/compress v1.19.1
+	github.com/klauspost/compress v1.20.2
 )
 
 require github.com/modelcontextprotocol/go-sdk v1.7.0
@@ -41,7 +41,7 @@ require (
 	go.uber.org/goleak v1.3.0 // indirect
 	golang.org/x/oauth2 v0.35.0 // indirect
 	golang.org/x/sync v0.20.0 // indirect
-	golang.org/x/sys v0.41.0 // indirect
+	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 )
 

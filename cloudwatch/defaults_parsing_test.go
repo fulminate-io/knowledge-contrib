@@ -17,7 +17,7 @@ import (
 // id, so the trigger point is part of stream identity.
 func TestStreamNameLimitIsObserved(t *testing.T) {
 	atLimit := strings.Repeat("a", builtinStreamNameLimit)
-	entry, err := normalizeEntry(event(1772366774000, atLimit, "x"), "/g")
+	entry, err := normalizeEntry(event(1772366774000, atLimit), "/g")
 	if err != nil {
 		t.Fatalf("normalizeEntry: %v", err)
 	}
@@ -26,7 +26,7 @@ func TestStreamNameLimitIsObserved(t *testing.T) {
 	}
 
 	pastLimit := strings.Repeat("a", builtinStreamNameLimit+1)
-	entry, err = normalizeEntry(event(1772366774000, pastLimit, "x"), "/g")
+	entry, err = normalizeEntry(event(1772366774000, pastLimit), "/g")
 	if err != nil {
 		t.Fatalf("normalizeEntry: %v", err)
 	}
@@ -36,21 +36,6 @@ func TestStreamNameLimitIsObserved(t *testing.T) {
 	if len(entry.Labels["log_stream"]) != builtinStreamNameKeep+3 {
 		t.Errorf("the truncated name is %d characters, want %d kept plus an ellipsis",
 			len(entry.Labels["log_stream"]), builtinStreamNameKeep)
-	}
-}
-
-// TestSeverityPrefixMaxLenIsObserved straddles how far into a line a leading
-// severity token may end. EMERGENCY is nine characters, one past the production
-// limit, so it is NOT read as a prefix; ERROR is five and is.
-func TestSeverityPrefixMaxLenIsObserved(t *testing.T) {
-	msg, sev := parseLogMessage("EMERGENCY disk failure")
-	if sev != SeverityInfo || msg != "EMERGENCY disk failure" {
-		t.Errorf("a nine-character severity token was read as a prefix (message %q severity %q); the limit "+
-			"is %d", msg, sev, builtinSeverityPrefixMaxLen)
-	}
-	msg, sev = parseLogMessage("ERROR disk failure")
-	if sev != SeverityError || msg != "disk failure" {
-		t.Errorf("a five-character severity token was NOT read as a prefix (message %q severity %q)", msg, sev)
 	}
 }
 

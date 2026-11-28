@@ -29,17 +29,15 @@ import (
 //
 // THE FIELD LISTS ARE THE ONES THE WORKED ENTRY ALREADY CARRIED, with the same
 // reasoning: the content is a JSON document or a workflow definition, so the
-// embed text is the summary and the name, the summarizer gets the content, and
-// the keyword document is all three.
+// embed text is the summary and the name, and the keyword document is all three.
+// Each node's summary is this collector's own, written by the walk.
 func (c Collector) Describe() framework.Declaration {
 	return framework.Declaration{
 		Behavior: framework.BehaviorDeclaration{
-			Summarizable:    new(true),
-			Embeddable:      new(true),
-			Syncable:        new(true),
-			EmbedFields:     []string{"summary", "symbol_name"},
-			SummarizeFields: []string{"content", "symbol_name", "summary"},
-			Bm25Fields:      []string{"symbol_name", "summary", "content"},
+			Embeddable:  new(true),
+			Syncable:    new(true),
+			EmbedFields: []string{"summary", "symbol_name"},
+			Bm25Fields:  []string{"symbol_name", "summary", "content"},
 		},
 		// THE ONE CONTRACT NODE TYPE THIS WALK STAMPS ON EVERY NODE, which is
 		// what `node_types` means: the set the server checks an INGESTED node's

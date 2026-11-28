@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -52,67 +53,87 @@ func hitSourceRoutes(t *testing.T) map[string][]answer {
 	return routes
 }
 
-func wantEntries(t *testing.T, f *fixture, p walk.Params, wantQueries int) {
-	t.Helper()
-	res := f.mustWalk(t, p)
-	if !res.Complete.IsComplete() {
-		t.Fatalf("the walk reported incomplete: %s", res.Complete.Reason())
-	}
-	pages := nodesOfType(res, walk.NodePage)
-	for _, id := range []string{rowOne, rowTwo} {
-		if _, read := pages[walk.PageID(id)]; !read {
-			t.Errorf("entry %s was not emitted; emitted %v", id, sortedKeys(pages))
-		}
-	}
-	if n := len(f.requestsWith("POST /data_sources/" + sourceHit)); n != wantQueries {
-		t.Errorf("data source %s was queried %d times, want %d", sourceHit, n, wantQueries)
-	}
-}
-
-// TestTheSameDataSourceUnderTwoFiltersReadsBoth: each filter's query runs and
-// the entries either selects are emitted.
-func TestTheSameDataSourceUnderTwoFiltersReadsBoth(t *testing.T) {
-	done, _ := filterOf(t, filterDone)
-	doing, _ := filterOf(t, filterDoing)
-	f := newFixture(t, hitSourceRoutes(t))
-	wantEntries(t, f, walk.Params{DataSources: []walk.DataSourceQuery{{ID: sourceHit, Filter: done}, {ID: sourceHit, Filter: doing}}}, 2)
-}
-
-// TestAFilteredDataSourceReachedAgainBySearchIsReadUnfiltered: a title search
-// hit on a data source the collect queried with a filter queries it again
-// with no filter, and every entry is emitted.
-func TestAFilteredDataSourceReachedAgainBySearchIsReadUnfiltered(t *testing.T) {
-	done, _ := filterOf(t, filterDone)
-	f := newFixture(t, hitSourceRoutes(t))
-	wantEntries(t, f, walk.Params{DataSources: []walk.DataSourceQuery{{ID: sourceHit, Filter: done}}, TitleSearch: []string{"roadmap"}}, 2)
-	unfiltered := 0
-	for _, r := range f.requestsWith("POST /data_sources/" + sourceHit) {
-		if _, filtered := r.body["filter"]; !filtered {
-			unfiltered++
-		}
-	}
-	if unfiltered != 1 {
-		t.Errorf("got %d unfiltered queries of the search hit, want 1", unfiltered)
-	}
-}
-
-// TestASelectorRepeatedOrCoveredByAnUnfilteredReadIsNotQueriedAgain: the same
-// filter twice is one query, and a filtered selector after the data source was
-// read unfiltered makes no query.
-func TestASelectorRepeatedOrCoveredByAnUnfilteredReadIsNotQueriedAgain(t *testing.T) {
-	done, _ := filterOf(t, filterDone)
+// TestEachDataSourceReadIsQueriedOncePerDistinctFilter holds one row per way a
+// data source is reached more than once, and checks the filter each query of
+// sourceHit carried on the wire ("none" for an unfiltered one). Two filters on
+// one data source each run, and the entries either selects are emitted. A
+// title search hit on a data source the collect queried with a filter queries
+// it again with no filter, and every entry is emitted. The same filter twice
+// is one query, and a filtered selector after the data source was read
+// unfiltered makes no query.
+func TestEachDataSourceReadIsQueriedOncePerDistinctFilter(t *testing.T) {
+	done, doneJSON := filterOf(t, filterDone)
+	doing, doingJSON := filterOf(t, filterDoing)
 	again, _ := filterOf(t, filterDone)
-	f := newFixture(t, hitSourceRoutes(t))
-	f.mustWalk(t, walk.Params{DataSources: []walk.DataSourceQuery{{ID: sourceHit, Filter: done}, {ID: sourceHit, Filter: again}}})
-	if n := len(f.requestsWith("POST /data_sources/" + sourceHit)); n != 1 {
-		t.Errorf("the same filter twice made %d queries, want 1", n)
-	}
-
-	f2 := newFixture(t, hitSourceRoutes(t))
-	wantEntries(t, f2, walk.Params{TitleSearch: []string{"roadmap"}, DataSources: []walk.DataSourceQuery{{ID: sourceArchive, Filter: done}},
-		Databases: []string{databaseTasks}}, 1)
-	if n := len(f2.requestsWith("POST /data_sources/" + sourceArchive)); n != 1 {
-		t.Errorf("a filtered selector after the unfiltered database read made %d queries of the data source in all, want 1", n)
+	for _, row := range []struct {
+		name   string
+		params walk.Params
+		// entries requires a complete walk that emitted rowOne and rowTwo.
+		entries bool
+		// wantHitFilters is the filter of each query of sourceHit, in any order.
+		wantHitFilters []string
+		// wantArchiveQueries, when set, is how often sourceArchive was queried.
+		wantArchiveQueries int
+	}{
+		{name: "two_filters_on_one_data_source",
+			params:         walk.Params{DataSources: []walk.DataSourceQuery{{ID: sourceHit, Filter: done}, {ID: sourceHit, Filter: doing}}},
+			entries:        true,
+			wantHitFilters: []string{doingJSON, doneJSON}},
+		{name: "a_filtered_data_source_reached_again_by_search",
+			params:         walk.Params{DataSources: []walk.DataSourceQuery{{ID: sourceHit, Filter: done}}, TitleSearch: []string{"roadmap"}},
+			entries:        true,
+			wantHitFilters: []string{doneJSON, "none"}},
+		{name: "the_same_filter_twice",
+			params:         walk.Params{DataSources: []walk.DataSourceQuery{{ID: sourceHit, Filter: done}, {ID: sourceHit, Filter: again}}},
+			wantHitFilters: []string{doneJSON}},
+		{name: "a_filtered_selector_after_an_unfiltered_read",
+			params: walk.Params{TitleSearch: []string{"roadmap"}, DataSources: []walk.DataSourceQuery{{ID: sourceArchive, Filter: done}},
+				Databases: []string{databaseTasks}},
+			entries:            true,
+			wantHitFilters:     []string{"none"},
+			wantArchiveQueries: 1},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			f := newFixture(t, hitSourceRoutes(t))
+			res := f.mustWalk(t, row.params)
+			if row.entries {
+				if !res.Complete.IsComplete() {
+					t.Fatalf("the walk reported incomplete: %s", res.Complete.Reason())
+				}
+				pages := nodesOfType(res, walk.NodePage)
+				for _, id := range []string{rowOne, rowTwo} {
+					if _, read := pages[walk.PageID(id)]; !read {
+						t.Errorf("entry %s was not emitted; emitted %v", id, sortedKeys(pages))
+					}
+				}
+			}
+			var filters []string
+			for _, r := range f.requestsWith("POST /data_sources/" + sourceHit) {
+				filter, filtered := r.body["filter"]
+				if !filtered {
+					filters = append(filters, "none")
+					continue
+				}
+				encoded, err := json.Marshal(filter)
+				if err != nil {
+					t.Fatalf("re-encoding a recorded filter: %v", err)
+				}
+				filters = append(filters, string(encoded))
+			}
+			want := slices.Clone(row.wantHitFilters)
+			slices.Sort(filters)
+			slices.Sort(want)
+			if !slices.Equal(filters, want) {
+				t.Errorf("data source %s was queried with the filters %q, want %q", sourceHit, filters, want)
+			}
+			if row.wantArchiveQueries == 0 {
+				return
+			}
+			if n := len(f.requestsWith("POST /data_sources/" + sourceArchive)); n != row.wantArchiveQueries {
+				t.Errorf("a filtered selector after the unfiltered database read made %d queries of the data "+
+					"source in all, want %d", n, row.wantArchiveQueries)
+			}
+		})
 	}
 }
 

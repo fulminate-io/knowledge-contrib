@@ -90,36 +90,6 @@ func nodesByType(nodes []framework.Node, want string) map[string]framework.Node 
 	return out
 }
 
-// TestEmittedGraphCarriesTheFourNodeTypesAndThreeEdgeTypes is the vocabulary
-// floor. It is the weakest assertion in this file and is here so a missing
-// FAMILY is a one-line failure rather than a puzzling per-node one.
-func TestEmittedGraphCarriesTheFourNodeTypesAndThreeEdgeTypes(t *testing.T) {
-	nodes, edges, _ := emitParity(t)
-	for _, want := range []string{NodeLogTemplate, NodeLogStream, NodeLogChunk, NodeLogLabel} {
-		if len(nodesByType(nodes, want)) == 0 {
-			t.Fatalf("no %s node was emitted", want)
-		}
-	}
-	seen := map[string]int{}
-	for _, e := range edges {
-		seen[e.Type]++
-	}
-	for _, want := range []string{EdgeHasLabel, EdgeBelongsTo, EdgeContains} {
-		if seen[want] == 0 {
-			t.Fatalf("no %s edge was emitted; edges seen: %v", want, seen)
-		}
-	}
-	// The cloud families are NOT emitted with nothing resolved.
-	if n := countByType(nodes, NodeProxy); n != 0 {
-		t.Fatalf("%d proxy nodes were emitted from an unresolved collect", n)
-	}
-	for _, unwanted := range []string{EdgeEmittedBy, EdgeCorrelatesWith} {
-		if seen[unwanted] != 0 {
-			t.Fatalf("%d %s edges were emitted from an unresolved collect", seen[unwanted], unwanted)
-		}
-	}
-}
-
 // TestEveryEmittedNodeCarriesItsDerivedIDAndMetadata is the parity row proper.
 func TestEveryEmittedNodeCarriesItsDerivedIDAndMetadata(t *testing.T) {
 	nodes, _, graph := emitParity(t)

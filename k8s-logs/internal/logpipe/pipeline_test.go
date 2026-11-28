@@ -108,34 +108,6 @@ func TestParityFixtureDerivedValues(t *testing.T) {
 	}
 }
 
-// TestStreamAliasDiscriminatesTwoPods is the requirement no natural key naming
-// satisfies. It is the reason the emitted pod key is spelled the way it is.
-func TestStreamAliasDiscriminatesTwoPods(t *testing.T) {
-	res, err := Build(parityEntries(), Options{ChunkWindow: time.Hour})
-	if err != nil {
-		t.Fatal(err)
-	}
-	names := map[string]string{}
-	for _, n := range res.Nodes {
-		if n.Type != NodeLogStream {
-			continue
-		}
-		if n.SymbolName == "" {
-			t.Fatalf("stream %s carries no readable name", n.ID)
-		}
-		if prior, dup := names[n.SymbolName]; dup {
-			t.Fatalf("two streams share the readable name %q (%s and %s); "+
-				"the emitted label key names must put a discriminating key in the two lowest-sorting positions, "+
-				"because a custom graph has no query-time de-collision layer",
-				n.SymbolName, prior, n.ID)
-		}
-		names[n.SymbolName] = n.ID
-	}
-	if len(names) != 2 {
-		t.Fatalf("%d distinct stream names for two pods", len(names))
-	}
-}
-
 // TestStreamAliasUsesTheGenericArm — the shape, so a reviewer can see the
 // provider-shaped arms were not reached.
 func TestStreamAliasUsesTheGenericArm(t *testing.T) {

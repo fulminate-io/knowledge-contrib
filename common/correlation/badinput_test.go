@@ -35,7 +35,7 @@ func TestFindCorrelations_RefusesMalformedInput(t *testing.T) {
 		needle string
 	}{
 		{
-			name: "a nil template",
+			name: "a_nil_template",
 			in: Input{
 				Templates: []*Template{good, nil},
 				Chunks:    []*Chunk{chunkFor(api, good)},
@@ -44,7 +44,7 @@ func TestFindCorrelations_RefusesMalformedInput(t *testing.T) {
 			needle: "Templates[1] is nil",
 		},
 		{
-			name: "a template with no id",
+			name: "a_template_with_no_id",
 			in: Input{
 				Templates: []*Template{good, {Severity: SeverityError, FirstSeen: base, LastSeen: base}},
 				Chunks:    []*Chunk{chunkFor(api, good)},
@@ -53,7 +53,7 @@ func TestFindCorrelations_RefusesMalformedInput(t *testing.T) {
 			needle: "Templates[1] has an empty ID",
 		},
 		{
-			name: "a template whose range runs backwards",
+			name: "a_template_whose_range_runs_backwards",
 			in: Input{
 				Templates: []*Template{{
 					ID: "tpl-inverted", Severity: SeverityError,
@@ -65,7 +65,7 @@ func TestFindCorrelations_RefusesMalformedInput(t *testing.T) {
 			needle: "LastSeen",
 		},
 		{
-			name: "a nil chunk",
+			name: "a_nil_chunk",
 			in: Input{
 				Templates: []*Template{good},
 				Chunks:    []*Chunk{chunkFor(api, good), nil},
@@ -74,7 +74,7 @@ func TestFindCorrelations_RefusesMalformedInput(t *testing.T) {
 			needle: "Chunks[1] is nil",
 		},
 		{
-			name: "a nil stream",
+			name: "a_nil_stream",
 			in: Input{
 				Templates: []*Template{good},
 				Chunks:    []*Chunk{chunkFor(api, good)},
@@ -83,13 +83,25 @@ func TestFindCorrelations_RefusesMalformedInput(t *testing.T) {
 			needle: "Streams[1] is nil",
 		},
 		{
-			name: "a stream with no id",
+			name: "a_stream_with_no_id",
 			in: Input{
 				Templates: []*Template{good},
 				Chunks:    []*Chunk{chunkFor(api, good)},
 				Streams:   []*Stream{api, {Labels: map[string]string{FieldService: "db"}}},
 			},
 			needle: "Streams[1] has an empty ID",
+		},
+		{
+			// THE ONE MALFORMED TEMPLATE BELOW ERROR: validation that was folded into
+			// the ERROR filter would let it pass unnoticed and reach whatever the
+			// caller does with the slice next.
+			name: "a_malformed_info_template",
+			in: Input{
+				Templates: []*Template{good, {ID: "", Severity: SeverityInfo}},
+				Chunks:    []*Chunk{chunkFor(api, good)},
+				Streams:   []*Stream{api},
+			},
+			needle: "Templates[1] has an empty ID",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -169,28 +181,5 @@ func TestFindCorrelations_AcceptsTheMeaningfulZeroes(t *testing.T) {
 				t.Errorf("a meaningful zero was refused: %v", err)
 			}
 		})
-	}
-}
-
-// TestFindCorrelations_ValidatesEveryTemplateNotJustTheErrorOnes is the arm that
-// stops the validation from being folded into the ERROR filter, where a
-// malformed INFO template would pass unnoticed and then reach whatever the
-// caller does with the slice next.
-func TestFindCorrelations_ValidatesEveryTemplateNotJustTheErrorOnes(t *testing.T) {
-	base := time.Date(2026, 4, 13, 14, 0, 0, 0, time.UTC)
-	api := streamFor("api")
-	good := templateAt("tpl-good", SeverityError, base, time.Minute)
-	badInfo := &Template{ID: "", Severity: SeverityInfo}
-
-	_, err := FindCorrelations(Input{
-		Templates: []*Template{good, badInfo},
-		Chunks:    []*Chunk{chunkFor(api, good)},
-		Streams:   []*Stream{api},
-	})
-	if err == nil {
-		t.Fatal("a malformed INFO template must be refused, not filtered away unseen")
-	}
-	if !strings.Contains(err.Error(), "Templates[1] has an empty ID") {
-		t.Errorf("the error does not name the condition: %v", err)
 	}
 }

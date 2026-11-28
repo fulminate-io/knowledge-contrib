@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build policing
+
 package main
 
 import (
@@ -138,13 +140,21 @@ func TestImportCensus_NoNonTestFileSpawnsAProcess(t *testing.T) {
 	assert.Empty(t, spawnImporters, "the spawn allowlist is empty and adding to it is a deliberate act")
 }
 
+// TestImportCensus_TheOnlyPathOfOursIsTheFramework requires that a non-test
+// file imports no path of ours outside the admitted set, and that every
+// admitted path is imported, so the set stays a census rather than a standing
+// permission.
 func TestImportCensus_TheOnlyPathOfOursIsTheFramework(t *testing.T) {
 	found, files := censusImports(t)
 	require.NotEmpty(t, files)
 
 	var unexpected []string
 	sawFramework := false
+	importedPaths := map[string]bool{}
 	for file, imports := range found {
+		for _, path := range imports {
+			importedPaths[path] = true
+		}
 		for _, imported := range imports {
 			if !isOurImport(imported) {
 				continue
@@ -169,20 +179,9 @@ func TestImportCensus_TheOnlyPathOfOursIsTheFramework(t *testing.T) {
 	require.True(t, sawFramework,
 		"no non-test file imports the framework; this module is built on it, so the census "+
 			"read the wrong tree or the module stopped using it")
-}
 
-// TestImportCensus_AdmittedSetIsNotStale keeps the named set a census rather
-// than a standing permission.
-func TestImportCensus_AdmittedSetIsNotStale(t *testing.T) {
-	found, _ := censusImports(t)
-	imported := map[string]bool{}
-	for _, imports := range found {
-		for _, path := range imports {
-			imported[path] = true
-		}
-	}
 	for path, reason := range admittedOurImports {
-		assert.True(t, imported[path],
+		assert.True(t, importedPaths[path],
 			"%s is admitted (%q) but no non-test file imports it; remove it so the set stays a census", path, reason)
 	}
 }

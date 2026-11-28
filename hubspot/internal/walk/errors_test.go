@@ -121,9 +121,11 @@ func TestEmptyReadsAreComplete(t *testing.T) {
 	}
 }
 
-// TestSearchesAreRefusedLocallyAtHubSpotsCaps: each refusal names the param
-// and HubSpot's cap, and no request is made.
-func TestSearchesAreRefusedLocallyAtHubSpotsCaps(t *testing.T) {
+// TestParamsAreRefusedLocallyNamingTheParam: params a collect cannot run, among
+// them a search past one of HubSpot's caps, are refused naming the param (and,
+// for a search, the cap), and no request is made. A search at the caps is
+// accepted.
+func TestParamsAreRefusedLocallyNamingTheParam(t *testing.T) {
 	filter := func(i int) map[string]any {
 		return map[string]any{"propertyName": "hs_object_id", "operator": "GT", "value": fmt.Sprint(i)}
 	}
@@ -141,24 +143,34 @@ func TestSearchesAreRefusedLocallyAtHubSpotsCaps(t *testing.T) {
 		}
 		return out
 	}
+	search := func(s walk.Search) walk.Params { return walk.Params{Searches: []walk.Search{s}} }
 	long := []map[string]any{{"filters": []any{map[string]any{"propertyName": "name", "operator": "EQ", "value": strings.Repeat("x", 3000)}}}}
 	for _, c := range []struct {
 		name   string
-		search walk.Search
-		want   string
+		params walk.Params
+		want   []string
 	}{
-		{name: "six groups", search: walk.Search{ObjectType: "contacts", FilterGroups: groups(1, 1, 1, 1, 1, 1)}, want: "at most 5"},
-		{name: "seven filters in a group", search: walk.Search{ObjectType: "contacts", FilterGroups: groups(7)}, want: "at most 6 per group"},
-		{name: "nineteen filters", search: walk.Search{ObjectType: "contacts", FilterGroups: groups(5, 5, 5, 4)}, want: "at most 18"},
-		{name: "a body over 3000 characters", search: walk.Search{ObjectType: "contacts", FilterGroups: long}, want: "at most 3000"},
-		{name: "no filter", search: walk.Search{ObjectType: "contacts"}, want: "filter_groups is empty"},
-		{name: "unknown object type", search: walk.Search{ObjectType: "products", FilterGroups: groups(1)}, want: "object_type"},
+		{name: "six groups", params: search(walk.Search{ObjectType: "contacts", FilterGroups: groups(1, 1, 1, 1, 1, 1)}), want: []string{"params.searches[0]", "at most 5"}},
+		{name: "seven filters in a group", params: search(walk.Search{ObjectType: "contacts", FilterGroups: groups(7)}), want: []string{"params.searches[0]", "at most 6 per group"}},
+		{name: "nineteen filters", params: search(walk.Search{ObjectType: "contacts", FilterGroups: groups(5, 5, 5, 4)}), want: []string{"params.searches[0]", "at most 18"}},
+		{name: "a body over 3000 characters", params: search(walk.Search{ObjectType: "contacts", FilterGroups: long}), want: []string{"params.searches[0]", "at most 3000"}},
+		{name: "no filter", params: search(walk.Search{ObjectType: "contacts"}), want: []string{"params.searches[0]", "filter_groups is empty"}},
+		{name: "unknown object type", params: search(walk.Search{ObjectType: "products", FilterGroups: groups(1)}), want: []string{"params.searches[0]", "object_type"}},
+		{name: "no target", params: walk.Params{}, want: []string{"params.companies"}},
+		{name: "malformed company id", params: walk.Params{Companies: []string{"acme"}}, want: []string{"params.companies[0]"}},
+		{name: "malformed list id", params: walk.Params{Lists: []string{""}}, want: []string{"params.lists[0]"}},
+		{name: "properties of an unknown type", params: walk.Params{Contacts: []string{"1"}, Properties: map[string][]string{"products": {"x"}}}, want: []string{"params.properties"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t, corpus())
-			_, err := f.walkWith(t.Context(), t, walk.Params{Searches: []walk.Search{c.search}})
-			if err == nil || !strings.Contains(err.Error(), "params.searches[0]") || !strings.Contains(err.Error(), c.want) {
-				t.Fatalf("got %v, want a refusal naming params.searches[0] and %q", err, c.want)
+			_, err := f.walkWith(t.Context(), t, c.params)
+			if err == nil {
+				t.Fatalf("walk(%s) returned no error, want a refusal naming %q", c.name, c.want)
+			}
+			for _, want := range c.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("walk(%s) = %v, want a refusal naming %q", c.name, err, c.want)
+				}
 			}
 			if n := len(f.requestsWith("")); n != 0 {
 				t.Errorf("a refused collect made %d requests", n)
@@ -176,33 +188,8 @@ func TestSearchesAreRefusedLocallyAtHubSpotsCaps(t *testing.T) {
 		}
 		routes := map[string][]answer{searchKey(""): {ok(searchPage(0, ""))}}
 		f := newFixture(t, routes)
-		if _, err := f.walkWith(t.Context(), t, walk.Params{Searches: []walk.Search{{ObjectType: "contacts", FilterGroups: at}}}); err != nil {
+		if _, err := f.walkWith(t.Context(), t, search(walk.Search{ObjectType: "contacts", FilterGroups: at})); err != nil {
 			t.Fatalf("a search at the caps was refused: %v", err)
 		}
 	})
-}
-
-// TestParamsAreRefusedNamingTheParam.
-func TestParamsAreRefusedNamingTheParam(t *testing.T) {
-	for _, c := range []struct {
-		name   string
-		params walk.Params
-		want   string
-	}{
-		{name: "no target", params: walk.Params{}, want: "params.companies"},
-		{name: "malformed company id", params: walk.Params{Companies: []string{"acme"}}, want: "params.companies[0]"},
-		{name: "malformed list id", params: walk.Params{Lists: []string{""}}, want: "params.lists[0]"},
-		{name: "properties of an unknown type", params: walk.Params{Contacts: []string{"1"}, Properties: map[string][]string{"products": {"x"}}}, want: "params.properties"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			f := newFixture(t, corpus())
-			_, err := f.walkWith(t.Context(), t, c.params)
-			if err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Fatalf("got %v, want a refusal naming %s", err, c.want)
-			}
-			if n := len(f.requestsWith("")); n != 0 {
-				t.Errorf("a refused collect made %d requests", n)
-			}
-		})
-	}
 }

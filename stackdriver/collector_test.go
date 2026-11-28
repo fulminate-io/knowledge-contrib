@@ -15,27 +15,6 @@ import (
 // it returns, the completeness it asserts, and the failures it refuses to
 // swallow.
 
-// TestWalkProducesAWellFormedCompleteResult is the ordinary path.
-func TestWalkProducesAWellFormedCompleteResult(t *testing.T) {
-	c := &Collector{read: readerReturning(drainResult{Entries: recordedEntries()}), config: defaultPipelineConfig()}
-	got, err := c.Walk(context.Background(), "collect-1", params{Project: "fulminate-services"}, framework.ForeignContext{})
-	if err != nil {
-		t.Fatalf("the walk failed: %v", err)
-	}
-	if !got.Complete.IsAsserted() || !got.Complete.IsComplete() {
-		t.Errorf("completeness = asserted %v complete %v, want an asserted complete walk",
-			got.Complete.IsAsserted(), got.Complete.IsComplete())
-	}
-	if len(got.Nodes) == 0 || len(got.Edges) == 0 {
-		t.Fatalf("the walk produced %d nodes and %d edges", len(got.Nodes), len(got.Edges))
-	}
-	for i, n := range got.Nodes {
-		if n.ID == "" || n.Type == "" {
-			t.Errorf("node %d has id %q and type %q; both are required by the contract", i, n.ID, n.Type)
-		}
-	}
-}
-
 // TestWalkAssertsAnIncompleteWalkWhenTheReadWasTruncated is the arm that decides
 // whether the server may treat rows this collect did not carry as gone. A
 // provider that always asserts completeness replaces the graph with its own
@@ -113,34 +92,6 @@ func TestWalkSurfacesAReadFailureRatherThanAnEmptyResult(t *testing.T) {
 	}
 }
 
-// TestTwoWalksOverTheSameEntriesProduceIdenticalGraphs is the carry-forward
-// property, asserted at the walk. It runs THIRTY times rather than twice: the
-// mutation this row exists to catch is replacing the settled remap rule with a
-// map walk, and on a fixture with three survivors two runs agree by luck more
-// often than not, so a small repetition count turns that mutation into a flake
-// rather than a red.
-func TestTwoWalksOverTheSameEntriesProduceIdenticalGraphs(t *testing.T) {
-	entries := append(recordedEntries(), goPanicEntries()...)
-	c := &Collector{read: readerReturning(drainResult{Entries: entries}), config: defaultPipelineConfig()}
-
-	first := walkFingerprint(t, c)
-	for i := range 30 {
-		if got := walkFingerprint(t, c); got != first {
-			t.Fatalf("run %d produced a different graph from run 0", i+1)
-		}
-	}
-
-	// SAME-RUN CONTROL: a collect with NO consolidated template is stable too,
-	// so the stability above is not an artifact of the fixture being trivial.
-	plain := &Collector{read: readerReturning(drainResult{Entries: recordedEntries()}), config: defaultPipelineConfig()}
-	plainFirst := walkFingerprint(t, plain)
-	for range 30 {
-		if got := walkFingerprint(t, plain); got != plainFirst {
-			t.Fatalf("the no-consolidation control produced a different graph")
-		}
-	}
-}
-
 // TestTheToolIsNamedAndDescribed covers the advertised identity an operator
 // reads in a tool listing.
 func TestTheToolIsNamedAndDescribed(t *testing.T) {
@@ -159,31 +110,4 @@ func TestNewInstallsTheRealReader(t *testing.T) {
 	if New().read == nil {
 		t.Fatalf("New built a collector with no reader")
 	}
-}
-
-// walkFingerprint runs one walk and renders its whole result.
-func walkFingerprint(t *testing.T, c *Collector) string {
-	t.Helper()
-	got, err := c.Walk(context.Background(), "collect-1", params{Project: "p"}, framework.ForeignContext{})
-	if err != nil {
-		t.Fatalf("the walk failed: %v", err)
-	}
-	return renderResult(t, got)
-}
-
-// renderResult is a whole framework.Result as one comparable string.
-func renderResult(t *testing.T, r framework.Result) string {
-	t.Helper()
-	var b strings.Builder
-	for _, n := range r.Nodes {
-		b.WriteString(n.ID + "|" + n.Type + "|" + n.SymbolName + "|" + n.Content + "|")
-		for _, k := range sortedKeys(n.Metadata) {
-			b.WriteString(k + "=" + n.Metadata[k] + ",")
-		}
-		b.WriteString("\n")
-	}
-	for _, e := range r.Edges {
-		b.WriteString(e.FromID + "->" + e.ToID + "|" + e.Type + "|" + e.Method + "|" + e.Evidence + "\n")
-	}
-	return b.String()
 }

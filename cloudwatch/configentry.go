@@ -52,19 +52,16 @@ const exampleCommand = "/home/you/.knowledge/bin/" + binaryName
 
 // Behavior is the entry's behavior block.
 //
-// ALL THREE FLAGS ARE TRUE DELIBERATELY, and this is the opposite lifecycle
-// from the built-in log graph, which is never summarized, never embedded and
-// never synced. A family registered with summarizable and embeddable unset or
-// false is collected, stored and walkable but never enters the text index — a
-// search against it reads zero and keeps reading zero, with nothing to
-// distinguish that from an empty graph.
+// BOTH FLAGS ARE TRUE DELIBERATELY, and this is the opposite lifecycle from the
+// built-in log graph, which is never embedded and never synced. A family
+// registered with embeddable unset or false is collected, stored and walkable
+// and has no vectors, so a semantic search against it reads zero.
 type Behavior struct {
-	Syncable     bool `json:"syncable"`
-	Summarizable bool `json:"summarizable"`
-	Embeddable   bool `json:"embeddable"`
-	// BM25Fields decides WHICH text is indexed. Summary and content are the two
-	// this collector fills: a chunk's content is its entry block, and a
-	// summary is written for it by the client's own pipeline.
+	Syncable   bool `json:"syncable"`
+	Embeddable bool `json:"embeddable"`
+	// BM25Fields decides WHICH text is indexed. A chunk's content is its entry
+	// block; this collector writes no summary, so the summary field contributes
+	// text only where a node carries one.
 	BM25Fields []string `json:"bm25_fields"`
 }
 
@@ -116,10 +113,9 @@ func ExampleEntry(target TargetOS, command string) Entry {
 		Env:     env,
 		Tool:    toolName,
 		Behavior: Behavior{
-			Syncable:     true,
-			Summarizable: true,
-			Embeddable:   true,
-			BM25Fields:   []string{"summary", "content"},
+			Syncable:   true,
+			Embeddable: true,
+			BM25Fields: []string{"content"},
 		},
 		Context: declaredForeignContext(),
 	}

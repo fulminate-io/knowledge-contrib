@@ -178,7 +178,7 @@
       "type": "EMITTED_BY"
     },
     {
-      "from_id": "log-label:namespace=prod",
+      "from_id": "log-label:namespace_name=prod",
       "to_id": "proxy:cloud:acct:res-api",
       "type": "EMITTED_BY"
     },

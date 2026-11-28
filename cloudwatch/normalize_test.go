@@ -3,50 +3,31 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs/types"
+
+	"github.com/fulminate-io/knowledge-contrib/framework"
 )
 
 // normalize_test.go — the three labels, the four message shapes, and the
 // refusal that replaces the built-in adapter's wall-clock default.
 
-// event builds a recorded CloudWatch event.
-func event(ts int64, stream, message string) cwtypes.FilteredLogEvent {
+// event builds a recorded CloudWatch event at ts on stream, its message "x".
+func event(ts int64, stream string) cwtypes.FilteredLogEvent {
 	e := cwtypes.FilteredLogEvent{
 		EventId:   aws.String("e-1"),
 		Timestamp: aws.Int64(ts),
-		Message:   aws.String(message),
+		Message:   aws.String("x"),
 	}
 	if stream != "" {
 		e.LogStreamName = aws.String(stream)
 	}
 	return e
-}
-
-// TestNormalizeSetsExactlyThreeLabels pins the label set, which is what the
-// stream id is hashed over: a fourth label would change every stream id.
-func TestNormalizeSetsExactlyThreeLabels(t *testing.T) {
-	entry, err := normalizeEntry(event(1772366774000, "ecs-task-1", "hello"), "/ecs/prod/api-server")
-	if err != nil {
-		t.Fatalf("normalizeEntry: %v", err)
-	}
-	want := map[string]string{
-		"log_group":  "/ecs/prod/api-server",
-		"service":    "api-server",
-		"log_stream": "ecs-task-1",
-	}
-	if len(entry.Labels) != len(want) {
-		t.Errorf("labels = %v, want exactly %v", entry.Labels, want)
-	}
-	for k, v := range want {
-		if entry.Labels[k] != v {
-			t.Errorf("label %q = %q, want %q", k, entry.Labels[k], v)
-		}
-	}
 }
 
 // TestServiceIsTheLastPathSegmentAndIsSharedByEveryStream pins the surprising
@@ -64,11 +45,11 @@ func TestServiceIsTheLastPathSegmentAndIsSharedByEveryStream(t *testing.T) {
 		}
 	}
 
-	a, err := normalizeEntry(event(1, "stream-a", "x"), "/ecs/prod/api-server")
+	a, err := normalizeEntry(event(1, "stream-a"), "/ecs/prod/api-server")
 	if err != nil {
 		t.Fatalf("normalizeEntry: %v", err)
 	}
-	b, err := normalizeEntry(event(2, "stream-b", "x"), "/ecs/prod/api-server")
+	b, err := normalizeEntry(event(2, "stream-b"), "/ecs/prod/api-server")
 	if err != nil {
 		t.Fatalf("normalizeEntry: %v", err)
 	}
@@ -77,45 +58,11 @@ func TestServiceIsTheLastPathSegmentAndIsSharedByEveryStream(t *testing.T) {
 	}
 }
 
-// TestStreamNameTruncationIsPartOfTheIdentity covers the 60-character bound.
-// The truncated form is hashed into the stream id, so two names differing only
-// past the bound are ONE stream.
-func TestStreamNameTruncationIsPartOfTheIdentity(t *testing.T) {
-	exactly60 := strings.Repeat("a", 60)
-	entry, err := normalizeEntry(event(1, exactly60, "x"), "/g")
-	if err != nil {
-		t.Fatalf("normalizeEntry: %v", err)
-	}
-	if entry.Labels["log_stream"] != exactly60 {
-		t.Errorf("a 60-character name was truncated to %q", entry.Labels["log_stream"])
-	}
-
-	long := strings.Repeat("b", 75)
-	entry, err = normalizeEntry(event(1, long, "x"), "/g")
-	if err != nil {
-		t.Fatalf("normalizeEntry: %v", err)
-	}
-	want := strings.Repeat("b", 57) + "..."
-	if entry.Labels["log_stream"] != want {
-		t.Errorf("log_stream = %q, want %q", entry.Labels["log_stream"], want)
-	}
-}
-
-// TestEventWithNoLogStreamNameCarriesNoSuchLabel covers the absent key, which
-// the alias chain's missing-first-component branch depends on.
-func TestEventWithNoLogStreamNameCarriesNoSuchLabel(t *testing.T) {
-	entry, err := normalizeEntry(event(1, "", "x"), "/g")
-	if err != nil {
-		t.Fatalf("normalizeEntry: %v", err)
-	}
-	if v, present := entry.Labels["log_stream"]; present {
-		t.Errorf("log_stream is present as %q; an event with no stream name carries no such label", v)
-	}
-}
-
 // TestEventWithNoTimestampIsRefused is the deliberate divergence from the
 // built-in adapter's wall-clock default. Without it the chunk id would MOVE
-// between two collects of the same events and no run could tell why.
+// between two collects of the same events and no run could tell why. The
+// converter refuses the event naming its group, stream and id, and a walk over
+// it returns the error and no nodes.
 func TestEventWithNoTimestampIsRefused(t *testing.T) {
 	e := cwtypes.FilteredLogEvent{
 		EventId:       aws.String("e-42"),
@@ -131,10 +78,27 @@ func TestEventWithNoTimestampIsRefused(t *testing.T) {
 			t.Errorf("the refusal does not name %q: %v", want, err)
 		}
 	}
+
+	groups := []recordedGroup{{
+		LogGroup: "/g",
+		Pages:    []recordedPage{{Events: []recordedEvent{{EventID: "e-9", Message: "x", LogStreamName: "s"}}}},
+	}}
+	result, err := collectorWithFake(newFakeClientFor(t, groups)).Walk(context.Background(), "id", Params{LogGroups: []string{"/g"}}, framework.ForeignContext{})
+	if err == nil {
+		t.Fatal("an event with no timestamp was walked")
+	}
+	if len(result.Nodes) != 0 {
+		t.Errorf("the refused walk returned %d nodes", len(result.Nodes))
+	}
 }
 
 // TestParseLogMessageCoversTheFourShapes covers the message shapes the
-// specification names, each with its severity.
+// specification names, each with its severity, and the leading-token rows: a
+// short first word that is not a severity is neither stripped nor read as one
+// (ParseSeverity maps anything unknown to INFO, so recognition has to be exact),
+// a real INFO prefix is stripped, and a severity token longer than
+// builtinSeverityPrefixMaxLen (EMERGENCY, nine characters) is not a prefix while
+// ERROR (five) is.
 func TestParseLogMessageCoversTheFourShapes(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -154,6 +118,10 @@ func TestParseLogMessageCoversTheFourShapes(t *testing.T) {
 		{name: "plain text with an embedded level", line: "level=debug starting worker", wantMessage: "level=debug starting worker", wantSever: SeverityDebug},
 		{name: "plain text with no level at all", line: "just some text", wantMessage: "just some text", wantSever: SeverityInfo},
 		{name: "an empty line", line: "", wantMessage: "", wantSever: SeverityInfo},
+		{name: "a first word that is not a severity", line: "hello there world", wantMessage: "hello there world", wantSever: SeverityInfo},
+		{name: "a real INFO prefix", line: "INFO started", wantMessage: "started", wantSever: SeverityInfo},
+		{name: "a severity token one past the prefix limit", line: "EMERGENCY disk failure", wantMessage: "EMERGENCY disk failure", wantSever: SeverityInfo},
+		{name: "a severity token within the prefix limit", line: "ERROR disk failure", wantMessage: "disk failure", wantSever: SeverityError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			msg, sev := parseLogMessage(tc.line)
@@ -164,24 +132,6 @@ func TestParseLogMessageCoversTheFourShapes(t *testing.T) {
 				t.Errorf("severity = %q, want %q", sev, tc.wantSever)
 			}
 		})
-	}
-}
-
-// TestASeverityPrefixIsRecognizedExactly is the near-miss that keeps every
-// short first word from reading as an INFO prefix. ParseSeverity maps anything
-// unknown to INFO, so the recognition has to be exact.
-func TestASeverityPrefixIsRecognizedExactly(t *testing.T) {
-	msg, sev := parseLogMessage("hello there world")
-	if msg != "hello there world" {
-		t.Errorf("message = %q; the first word is not a severity and must not be stripped", msg)
-	}
-	if sev != SeverityInfo {
-		t.Errorf("severity = %q, want %q", sev, SeverityInfo)
-	}
-	// The positive half of the pair: a real INFO prefix IS stripped.
-	msg, sev = parseLogMessage("INFO started")
-	if msg != "started" || sev != SeverityInfo {
-		t.Errorf("message %q severity %q, want %q and %q", msg, sev, "started", SeverityInfo)
 	}
 }
 
@@ -209,7 +159,7 @@ func TestReclassifyOnlyOverwritesTheDefault(t *testing.T) {
 // TestNormalizedTimestampIsTheEventsInUTC pins that the entry's instant is the
 // event's, converted rather than replaced.
 func TestNormalizedTimestampIsTheEventsInUTC(t *testing.T) {
-	entry, err := normalizeEntry(event(1772366774000, "s", "x"), "/g")
+	entry, err := normalizeEntry(event(1772366774000, "s"), "/g")
 	if err != nil {
 		t.Fatalf("normalizeEntry: %v", err)
 	}

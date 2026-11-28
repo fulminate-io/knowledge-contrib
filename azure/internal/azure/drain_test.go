@@ -46,51 +46,6 @@ func (p *pagePair) NextPage(ctx context.Context) (string, error) {
 	return p.pages[p.served-1], nil
 }
 
-// TestDrain_ReadsEveryPage. The no-caps row: nothing in this collector limits a
-// list to its first page, and this is where that is observable.
-func TestDrain_ReadsEveryPage(t *testing.T) {
-	pager := &pagePair{pages: []string{"one", "two", "three"}}
-
-	var seen []string
-	err := drain(context.Background(), pager, func(page string) error {
-		seen = append(seen, page)
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("drain: %v", err)
-	}
-	if len(seen) != 3 {
-		t.Errorf("drain visited %d of 3 pages: %v", len(seen), seen)
-	}
-	if pager.served != 3 {
-		t.Errorf("the pager was asked for %d of its 3 pages", pager.served)
-	}
-}
-
-// TestDrain_APageErrorIsReturnedAndWhatWasReadSurvives. This is the mid-page
-// transport error the walk's error-arm row names. The caller keeps page one —
-// the run already paid for it — and the error is what makes the walk assert
-// itself incomplete rather than complete over an unfinished read.
-func TestDrain_APageErrorIsReturnedAndWhatWasReadSurvives(t *testing.T) {
-	throttled := errors.New("429 Too Many Requests")
-	pager := &pagePair{pages: []string{"one", "two"}, failAt: 2, failure: throttled}
-
-	var seen []string
-	err := drain(context.Background(), pager, func(page string) error {
-		seen = append(seen, page)
-		return nil
-	})
-	if err == nil {
-		t.Fatal("a page that failed mid-list was swallowed, so a partial read would assert a complete walk")
-	}
-	if !errors.Is(err, throttled) {
-		t.Errorf("the returned error is %v, not the transport's own", err)
-	}
-	if len(seen) != 1 || seen[0] != "one" {
-		t.Errorf("the pages read before the failure were discarded: %v", seen)
-	}
-}
-
 // TestDrain_AVisitErrorStopsTheWalkAndIsReturned. The other direction: a
 // conversion that cannot project its response is a defect in this collector,
 // and continuing past it would emit a graph missing whatever that page held

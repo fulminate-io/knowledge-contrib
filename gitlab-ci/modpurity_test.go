@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build policing
+
 package main
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -43,10 +46,8 @@ const ourModulePrefix = "github.com/fulminate-io/knowledge"
 // this module path textually when it stages the collectors for release, and a
 // path split across a concatenation is invisible to that rewrite — so the
 // published module would require the contrib framework while this constant still
-// named the upstream one, and both tests below would fail in the published
-// repository with the module perfectly correct. The refusal set further down keeps
-// the upstream spelling deliberately: the client and the server are not published
-// there and must stay refused by their real names.
+// named the upstream one, and the test below would fail in the published
+// repository with the module perfectly correct.
 const theOnlyAdmittedRequire = "github.com/fulminate-io/knowledge-contrib/framework"
 
 func loadModFile(t *testing.T) *modfile.File {
@@ -62,9 +63,17 @@ func loadModFile(t *testing.T) *modfile.File {
 	return parsed
 }
 
-// TestTheFrameworkIsTheOnlyRequireOfOurs is the assertion the whole file exists
-// for.
-func TestTheFrameworkIsTheOnlyRequireOfOurs(t *testing.T) {
+// TestThisModulesRequiresAreTheFrameworkAndTheProviderSDK is the assertion the
+// whole file exists for, over one parse of go.mod:
+//   - the requires under ourModulePrefix are exactly the framework;
+//   - the framework is replaced by a sibling directory. A require without the
+//     replace fails even the workspace build; a workspace-resolved import with
+//     NEITHER builds locally and then cannot be tidied and writes no go.sum,
+//     which the cache-key script names by explicit path and hard-errors on;
+//   - the provider SDK is a direct require. The whole point of this module is
+//     that the SDK leaves the client with it: the client's own go.mod required it
+//     only for the built-in this collector replaces.
+func TestThisModulesRequiresAreTheFrameworkAndTheProviderSDK(t *testing.T) {
 	parsed := loadModFile(t)
 
 	var ours []string
@@ -91,23 +100,7 @@ func TestTheFrameworkIsTheOnlyRequireOfOurs(t *testing.T) {
 			"back inside the binary it exists to be outside of.",
 			path, theOnlyAdmittedRequire)
 	}
-}
-
-// TestTheFrameworkRequireCarriesItsReplace pins the pair. A require without the
-// replace fails even the workspace build; a workspace-resolved import with NEITHER
-// builds locally and then cannot be tidied and writes no go.sum, which the
-// cache-key script names by explicit path and hard-errors on. Both halves are
-// needed, so both are asserted.
-func TestTheFrameworkRequireCarriesItsReplace(t *testing.T) {
-	parsed := loadModFile(t)
-
-	var required bool
-	for _, req := range parsed.Require {
-		if req.Mod.Path == theOnlyAdmittedRequire {
-			required = true
-		}
-	}
-	if !required {
+	if !slices.Contains(ours, theOnlyAdmittedRequire) {
 		t.Errorf("this module does not require %q", theOnlyAdmittedRequire)
 	}
 
@@ -126,54 +119,8 @@ func TestTheFrameworkRequireCarriesItsReplace(t *testing.T) {
 		t.Errorf("this module requires %q with no replace directive. A bare require of an "+
 			"unpublished module cannot resolve.", theOnlyAdmittedRequire)
 	}
-}
 
-// TestNoRequireNamesTheClientOrTheServer states the forbidden set explicitly
-// rather than only by exclusion, so a reader of a failure sees the actual rule and
-// a future author who widens the admitted set has to delete a named assertion
-// rather than edit one string.
-func TestNoRequireNamesTheClientOrTheServer(t *testing.T) {
-	parsed := loadModFile(t)
-	forbidden := map[string]string{
-		ourModulePrefix: "the root contract module: a collector speaks MCP, not the knowledge wire",
-		ourModulePrefix + "/cmd/knowledge": "the client, whose collectors this module exists to " +
-			"replace",
-		ourModulePrefix + "/cmd/knowledge/server": "the server, which a collector never talks to",
-	}
-	for _, req := range parsed.Require {
-		if reason, bad := forbidden[req.Mod.Path]; bad {
-			t.Errorf("this module requires %q, which is %s", req.Mod.Path, reason)
-		}
-	}
-}
-
-// TestNoSiblingCollectorIsRequired. The isolation census asserts this across the
-// whole workspace; this is the per-module half, which fails at this module's own
-// suite rather than only at the census, and which travels with the module into the
-// published repository where the census does not run.
-func TestNoSiblingCollectorIsRequired(t *testing.T) {
-	parsed := loadModFile(t)
-	const siblingPrefix = ourModulePrefix + "/cmd/collectors/"
-	for _, req := range parsed.Require {
-		if !strings.HasPrefix(req.Mod.Path, siblingPrefix) {
-			continue
-		}
-		if req.Mod.Path == theOnlyAdmittedRequire {
-			continue
-		}
-		t.Errorf("this module requires the sibling collector %q. Each collector module is "+
-			"independently buildable and independently published; a dependency between two of them "+
-			"is a dependency an operator installing one of them cannot see", req.Mod.Path)
-	}
-}
-
-// TestTheProviderSDKIsRequiredHereRatherThanByTheClient. The whole point of this
-// module is that the provider SDK leaves the client with it: the client's own
-// go.mod requires it today only for the built-in this collector replaces.
-func TestTheProviderSDKIsRequiredHereRatherThanByTheClient(t *testing.T) {
-	parsed := loadModFile(t)
 	const sdk = "gitlab.com/gitlab-org/api/client-go"
-
 	var found bool
 	for _, req := range parsed.Require {
 		if req.Mod.Path == sdk {

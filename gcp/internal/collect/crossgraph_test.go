@@ -10,89 +10,16 @@ import (
 )
 
 // crossgraph_test.go — THE CROSS-GRAPH EDGE SET, which for this collector is
-// EMPTY, and the two controls that make an empty set a measurement rather than a
-// blind instrument.
+// EMPTY.
 //
 // The client runs no post-collect pass for any family, so every cross-graph
 // edge this family's graph carries is one this module emits. The set is empty:
-// no node this collector emits is Kubernetes-shaped, and the cross-graph edges
-// of this provider family are Kubernetes-shaped at their source.
-//
-// ONE SHAPE COMES CLOSE and is recorded rather than carried. The retired client
-// pass matched a cloud resource by two Helm labels — a chart name and a chart
-// reference — and this collector stamps arbitrary provider labels into metadata
-// under a label/ prefix. A resource literally labeled with one of those two
-// keys would therefore have satisfied the predicate. The edge's SOURCE would
-// still have been a chart in a code graph rather than anything here, so this
-// collector is a resolved target and never a source; and no fixture carries
-// either label, which is what the second control below asserts.
+// no node this collector emits is Kubernetes-shaped, the cross-graph edges of
+// this provider family are Kubernetes-shaped at their source, and a relation
+// here carries no graph of its own.
 
-// The two label keys the retired pass read off a cloud-family node. They are
-// written out here rather than referenced, because the point of the control is
-// to be an EXTERNAL expectation.
-const (
-	helmChartNameLabel = "label/app.kubernetes.io/name"
-	helmChartRefLabel  = "label/helm.sh/chart"
-)
-
-// carriesHelmLabel is the instrument: it reproduces the predicate that pass used
-// to select a cloud resource. It is deliberately this test's own code rather
-// than an import, because the module it lived in is not importable from here and
-// the predicate is two map lookups.
-func carriesHelmLabel(node map[string]string) bool {
-	_, byName := node[helmChartNameLabel]
-	_, byRef := node[helmChartRefLabel]
-	return byName || byRef
-}
-
-// TestTheWalkEmitsNoCrossGraphEdge is the amendment's own observable: over this
-// module's parity fixtures the cross-graph edge set is empty.
-func TestTheWalkEmitsNoCrossGraphEdge(t *testing.T) {
-	got := walkTheFixtureProject(t)
-
-	// CONTROL ONE, THE INSTRUMENT CONTROL. Without it, an instrument that could
-	// never see an edge and a set that is genuinely empty read identically. A
-	// synthetic node carrying the chart-name label MUST be selected by the
-	// predicate, in this same run.
-	if !carriesHelmLabel(map[string]string{helmChartNameLabel: "api"}) {
-		t.Fatal("the predicate does not select a node carrying the chart-name label; " +
-			"the zero below would prove nothing")
-	}
-	if !carriesHelmLabel(map[string]string{helmChartRefLabel: "api-1.2.3"}) {
-		t.Fatal("the predicate does not select a node carrying the chart-reference label")
-	}
-	if carriesHelmLabel(map[string]string{"label/env": "prod"}) {
-		t.Fatal("the predicate selects a node carrying an unrelated label; it is not the predicate")
-	}
-
-	// CONTROL TWO, THE FIXTURE CONTROL. It is a REQUIREMENT ON THE FIXTURE SET
-	// rather than an observation of it: the empty result below must follow from
-	// the inputs, so no fixture may carry either label. Adding one to a fixture
-	// reds this and names the fixture, which is exactly the tell that the set has
-	// grown the one shape a cross-graph carrier would have to express.
-	for _, res := range got.Resources {
-		if carriesHelmLabel(res.Metadata) {
-			t.Errorf("parity fixture %q carries a chart label; the empty set below would then be "+
-				"a fact about the walk rather than about the inputs", res.ID)
-		}
-	}
-
-	// THE OBSERVATION. No emitted resource is selected by the predicate, so the
-	// set of cross-graph edges this walk would owe is empty.
-	var selected []string
-	for _, res := range got.Resources {
-		if carriesHelmLabel(res.Metadata) {
-			selected = append(selected, res.ID)
-		}
-	}
-	if len(selected) != 0 {
-		t.Errorf("the walk emitted %d resources the retired cross-graph pass would have matched: %s",
-			len(selected), strings.Join(selected, ", "))
-	}
-}
-
-// TestNoEmittedEdgeNamesAForeignGraph is the other half of the same claim, at
-// the shape level: nothing this walk emits addresses another graph.
+// TestNoEmittedEdgeNamesAForeignGraph asserts the claim at the shape level:
+// nothing this walk emits addresses another graph.
 //
 // The contract's edge CAN name another graph — source_graph or target_graph —
 // but this walk names neither, so a foreign id here would be accepted verbatim

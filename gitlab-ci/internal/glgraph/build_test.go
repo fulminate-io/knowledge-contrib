@@ -42,29 +42,23 @@ func TestAnUndeclaredResourceTypeIsRefused(t *testing.T) {
 	}
 }
 
+// TestAnUndeclaredEdgeTypeIsRefused: an edge type outside the declared
+// vocabulary is refused, naming the type. TRIGGERED_BY is declared as a constant
+// so its absence can be asserted, and declaring it must not make it buildable —
+// or a converter could start emitting it and every floor row would still pass.
 func TestAnUndeclaredEdgeTypeIsRefused(t *testing.T) {
-	_, _, err := glgraph.Build(glgraph.Result{Relations: []glgraph.Relation{
-		{FromID: "a", ToID: "b", Type: "INVENTED"},
-	}})
-	if err == nil {
-		t.Fatal("an edge type outside the declared vocabulary was built into an edge")
-	}
-	if !strings.Contains(err.Error(), "INVENTED") {
-		t.Errorf("the refusal does not name the type: %v", err)
-	}
-}
-
-// TestTheNotEmittedEdgeTypeIsRefusedToo. The seventh relationship is declared as
-// a constant so its absence can be asserted, and declaring it must not make it
-// buildable — or a converter could start emitting it and every floor row would
-// still pass.
-func TestTheNotEmittedEdgeTypeIsRefusedToo(t *testing.T) {
-	_, _, err := glgraph.Build(glgraph.Result{Relations: []glgraph.Relation{
-		{FromID: "a", ToID: "b", Type: glgraph.EdgeTriggeredBy},
-	}})
-	if err == nil {
-		t.Fatalf("%s was built into an edge; it is declared so its ABSENCE can be asserted, and it "+
-			"is not in the emitted vocabulary", glgraph.EdgeTriggeredBy)
+	for _, edgeType := range []string{"INVENTED", glgraph.EdgeTriggeredBy} {
+		t.Run(edgeType, func(t *testing.T) {
+			_, _, err := glgraph.Build(glgraph.Result{Relations: []glgraph.Relation{
+				{FromID: "a", ToID: "b", Type: edgeType},
+			}})
+			if err == nil {
+				t.Fatalf("%s, outside the emitted vocabulary, was built into an edge", edgeType)
+			}
+			if !strings.Contains(err.Error(), edgeType) {
+				t.Errorf("the refusal does not name the type: %v", err)
+			}
+		})
 	}
 }
 

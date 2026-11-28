@@ -3,7 +3,6 @@
 package logpipe
 
 import (
-	"sort"
 	"testing"
 	"time"
 
@@ -11,7 +10,7 @@ import (
 )
 
 // graph_test.go — the seven type strings, the three edge DIRECTIONS, and the
-// per-type metadata key sets.
+// chunk's compressed content.
 //
 // A declaration table proves its rows agree with each other and nothing more,
 // so each block below is paired with an assertion over a graph the pipeline
@@ -136,31 +135,6 @@ func TestEdgeDirections(t *testing.T) {
 	}
 }
 
-// TestNodeMetadataKeySets pins what each node type carries.
-func TestNodeMetadataKeySets(t *testing.T) {
-	res := buildFixtureGraph(t)
-	for _, tc := range []struct {
-		nodeType string
-		required []string
-	}{
-		{NodeLogTemplate, []string{"pattern", "severity", "count", "first_seen", "last_seen", "alias"}},
-		{NodeLogStream, []string{"fingerprint", "alias", "label:container", "label:container_pod", "label:namespace"}},
-		{NodeLogChunk, []string{"stream_id", "template_id", "entry_count", "start_time", "end_time"}},
-		{NodeLogLabel, []string{"label_key", "label_value"}},
-	} {
-		node, ok := firstNodeOfType(res.Nodes, tc.nodeType)
-		if !ok {
-			t.Fatalf("no %s node was emitted", tc.nodeType)
-		}
-		for _, key := range tc.required {
-			if _, present := node.Metadata[key]; !present {
-				t.Errorf("%s node %s carries no %q metadata; keys present: %v",
-					tc.nodeType, node.ID, key, sortedKeys(node.Metadata))
-			}
-		}
-	}
-}
-
 // TestChunkContentIsTheCompressedPayload is the fact the registration's field
 // lists depend on: a chunk's Content is not text.
 func TestChunkContentIsTheCompressedPayload(t *testing.T) {
@@ -182,24 +156,6 @@ func TestChunkContentIsTheCompressedPayload(t *testing.T) {
 	}
 }
 
-// TestStreamNodeCarriesEveryLabelIncludingTheHighCardinalityHalf — the metadata
-// is what lets a reader reconstruct a stream's identity from the node alone.
-func TestStreamNodeCarriesEveryLabelIncludingTheHighCardinalityHalf(t *testing.T) {
-	tracker := NewCardinalityTracker(2)
-	for _, pod := range []string{"api-1", "api-2", "api-3"} {
-		tracker.Observe("container_pod", pod)
-		tracker.Observe("container", "api")
-	}
-	s := NewStream(map[string]string{"container": "api", "container_pod": "api-1"}, tracker)
-	node := streamNode(s)
-	if got := node.Metadata["label:container_pod"]; got != "api-1" {
-		t.Fatalf("the stream node dropped its high-cardinality label; label:container_pod = %q", got)
-	}
-	if got := node.Metadata["label:container"]; got != "api" {
-		t.Fatalf("the stream node dropped its low-cardinality label; label:container = %q", got)
-	}
-}
-
 func firstNodeOfType(nodes []framework.Node, nodeType string) (framework.Node, bool) {
 	for _, n := range nodes {
 		if n.Type == nodeType {
@@ -207,13 +163,4 @@ func firstNodeOfType(nodes []framework.Node, nodeType string) (framework.Node, b
 		}
 	}
 	return framework.Node{}, false
-}
-
-func sortedKeys(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }

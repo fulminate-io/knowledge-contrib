@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -60,14 +61,17 @@ func TestACollectOverStdioReturnsACompleteEnvelope(t *testing.T) {
 		"PATH=" + os.Getenv("PATH"),
 	}
 	cmd.Stderr = os.Stderr
+	// A child that stays alive without answering ends this context, so the
+	// row fails naming the step rather than at go test's timeout panic.
+	ctx := untilTestDeadline(t)
 	client := mcp.NewClient(&mcp.Implementation{Name: "notion-walk-suite", Version: "v1"}, nil)
-	session, err := client.Connect(t.Context(), &mcp.CommandTransport{Command: cmd}, nil)
+	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
 	if err != nil {
 		t.Fatalf("connecting to the collector child: %v", err)
 	}
 	t.Cleanup(func() { _ = session.Close() })
 
-	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
 		Name: "collect",
 		Arguments: map[string]any{"id": "acme", "params": map[string]any{
 			"pages":        []any{pageRoadmap},
@@ -116,4 +120,18 @@ func TestACollectOverStdioReturnsACompleteEnvelope(t *testing.T) {
 	if strings.Contains(string(raw), fixtureToken) {
 		t.Errorf("the envelope carries the token")
 	}
+}
+
+// untilTestDeadline returns a context that ends when a tenth of the time left
+// before go test's deadline remains, or t.Context when the test has no deadline.
+func untilTestDeadline(t *testing.T) context.Context {
+	t.Helper()
+	deadline, ok := t.Deadline()
+	if !ok {
+		return t.Context()
+	}
+	margin := time.Until(deadline) / 10
+	ctx, cancel := context.WithDeadline(t.Context(), deadline.Add(-margin))
+	t.Cleanup(cancel)
+	return ctx
 }

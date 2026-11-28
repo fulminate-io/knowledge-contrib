@@ -143,8 +143,8 @@ knowledge collector add --tool collect_loki_logs loki -- /home/you/.knowledge/bi
 
 Options come before the name and the command follows the `--`, mirroring
 `claude mcp add`. Repeat `-e KEY=VALUE` for each environment name the entry must
-declare, and add `--summarizable=true` / `--embeddable=true` to opt into LLM
-summaries and vectors. The same entry written by hand:
+declare, and add `--embeddable=true` to opt into vectors. The same entry written
+by hand:
 
 
 ```json
@@ -208,7 +208,6 @@ summaries and vectors. The same entry written by hand:
       },
       "tool": "collect_loki_logs",
       "behavior": {
-        "summarizable": true,
         "embeddable": true,
         "syncable": true
       },
@@ -409,9 +408,11 @@ what you transcribe. Two consequences worth knowing:
 - **The node and edge types it declares are CLOSED once registered.** A collect
   carrying a type outside them is refused at ingest, by name, and nothing is
   written. That is what makes the vocabulary worth reading.
-- **Summarizing and embedding stay yours.** The declaration SUGGESTS them and
-  `collector add` prints the suggestion; what is written comes from your
-  `--summarize` and `--embed` flags alone.
+- **Embedding stays yours.** The declaration SUGGESTS it and `collector add`
+  prints the suggestion; what is written comes from your `--embed` flag alone.
+- **Summaries are a collector's own.** This collector writes none, and there is
+  no summarizer opt-in: its nodes are embedded and keyword-indexed from the
+  fields the behavior block names.
 
 Its binary answers two of the same questions on argv, which is how the installer
 builds its table without speaking MCP:

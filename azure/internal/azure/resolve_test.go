@@ -61,7 +61,9 @@ func trustInputEdges() []edge {
 }
 
 // TestResolveNSGRules_OnlyAllowRulesAndOnlyTheirPeerSide, with each of the
-// three drops through the path it actually takes.
+// three drops through the path it actually takes, and exactly one relationship
+// per direction: a rule governs one direction, and reading both address fields
+// of every rule would double every reachability fact.
 func TestResolveNSGRules_OnlyAllowRulesAndOnlyTheirPeerSide(t *testing.T) {
 	nsg := fx{t}.res(nsgResource(securityGroup()))
 	nodes, edges := resolveNSGRules([]resource{nsg})
@@ -103,6 +105,14 @@ func TestResolveNSGRules_OnlyAllowRulesAndOnlyTheirPeerSide(t *testing.T) {
 		}
 	}
 
+	counts := relationsOf(edges)
+	if counts[edgeAllowsIngressFrom] != 1 {
+		t.Errorf("expected one inbound reachability edge, got %d", counts[edgeAllowsIngressFrom])
+	}
+	if counts[edgeAllowsEgressTo] != 1 {
+		t.Errorf("expected one outbound reachability edge, got %d", counts[edgeAllowsEgressTo])
+	}
+
 	// The ranges become nodes, once each however many rules name them.
 	if len(nodes) != 2 {
 		t.Errorf("expected two address-range nodes, got %d: %v", len(nodes), nodes)
@@ -114,21 +124,6 @@ func TestResolveNSGRules_OnlyAllowRulesAndOnlyTheirPeerSide(t *testing.T) {
 		if n.metadata[metaCollected] != "false" {
 			t.Error("an address-range node does not record that it is not an Azure resource")
 		}
-	}
-}
-
-// TestResolveNSGRules_ADirectionProducesExactlyOneRelationship. A rule governs
-// one direction, and reading both address fields of every rule would double
-// every reachability fact.
-func TestResolveNSGRules_ADirectionProducesExactlyOneRelationship(t *testing.T) {
-	nsg := fx{t}.res(nsgResource(securityGroup()))
-	_, edges := resolveNSGRules([]resource{nsg})
-	counts := relationsOf(edges)
-	if counts[edgeAllowsIngressFrom] != 1 {
-		t.Errorf("expected one inbound reachability edge, got %d", counts[edgeAllowsIngressFrom])
-	}
-	if counts[edgeAllowsEgressTo] != 1 {
-		t.Errorf("expected one outbound reachability edge, got %d", counts[edgeAllowsEgressTo])
 	}
 }
 

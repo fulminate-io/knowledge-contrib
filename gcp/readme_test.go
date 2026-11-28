@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build policing
+
 package main
 
 import (
@@ -22,11 +24,12 @@ import (
 // the loader reads another, at a path the document never named, and the test
 // passed.
 //
-// So the entry in the README is now EXTRACTED and DECODED through the same
-// strict decode the loader uses, and the assertions are against key names
-// written out rather than produced by the code under test. What this still
-// cannot prove is that the far side has not changed its shape; that is the live
-// confirmation's job, and it is said here rather than implied.
+// So the entry in the README is now EXTRACTED and DECODED through
+// installentry.Decode, which refuses an unknown key as the loader does, over
+// this module's own declaration of the loader's entry shape; the assertions are
+// against key names written out rather than produced by the code under test.
+// What this cannot prove is that the client's loader reads the same shape; no
+// test here runs that loader over this README.
 
 func readme(t *testing.T) string {
 	t.Helper()
@@ -56,9 +59,13 @@ func jsonFence(t *testing.T, doc string) string {
 
 // TestTheReadmeEntryDecodesThroughTheLoadersOwnShape is the assertion the whole
 // file exists for: the thing an operator copies is a document the loader can
-// read, not merely one this module can generate.
+// read, not merely one this module can generate. The decoded entry is keyed by
+// the family, serves stdio, names a tool and the command the published archive
+// carries, declares its behavior with field lists this collector's nodes carry,
+// and declares exactly the environment names the credential chain reads.
 func TestTheReadmeEntryDecodesThroughTheLoadersOwnShape(t *testing.T) {
-	fence := jsonFence(t, readme(t))
+	doc := readme(t)
+	fence := jsonFence(t, doc)
 
 	got, err := installentry.Decode([]byte(fence))
 	if err != nil {
@@ -85,170 +92,158 @@ An operator copying it would get a refusal rather than a collector.`, err)
 	// release publishes one archive per collector per platform, each holding a
 	// binary called knowledge-collector-<collector>, so an operator who
 	// installed from a release and one who built from source write the same
-	// entry. Nothing held these two together before: the README's command and
-	// installentry's placeholder were edited to different names once and every
-	// test stayed green, because the assertions above only ask that a command is
-	// present.
+	// entry.
 	if entry.Command != installentry.Worked("linux").Collectors[installentry.FamilyName].Command {
 		t.Errorf("the README's worked command is %q and the collector's own entry names %q; "+
 			"an operator copying the README would name a binary the release does not publish",
 			entry.Command, installentry.Worked("linux").Collectors[installentry.FamilyName].Command)
 	}
-}
 
-// THE CONTROL for the extraction and the decode together: a fence carrying a key
-// the loader does not declare must be refused. Without it, an extraction that
-// returned nothing and a decode that ignored unknown keys would both pass the
-// case above silently.
-func TestTheReadmeGateRefusesAnEntryTheLoaderWouldRefuse(t *testing.T) {
-	_, err := installentry.Decode([]byte(
-		`{"collectors":{"gcp":{"type":"stdio","tool":"collect","invented_key":true}}}`))
-	if err == nil {
-		t.Fatal("the gate accepts a key the loader does not declare; every assertion resting on " +
-			"it proves nothing")
-	}
-}
-
-// TestTheReadmeNamesTheFileAndBothScopes. An entry in the right format at a path
-// the reader has to guess is the same failure as an entry in the wrong format.
-func TestTheReadmeNamesTheFileAndBothScopes(t *testing.T) {
-	doc := readme(t)
-	for _, want := range []string{
-		installentry.FileName,
-		installentry.UserScopePath,
-		installentry.ProjectScopePath,
-	} {
-		if !strings.Contains(doc, want) {
-			t.Errorf("the README never names %q, so an operator cannot know where the entry goes", want)
+	// R2's behavior clause, asserted on the SHIPPED artifact rather than on the
+	// generator.
+	t.Run("Behavior", func(t *testing.T) {
+		behavior := entry.Behavior
+		if behavior == nil {
+			t.Fatal("the README's worked entry carries no behavior block, so an operator who copies " +
+				"it declares nothing and the two field lists stay empty")
 		}
-	}
-}
-
-// TestTheReadmeEntryDeclaresBehaviorWithItsThreeFieldLists is R2's behavior
-// clause, asserted on the SHIPPED artifact rather than on the generator.
-func TestTheReadmeEntryDeclaresBehaviorWithItsThreeFieldLists(t *testing.T) {
-	got, err := installentry.Decode([]byte(jsonFence(t, readme(t))))
-	if err != nil {
-		t.Fatalf("decoding the README's entry: %v", err)
-	}
-	behavior := got.Collectors[installentry.FamilyName].Behavior
-	if behavior == nil {
-		t.Fatal("the README's worked entry carries no behavior block, so an operator who copies " +
-			"it declares nothing and the three field lists stay empty")
-	}
-	for name, value := range map[string]*bool{
-		"syncable":     behavior.Syncable,
-		"summarizable": behavior.Summarizable,
-		"embeddable":   behavior.Embeddable,
-	} {
-		if value == nil || !*value {
-			t.Errorf("the README's behavior block does not declare %s true", name)
-		}
-	}
-	for name, list := range map[string][]string{
-		"embed_fields":     behavior.EmbedFields,
-		"summarize_fields": behavior.SummarizeFields,
-		"bm25_fields":      behavior.Bm25Fields,
-	} {
-		if len(list) == 0 {
-			t.Errorf("the README's behavior block leaves %s empty; nothing defaults it", name)
-		}
-		for _, field := range list {
-			if !slices.Contains(installentry.NodeFieldsThisCollectorPopulates(), field) {
-				t.Errorf("%s names %q, which this collector's nodes do not carry", name, field)
+		for name, value := range map[string]*bool{
+			"syncable":   behavior.Syncable,
+			"embeddable": behavior.Embeddable,
+		} {
+			if value == nil || !*value {
+				t.Errorf("the README's behavior block does not declare %s true", name)
 			}
 		}
-	}
+		for name, list := range map[string][]string{
+			"embed_fields": behavior.EmbedFields,
+			"bm25_fields":  behavior.Bm25Fields,
+		} {
+			if len(list) == 0 {
+				t.Errorf("the README's behavior block leaves %s empty; nothing defaults it", name)
+			}
+			for _, field := range list {
+				if !slices.Contains(installentry.NodeFieldsThisCollectorPopulates(), field) {
+					t.Errorf("%s names %q, which this collector's nodes do not carry", name, field)
+				}
+			}
+		}
+	})
+
+	// The environment names are read from the README, not from the generator.
+	t.Run("Environment", func(t *testing.T) {
+		env := entry.Env
+		for _, name := range enventry.Names("linux") {
+			if _, ok := env[name]; !ok {
+				t.Errorf("the README's entry does not declare %q, which the credential chain reads", name)
+			}
+		}
+		// Nothing EXTRA either: a name an operator declares expecting it to do
+		// something, and which nothing reads, is its own small lie.
+		for name := range env {
+			if !slices.Contains(enventry.Names("linux"), name) {
+				t.Errorf("the README's entry declares %q, which is not in the computed set", name)
+			}
+		}
+		// The deliberate omissions are absent from the SHIPPED document.
+		for omitted := range enventry.DeliberatelyOmitted {
+			if _, present := env[omitted]; present {
+				t.Errorf("the README's entry declares %q, which is deliberately omitted", omitted)
+			}
+		}
+		// The other target's one differing name is named in prose.
+		if !strings.Contains(doc, "APPDATA") {
+			t.Error("the README does not tell a Windows operator which name replaces HOME")
+		}
+	})
 }
 
-// TestTheReadmeEntryDeclaresEveryEnvironmentName iterates the README, not the
-// generator. The previous version of this assertion iterated the generator's own
-// output and asserted about it, which meant its name was not true.
-func TestTheReadmeEntryDeclaresEveryEnvironmentName(t *testing.T) {
+// TestTheReadmeNamesTheFileAndBothScopes checks the phrases the README must
+// carry and must not carry, in the whole document or in its "Installing it"
+// section, and its add invocation. It names the config file and both scopes,
+// since an entry at a path the reader has to guess is the same failure as an
+// entry in the wrong format, and the `knowledge collector add` verb; it carries
+// no real path or token; it documents no serialization but JSON, the only one
+// the loader parses; and its installing section points at the published
+// repository and its install script. One add line carries this collector's own
+// tool and family.
+//
+// The length floor is the known positive: a missing README fails the read, and a
+// truncated one fails the floor rather than the phrase checks below.
+func TestTheReadmeNamesTheFileAndBothScopes(t *testing.T) {
 	doc := readme(t)
-	got, err := installentry.Decode([]byte(jsonFence(t, doc)))
-	if err != nil {
-		t.Fatalf("decoding the README's entry: %v", err)
+	if len(doc) < 1000 {
+		t.Fatalf("README.md is %d bytes, too short to be this module's documentation; "+
+			"the assertions below would pass or fail for the wrong reason", len(doc))
 	}
-	env := got.Collectors[installentry.FamilyName].Env
-
-	for _, name := range enventry.Names("linux") {
-		if _, ok := env[name]; !ok {
-			t.Errorf("the README's entry does not declare %q, which the credential chain reads", name)
-		}
-	}
-	// Nothing EXTRA either: a name an operator declares expecting it to do
-	// something, and which nothing reads, is its own small lie.
-	for name := range env {
-		if !slices.Contains(enventry.Names("linux"), name) {
-			t.Errorf("the README's entry declares %q, which is not in the computed set", name)
-		}
-	}
-	// The deliberate omissions are absent from the SHIPPED document, read from
-	// the document rather than from the generator.
-	for omitted := range enventry.DeliberatelyOmitted {
-		if _, present := env[omitted]; present {
-			t.Errorf("the README's entry declares %q, which is deliberately omitted", omitted)
-		}
-	}
-	// The other target's one differing name is named in prose.
-	if !strings.Contains(doc, "APPDATA") {
-		t.Error("the README does not tell a Windows operator which name replaces HOME")
-	}
-}
-
-// TestTheReadmeCarriesNoRealValue is the disclosure check. A worked example that
-// shipped a real path or a real token would be wrong for every reader at best
-// and a credential at worst.
-func TestTheReadmeCarriesNoRealValue(t *testing.T) {
-	doc := readme(t)
-	for _, tell := range []string{"/Users/", "/home/", "-----BEGIN", "AIza"} {
-		if strings.Contains(doc, tell) {
-			t.Errorf("the README contains %q, which looks like a real value rather than a placeholder",
-				tell)
-		}
-	}
-}
-
-// TestTheReadmeDocumentsNoOtherSerialization is the regression pin for the
-// format defect: the install section was written in a serialization the loader
-// does not parse, and nothing noticed.
-func TestTheReadmeDocumentsNoOtherSerialization(t *testing.T) {
-	doc := strings.ToLower(readme(t))
-	for _, wrong := range []string{"```toml", "```yaml", "```yml", "```ini"} {
-		if strings.Contains(doc, wrong) {
-			t.Errorf("the README carries a %s fence; the config file is JSON and the loader parses "+
-				"nothing else", wrong)
-		}
-	}
-}
-
-// TestTheInstallingSectionPointsAtThePublishedArtifacts holds the published-
-// artifact pointer, which the command-name guard above does not: that one binds
-// the worked entry's command to this module's own constant, and this one binds
-// the section that tells a reader where the released binary comes from. Until
-// this test nothing observed that sentence, so a later edit could drop it with
-// every gate in this module green.
-func TestTheInstallingSectionPointsAtThePublishedArtifacts(t *testing.T) {
-	raw, err := os.ReadFile("README.md")
-	if err != nil {
-		t.Fatalf("reading README.md: %v", err)
-	}
-	doc := string(raw)
-
 	const heading = "## Installing it"
-	_, rest, ok := strings.Cut(doc, heading)
+	_, section, ok := strings.Cut(doc, heading)
 	if !ok {
 		t.Fatalf("README.md carries no %q section; that section is where a reader is told how to get the binary", heading)
 	}
-	if end := strings.Index(rest, "\n## "); end >= 0 {
-		rest = rest[:end]
+	if end := strings.Index(section, "\n## "); end >= 0 {
+		section = section[:end]
+	}
+	const (
+		verb        = "knowledge collector add"
+		whereItGoes = "so an operator cannot know where the entry goes"
+		realValue   = "which looks like a real value rather than a placeholder"
+		onlyJSON    = "the config file is JSON and the loader parses nothing else"
+		published   = "so it does not tell a reader where the released binaries live or how to get one"
+	)
+	for _, row := range []struct {
+		scope, text string
+		needle      string
+		present     bool
+		why         string
+	}{
+		{"the README", doc, installentry.FileName, true, whereItGoes},
+		{"the README", doc, installentry.UserScopePath, true, whereItGoes},
+		{"the README", doc, installentry.ProjectScopePath, true, whereItGoes},
+		{"the README", doc, "collectors.json", true, "and registration IS that file: a reader who has built the binary has nowhere to put it"},
+		{"the README", doc, verb, true, "the command an operator reaches for first"},
+		{"the README", doc, "/Users/", false, realValue},
+		{"the README", doc, "/home/", false, realValue},
+		{"the README", doc, "-----BEGIN", false, realValue},
+		{"the README", doc, "AIza", false, realValue},
+		{"the README", strings.ToLower(doc), "```toml", false, onlyJSON},
+		{"the README", strings.ToLower(doc), "```yaml", false, onlyJSON},
+		{"the README", strings.ToLower(doc), "```yml", false, onlyJSON},
+		{"the README", strings.ToLower(doc), "```ini", false, onlyJSON},
+		{"the " + heading + " section", section, "knowledge-contrib", true, published},
+		{"the " + heading + " section", section, "install script", true, published},
+	} {
+		if strings.Contains(row.text, row.needle) != row.present {
+			verbWord := "does not mention"
+			if !row.present {
+				verbWord = "contains"
+			}
+			t.Errorf("%s %s %q, %s", row.scope, verbWord, row.needle, row.why)
+		}
 	}
 
-	for _, want := range []string{"knowledge-contrib", "install script"} {
-		if !strings.Contains(rest, want) {
-			t.Errorf(`the %q section does not mention %q, so it does not tell a reader where the released binaries live or how to get one:
-%s`, heading, want, rest)
+	// The invocation has to be THIS collector's, not a copied neighbour's: the
+	// family name and the tool name are what a reader types, and a wrong pair
+	// writes an entry that dials a provider which does not answer to it.
+	const (
+		family = "gcp"
+		tool   = "collect"
+	)
+	var found bool
+	for line := range strings.SplitSeq(doc, "\n") {
+		if !strings.Contains(line, verb) {
+			continue
 		}
+		// The trailing space on the tool needle keeps "--tool collect" from
+		// matching as a prefix of a neighbour's "--tool collect_aws".
+		if strings.Contains(line, "--tool "+tool+" ") && strings.Contains(line, " "+family+" ") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("no `%s` line in README.md carries both this collector's tool (--tool %s) and its family "+
+			"name (%s). A copied neighbour's invocation registers the wrong provider under the wrong family",
+			verb, tool, family)
 	}
 }

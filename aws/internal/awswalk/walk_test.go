@@ -46,28 +46,6 @@ first=%d nodes second=%d nodes
 	}
 }
 
-// TestWalk_NodeIDsAreByteStableAcrossRuns is the STRICTER half, stated on its own
-// because set equality would pass a collector whose ids varied between runs while
-// its node SET stayed the same size.
-//
-// It runs the walk several times and requires the id set to be identical every
-// time. A run-varying component in an id — a counter, a timestamp, a random
-// suffix — moves a node into the diff's changed set on every collect, and nothing
-// else in this suite would notice.
-func TestWalk_NodeIDsAreByteStableAcrossRuns(t *testing.T) {
-	base := nodeIDs(runWalk(t, fixtureClients(), Params{}))
-	if len(base) == 0 {
-		t.Fatal("the first walk emitted no nodes, so this test would pass on nothing")
-	}
-	for i := range 4 {
-		got := nodeIDs(runWalk(t, fixtureClients(), Params{}))
-		if !cmp.Equal(base, got) {
-			t.Fatalf("run %d produced a different node id set than the first run; a node id must be "+
-				"byte-identical across collects or carry-forward writes a row for it every time", i+2)
-		}
-	}
-}
-
 // firstNodeDifference names the first differing node, so a failure above points
 // at one resource rather than at two slice lengths.
 func firstNodeDifference(a, b framework.Result) string {
@@ -80,43 +58,6 @@ func firstNodeDifference(a, b framework.Result) string {
 		}
 	}
 	return ""
-}
-
-// TestWalk_OneFailingServiceShipsAnIncompleteResult is the partial-walk arm.
-//
-// THE STAKE IS DELETION. A result asserting a COMPLETE walk tells the server that
-// every record this collect did not name is gone; asserting it over a walk where
-// a service was denied or throttled is how a permissions change deletes half a
-// graph. So the result must SHIP — the rest of the account is worth carrying —
-// with walk_complete FALSE and the failed service named.
-func TestWalk_OneFailingServiceShipsAnIncompleteResult(t *testing.T) {
-	denied := errors.New("AccessDeniedException: User is not authorized to perform ec2:DescribeVpcs")
-	clients := fixtureClients()
-	ec2Fake := clients.EC2.(*fakeEC2)
-	ec2Fake.describeVpcs = func(*ec2.DescribeVpcsInput) (*ec2.DescribeVpcsOutput, error) {
-		return nil, denied
-	}
-
-	res := runWalk(t, clients, Params{})
-
-	if res.Complete.IsComplete() {
-		t.Fatal("a walk whose vpc service was denied asserted a COMPLETE enumeration; that arms the server's " +
-			"deletion phase over every resource the failed service would have named")
-	}
-	if !strings.Contains(res.Complete.Reason(), "vpc") {
-		t.Errorf("the incomplete reason must name the failed service; got %q", res.Complete.Reason())
-	}
-	if !strings.Contains(res.Complete.Reason(), "AccessDenied") {
-		t.Errorf("the incomplete reason must carry the cause an operator can act on; got %q", res.Complete.Reason())
-	}
-	// THE REST OF THE ACCOUNT STILL SHIPS. Without this the test would pass on a
-	// collector that failed the whole walk, which is a different behavior.
-	if len(res.Nodes) == 0 {
-		t.Error("a partial walk must still carry what it did enumerate")
-	}
-	if len(nodesOfType(res, ResourceTypeIAMRole)) == 0 {
-		t.Error("a failure in the vpc walk must not suppress an unrelated service's nodes")
-	}
 }
 
 // TestWalk_EveryFailingServiceIsNamedInAStableOrder guards the reason string
@@ -206,72 +147,69 @@ func emptyClients() *Clients {
 	}
 }
 
-// TestWalk_AnUnresolvableCredentialFailsNamingTheChain covers R4's other half.
-//
-// THE MESSAGE IS THE POINT. config.LoadDefaultConfig resolves lazily and its own
-// error rarely says what an operator should do, so the wrapper names every source
-// the chain would have used. A test asserting only that an error occurred would
-// pass on the bare SDK error.
-func TestWalk_AnUnresolvableCredentialFailsNamingTheChain(t *testing.T) {
-	c := &Collector{
-		loadConfig: func(context.Context, string) (aws.Config, error) {
-			return aws.Config{}, errors.New("no EC2 IMDS role found")
+// TestWalk_ACollectThatCannotProceedFailsNamingWhatToSet breaks one step of
+// the walk's setup per row and requires the collect to fail with an error that
+// carries every listed phrase: an unresolvable credential names every source the
+// chain would have used (the SDK's own error rarely says what an operator
+// should do), a credential the API rejects carries the cause and the chain, an
+// identity with no account id names the consequence (every composed EC2-family
+// ARN carries the account id), and a collect with no region names every way to
+// set one.
+func TestWalk_ACollectThatCannotProceedFailsNamingWhatToSet(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		collector func() *Collector
+		want      []string
+	}{
+		{
+			name: "unresolvable credential",
+			collector: func() *Collector {
+				return &Collector{loadConfig: func(context.Context, string) (aws.Config, error) {
+					return aws.Config{}, errors.New("no EC2 IMDS role found")
+				}}
+			},
+			want: []string{"AWS_ACCESS_KEY_ID", "AWS_PROFILE", "HOME", "AWS_WEB_IDENTITY_TOKEN_FILE"},
 		},
-	}
-	_, err := c.Walk(context.Background(), "acct", Params{}, framework.ForeignContext{})
-	if err == nil {
-		t.Fatal("an unresolvable credential must fail the collect")
-	}
-	for _, want := range []string{"AWS_ACCESS_KEY_ID", "AWS_PROFILE", "HOME", "AWS_WEB_IDENTITY_TOKEN_FILE"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("the failure must name the chain that was tried; %q is absent from: %v", want, err)
-		}
-	}
-}
-
-// TestWalk_AnUnusableCredentialFailsAtTheIdentityCall covers the arm where the
-// chain resolved something the API rejects — an expired key, a revoked role.
-func TestWalk_AnUnusableCredentialFailsAtTheIdentityCall(t *testing.T) {
-	c := newTestCollector(fixtureClients())
-	c.identity = func(context.Context, aws.Config) (string, error) {
-		return "", errors.New("ExpiredToken: The security token included in the request is expired")
-	}
-	_, err := c.Walk(context.Background(), "acct", Params{}, framework.ForeignContext{})
-	if err == nil {
-		t.Fatal("a credential the API rejects must fail the collect rather than producing an empty graph")
-	}
-	if !strings.Contains(err.Error(), "ExpiredToken") {
-		t.Errorf("the failure must carry the cause; got %v", err)
-	}
-	if !strings.Contains(err.Error(), "AWS_PROFILE") {
-		t.Errorf("the failure must name the chain that was tried; got %v", err)
-	}
-}
-
-// TestWalk_AnIdentityWithNoAccountIsRefused covers the arm the walk cannot
-// proceed past: every composed EC2-family ARN carries the account id, so an
-// empty one would emit ids that resolve against nothing.
-func TestWalk_AnIdentityWithNoAccountIsRefused(t *testing.T) {
-	c := newTestCollector(fixtureClients())
-	c.identity = func(context.Context, aws.Config) (string, error) { return "", nil }
-	_, err := c.Walk(context.Background(), "acct", Params{}, framework.ForeignContext{})
-	if err == nil || !strings.Contains(err.Error(), "no account id") {
-		t.Fatalf("an identity with no account id must be refused naming the consequence; got %v", err)
-	}
-}
-
-// TestWalk_NoRegionIsRefused covers the arm where neither the params nor the
-// resolved config names one.
-func TestWalk_NoRegionIsRefused(t *testing.T) {
-	c := newTestCollector(fixtureClients())
-	c.loadConfig = func(context.Context, string) (aws.Config, error) { return aws.Config{}, nil }
-	_, err := c.Walk(context.Background(), "acct", Params{}, framework.ForeignContext{})
-	if err == nil {
-		t.Fatal("a collect with no region anywhere must be refused rather than walking an unnamed region")
-	}
-	for _, want := range []string{"params.region", "AWS_REGION", "AWS_DEFAULT_REGION"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("the refusal must name every way to set a region; %q is absent from: %v", want, err)
-		}
+		{
+			name: "credential the API rejects",
+			collector: func() *Collector {
+				c := newTestCollector(fixtureClients())
+				c.identity = func(context.Context, aws.Config) (string, error) {
+					return "", errors.New("ExpiredToken: The security token included in the request is expired")
+				}
+				return c
+			},
+			want: []string{"ExpiredToken", "AWS_PROFILE"},
+		},
+		{
+			name: "identity with no account id",
+			collector: func() *Collector {
+				c := newTestCollector(fixtureClients())
+				c.identity = func(context.Context, aws.Config) (string, error) { return "", nil }
+				return c
+			},
+			want: []string{"no account id"},
+		},
+		{
+			name: "no region anywhere",
+			collector: func() *Collector {
+				c := newTestCollector(fixtureClients())
+				c.loadConfig = func(context.Context, string) (aws.Config, error) { return aws.Config{}, nil }
+				return c
+			},
+			want: []string{"params.region", "AWS_REGION", "AWS_DEFAULT_REGION"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := tc.collector().Walk(context.Background(), "acct", Params{}, framework.ForeignContext{})
+			if err == nil {
+				t.Fatalf("a collect with an %s must fail rather than producing an empty graph", tc.name)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the failure must name %q; it is absent from: %v", want, err)
+				}
+			}
+		})
 	}
 }

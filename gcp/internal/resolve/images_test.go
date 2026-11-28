@@ -3,7 +3,6 @@
 package resolve_test
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/fulminate-io/knowledge-contrib/gcp/internal/gcpcontent"
@@ -39,111 +38,72 @@ func runService(t *testing.T, id, name string, images ...string) gcpgraph.Resour
 	}
 }
 
-// The Artifact Registry arm.
-func TestCloudRunImagesMatchesAnArtifactRegistryReference(t *testing.T) {
-	got, err := resolve.CloudRunImages(gcpgraph.Result{Resources: []gcpgraph.Resource{
-		arRepo(t),
-		runService(t, runSvcID, "api", "us-central1-docker.pkg.dev/proj-a/images/api:v1"),
-	}})
-	if err != nil {
-		t.Fatalf("CloudRunImages: %v", err)
-	}
-	if !hasEdge(got.Relations, runSvcID, arRepoID, gcpgraph.EdgeUsesImage) {
-		t.Fatalf("no USES_IMAGE from the service to the repository: %v", edgeKeys(got.Relations))
-	}
-	if got.Relations[0].Metadata["image"] != "us-central1-docker.pkg.dev/proj-a/images/api:v1" {
-		t.Errorf("edge evidence should carry the image reference: %v", got.Relations[0].Metadata)
-	}
-	if got.Relations[0].Method != resolve.MethodImageLineage {
-		t.Errorf("edge method: got %q, want %q", got.Relations[0].Method, resolve.MethodImageLineage)
-	}
-}
-
-// The LEGACY container-registry arm, looked up in the SAME repository index.
-func TestCloudRunImagesMatchesALegacyRegistryReference(t *testing.T) {
-	got, err := resolve.CloudRunImages(gcpgraph.Result{Resources: []gcpgraph.Resource{
-		arRepo(t),
-		runService(t, runSvcID2, "legacy", "gcr.io/proj-a/images:v1"),
-	}})
-	if err != nil {
-		t.Fatalf("CloudRunImages: %v", err)
-	}
-	if !hasEdge(got.Relations, runSvcID2, arRepoID, gcpgraph.EdgeUsesImage) {
-		t.Fatalf("no USES_IMAGE for a legacy registry reference: %v", edgeKeys(got.Relations))
-	}
-}
-
-// A regional legacy host resolves on the same arm.
-func TestCloudRunImagesMatchesARegionalLegacyRegistryHost(t *testing.T) {
-	got, err := resolve.CloudRunImages(gcpgraph.Result{Resources: []gcpgraph.Resource{
-		arRepo(t),
-		runService(t, runSvcID2, "legacy", "us.gcr.io/proj-a/images:v1"),
-	}})
-	if err != nil {
-		t.Fatalf("CloudRunImages: %v", err)
-	}
-	if !hasEdge(got.Relations, runSvcID2, arRepoID, gcpgraph.EdgeUsesImage) {
-		t.Errorf("no USES_IMAGE for a regional legacy host: %v", edgeKeys(got.Relations))
-	}
-}
-
-// The cell that closes the registry-kind axis.
-func TestCloudRunImagesIgnoresAnImageOnNeitherRegistry(t *testing.T) {
-	got, err := resolve.CloudRunImages(gcpgraph.Result{Resources: []gcpgraph.Resource{
-		arRepo(t),
-		runService(t, runSvcID, "api", "docker.io/library/nginx:latest", "nginx"),
-	}})
-	if err != nil {
-		t.Fatalf("CloudRunImages: %v", err)
-	}
-	if len(got.Relations) != 0 {
-		t.Errorf("an image on neither registry produced %d edges, want 0: %v",
-			len(got.Relations), edgeKeys(got.Relations))
-	}
-}
-
-// An image on the right registry but in a repository this walk did not collect
-// resolves to nothing rather than to a dangling endpoint.
-func TestCloudRunImagesIgnoresAnUncollectedRepository(t *testing.T) {
-	got, err := resolve.CloudRunImages(gcpgraph.Result{Resources: []gcpgraph.Resource{
-		arRepo(t),
-		runService(t, runSvcID, "api", "us-central1-docker.pkg.dev/proj-a/elsewhere/api:v1"),
-	}})
-	if err != nil {
-		t.Fatalf("CloudRunImages: %v", err)
-	}
-	if len(got.Relations) != 0 {
-		t.Errorf("an uncollected repository produced %d edges, want 0: %v",
-			len(got.Relations), edgeKeys(got.Relations))
-	}
-}
-
-func TestCloudRunImagesDedupesRepeatedReferences(t *testing.T) {
-	got, err := resolve.CloudRunImages(gcpgraph.Result{Resources: []gcpgraph.Resource{
-		arRepo(t),
-		runService(t, runSvcID, "api",
-			"us-central1-docker.pkg.dev/proj-a/images/api:v1",
-			"us-central1-docker.pkg.dev/proj-a/images/sidecar:v1"),
-	}})
-	if err != nil {
-		t.Fatalf("CloudRunImages: %v", err)
-	}
-	if len(got.Relations) != 1 {
-		t.Errorf("two images in one repository produced %d edges, want 1: %v",
-			len(got.Relations), edgeKeys(got.Relations))
-	}
-}
-
-func TestCloudRunImagesFailsLoudlyOnCorruptContent(t *testing.T) {
-	_, err := resolve.CloudRunImages(gcpgraph.Result{Resources: []gcpgraph.Resource{
-		arRepo(t),
-		{ID: runSvcID, Name: "api", ResourceType: gcpgraph.ResourceTypeRunService,
-			Content: []byte("{not json")},
-	}})
-	if err == nil {
-		t.Fatal("a service with undecodable content was skipped silently")
-	}
-	if !strings.Contains(err.Error(), "api") {
-		t.Errorf("error %q does not name the service it could not read", err)
+// TestCloudRunImagesResolvesEachRegistryKind runs one service per row against
+// the collected repository proj-a/images and requires exactly the listed edges,
+// each stamped with the lineage method. The Artifact Registry row also checks
+// the edge carries the image reference. In the unknown-host row the first image
+// carries the collected repository's path on a host neither registry claims, so
+// only the registry-kind classification declines it.
+func TestCloudRunImagesResolvesEachRegistryKind(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		svcID     string
+		images    []string
+		want      []edgeKey
+		wantImage string
+	}{
+		{
+			name: "artifact registry", svcID: runSvcID,
+			images:    []string{"us-central1-docker.pkg.dev/proj-a/images/api:v1"},
+			want:      []edgeKey{{runSvcID, arRepoID, gcpgraph.EdgeUsesImage}},
+			wantImage: "us-central1-docker.pkg.dev/proj-a/images/api:v1",
+		},
+		{
+			name: "legacy registry", svcID: runSvcID2,
+			images: []string{"gcr.io/proj-a/images:v1"},
+			want:   []edgeKey{{runSvcID2, arRepoID, gcpgraph.EdgeUsesImage}},
+		},
+		{
+			name: "regional legacy host", svcID: runSvcID2,
+			images: []string{"us.gcr.io/proj-a/images:v1"},
+			want:   []edgeKey{{runSvcID2, arRepoID, gcpgraph.EdgeUsesImage}},
+		},
+		{
+			name: "unknown host", svcID: runSvcID,
+			images: []string{"docker.io/proj-a/images/api:v1", "docker.io/library/nginx:latest", "nginx"},
+		},
+		{
+			name: "uncollected repository", svcID: runSvcID,
+			images: []string{"us-central1-docker.pkg.dev/proj-a/elsewhere/api:v1"},
+		},
+		{
+			name: "two images in one repository", svcID: runSvcID,
+			images: []string{
+				"us-central1-docker.pkg.dev/proj-a/images/api:v1",
+				"us-central1-docker.pkg.dev/proj-a/images/sidecar:v1",
+			},
+			want: []edgeKey{{runSvcID, arRepoID, gcpgraph.EdgeUsesImage}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resolve.CloudRunImages(gcpgraph.Result{Resources: []gcpgraph.Resource{
+				arRepo(t),
+				runService(t, tc.svcID, "svc", tc.images...),
+			}})
+			if err != nil {
+				t.Fatalf("CloudRunImages: %v", err)
+			}
+			if !sameEdges(got.Relations, tc.want) {
+				t.Fatalf("CloudRunImages(%v) = %v, want exactly %v", tc.images, edgeKeys(got.Relations), tc.want)
+			}
+			for _, r := range got.Relations {
+				if r.Method != resolve.MethodImageLineage {
+					t.Errorf("edge method: got %q, want %q", r.Method, resolve.MethodImageLineage)
+				}
+			}
+			if tc.wantImage != "" && got.Relations[0].Metadata["image"] != tc.wantImage {
+				t.Errorf("edge evidence should carry the image reference %q: %v", tc.wantImage, got.Relations[0].Metadata)
+			}
+		})
 	}
 }

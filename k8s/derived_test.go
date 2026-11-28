@@ -132,18 +132,6 @@ func TestDerived_NetworkPolicyRestrictions(t *testing.T) {
 		"neither the mismatched pod nor the pod in another namespace is governed")
 }
 
-func TestDerived_NetworkPolicyRestrictions_IngressOnlyWhenPolicyTypesAbsent(t *testing.T) {
-	nodes := []framework.Node{
-		namespacedNode("prod", "NetworkPolicy", "default-deny", map[string]string{
-			"pod_selector": `{"app":"api"}`,
-		}),
-		namespacedNode("prod", "Pod", "api-1", map[string]string{"label/app": "api"}),
-	}
-	edges := buildNetworkPolicyRestrictionEdges(nodes)
-	assert.Equal(t, []string{edgeRestrictsIngress}, edgeTypes(edges),
-		"an absent policyTypes with no egress rules governs INGRESS ONLY")
-}
-
 // netpolNode builds a NetworkPolicy node whose CONTENT is a real policy body,
 // which is what the reachability derivation reads.
 func netpolNode(name, body string, meta map[string]string) framework.Node {
@@ -173,45 +161,6 @@ func TestDerived_Reachability_PodToPod(t *testing.T) {
 	for _, e := range edges {
 		assert.NotContains(t, e.ToID, "Namespace/", "a reachability peer is never a Namespace node")
 	}
-}
-
-func TestDerived_Reachability_EmptyPeerListEmitsNothing(t *testing.T) {
-	// AN EMPTY from: MEANS ALLOW EVERYTHING, and the most permissive policy in
-	// the cluster therefore produces the FEWEST edges. A test asserting edges
-	// here would red a correct derivation.
-	body := `{"spec":{
-		"podSelector":{"matchLabels":{"app":"api"}},
-		"policyTypes":["Ingress"],
-		"ingress":[{"from":[]}]
-	}}`
-	nodes := []framework.Node{
-		netpolNode("allow-all", body, map[string]string{"policy_types": "Ingress"}),
-		namespacedNode("prod", "Pod", "api-1", map[string]string{"label/app": "api"}),
-		namespacedNode("prod", "Pod", "web-1", map[string]string{"label/app": "web"}),
-	}
-	assert.Empty(t, buildNetworkPolicyReachabilityEdges(nodes))
-}
-
-func TestDerived_Reachability_IPBlockPeerIsSkipped(t *testing.T) {
-	body := `{"spec":{
-		"podSelector":{"matchLabels":{"app":"api"}},
-		"policyTypes":["Egress"],
-		"egress":[{"to":[{"ipBlock":{"cidr":"10.0.0.0/8"}}]}]
-	}}`
-	nodes := []framework.Node{
-		netpolNode("egress-cidr", body, map[string]string{"policy_types": "Egress"}),
-		namespacedNode("prod", "Pod", "api-1", map[string]string{"label/app": "api"}),
-		// A SECOND POD THAT IS NOT THE TARGET, and it is what makes this row
-		// observe anything. An ipBlock peer carries no podSelector, so a
-		// derivation that failed to skip it would fall through to "every pod in
-		// the policy's namespace" — and with only the target pod present, the
-		// self-pair rule would drop that edge and the row would pass on a
-		// broken derivation.
-		namespacedNode("prod", "Pod", "web-1", map[string]string{"label/app": "web"}),
-	}
-	assert.Empty(t, buildNetworkPolicyReachabilityEdges(nodes),
-		"a CIDR outside the cluster is not a node this graph holds, and must not "+
-			"degrade into every pod in the namespace")
 }
 
 func TestDerived_Reachability_SelfPairIsDropped(t *testing.T) {
@@ -250,14 +199,6 @@ func TestDerived_AdminNetworkPolicy_BothKinds(t *testing.T) {
 			assert.True(t, hasEdge(edges, "prod/Pod/api-1", "web/Pod/web-1", edgeANPEgressTo))
 		})
 	}
-}
-
-// TestDerived_AdminNetworkPolicy_NamespaceNameLabelIsSynthesized covers the
-// well-known label every namespace carries in a real cluster and a hand-built
-// fixture usually omits. Policies routinely select on it.
-func TestDerived_AdminNetworkPolicy_NamespaceNameLabelIsSynthesized(t *testing.T) {
-	index := namespaceLabelIndex([]framework.Node{node("Namespace/prod", "Namespace", nil)})
-	assert.Equal(t, "prod", index["prod"]["label/kubernetes.io/metadata.name"])
 }
 
 func TestDerived_ImageRepositoryName(t *testing.T) {

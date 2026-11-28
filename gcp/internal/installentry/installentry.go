@@ -62,16 +62,14 @@ type Entry struct {
 // Behavior is the graph-level declaration that decides what the indexing
 // pipeline does with this collector's graph.
 //
-// THE THREE BOOLEANS ARE POINTERS because an omitted key and an explicit false
+// THE TWO BOOLEANS ARE POINTERS because an omitted key and an explicit false
 // are different statements, and the loader treats them differently.
 type Behavior struct {
-	Syncable        *bool             `json:"syncable,omitempty"`
-	Summarizable    *bool             `json:"summarizable,omitempty"`
-	Embeddable      *bool             `json:"embeddable,omitempty"`
-	EmbedFields     []string          `json:"embed_fields,omitempty"`
-	SummarizeFields []string          `json:"summarize_fields,omitempty"`
-	Bm25Fields      []string          `json:"bm25_fields,omitempty"`
-	Extra           map[string]string `json:"extra,omitempty"`
+	Syncable    *bool             `json:"syncable,omitempty"`
+	Embeddable  *bool             `json:"embeddable,omitempty"`
+	EmbedFields []string          `json:"embed_fields,omitempty"`
+	Bm25Fields  []string          `json:"bm25_fields,omitempty"`
+	Extra       map[string]string `json:"extra,omitempty"`
 }
 
 // NodeTypeOverride is the per-node-type half of the same declaration. This
@@ -79,11 +77,9 @@ type Behavior struct {
 // them and they all want the same treatment. A per-type override here would be
 // 49 copies of the graph-level answer.
 type NodeTypeOverride struct {
-	Summarizable    *bool    `json:"summarizable,omitempty"`
-	Embeddable      *bool    `json:"embeddable,omitempty"`
-	EmbedFields     []string `json:"embed_fields,omitempty"`
-	SummarizeFields []string `json:"summarize_fields,omitempty"`
-	Bm25Fields      []string `json:"bm25_fields,omitempty"`
+	Embeddable  *bool    `json:"embeddable,omitempty"`
+	EmbedFields []string `json:"embed_fields,omitempty"`
+	Bm25Fields  []string `json:"bm25_fields,omitempty"`
 }
 
 // commandPlaceholder is where the built binary lives. It is a placeholder like
@@ -95,7 +91,7 @@ const commandPlaceholder = "<HOME>/.knowledge/bin/knowledge-collector-gcp"
 const toolName = "collect"
 
 // NodeFieldsThisCollectorPopulates names the node fields this collector actually
-// writes. The behavior block's three lists are checked against it, because a
+// writes. The behavior block's two lists are checked against it, because a
 // field list naming something these nodes never carry points the pipeline at
 // nothing and reads as a declaration that works.
 //
@@ -117,15 +113,16 @@ func Worked(goos string) File {
 			Tool:    toolName,
 			Env:     envPlaceholders(goos),
 			Behavior: &Behavior{
-				// All three DECLARED rather than left to the default. The
-				// default is the same, and a declaration an operator can see and
-				// change is the point: this is the block they edit to turn one
-				// off, and a block that is not there is one they cannot find.
-				Syncable:     &enabled,
-				Summarizable: &enabled,
-				Embeddable:   &enabled,
+				// Both DECLARED rather than left to the default. Embeddable
+				// defaults to FALSE, so an entry with no block is collected and
+				// walkable and never embedded; and a declaration an operator can
+				// see and change is the point — this is the block they edit to
+				// turn one off, and a block that is not there is one they cannot
+				// find.
+				Syncable:   &enabled,
+				Embeddable: &enabled,
 
-				// The three field lists have NO default at all. A graph whose
+				// The two field lists have NO default at all. A graph whose
 				// lists are empty is collected, readable by id and walkable, and
 				// carries nothing into the text index worth matching — which is
 				// the outcome nobody installs a collector for.
@@ -134,10 +131,6 @@ func Worked(goos string) File {
 				// content is a JSON document, and embedding a JSON document
 				// spends the vector on its punctuation.
 				EmbedFields: []string{"summary", "symbol_name"},
-				// SUMMARIZE: the content is what a summarizer needs — the
-				// resource's actual configuration — with the name and the
-				// existing summary for context.
-				SummarizeFields: []string{"content", "symbol_name", "summary"},
 				// BM25: all three. A keyword search for an address, a label
 				// value or a machine type finds it in the content and nowhere
 				// else, which is exactly what an operator searches a cloud graph

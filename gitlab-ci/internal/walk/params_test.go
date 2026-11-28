@@ -111,50 +111,59 @@ func TestTheCapMatrix(t *testing.T) {
 // A GITLAB GROUP PATH MAY CARRY SLASHES, which is where this validator differs
 // from the sibling collector's: `acme/platform` is an ordinary subgroup and must
 // be accepted.
+//
+// ON EVERY ACCEPTED ROW THE WALK CARRIES NO GRAPH IDENTITY: the graph a
+// registered family writes into is the collect id itself, and a name derived
+// here would be a second definition of it, which the source provider's own
+// graph-name function warns against. The trim is not cosmetic: it decides the
+// string every node id in the graph is built from, so the rows over the
+// fixture group read its group node id.
 func TestTheCollectIDIsValidatedOnceAndLoudly(t *testing.T) {
 	for _, row := range []struct {
 		name, id    string
 		wantRefusal []string
+		// wantNodeID is a node id the accepted walk's result must carry.
+		wantNodeID string
 	}{
-		{name: "a plain group", id: "acme"},
-		{name: "a subgroup path", id: "acme/platform"},
-		{name: "a deep subgroup path", id: "acme/platform/infra"},
-		{name: "a name with the punctuation GitLab allows", id: "acme_co.2-group"},
-		{name: "surrounding whitespace is trimmed", id: "  acme  "},
+		{name: "a_plain_group", id: "acme", wantNodeID: "gitlab:acme/Group/acme"},
+		{name: "a_subgroup_path", id: "acme/platform"},
+		{name: "a_deep_subgroup_path", id: "acme/platform/infra"},
+		{name: "a_name_with_the_punctuation_GitLab_allows", id: "acme_co.2-group"},
+		{name: "surrounding_whitespace_is_trimmed", id: "  acme  ", wantNodeID: "gitlab:acme/Group/acme"},
 		{
 			name: "empty", id: "",
 			wantRefusal: []string{"no group was named", "nothing to fall back to"},
 		},
 		{
-			name: "only whitespace", id: "   ",
+			name: "only_whitespace", id: "   ",
 			wantRefusal: []string{"no group was named"},
 		},
 		{
-			name: "a URL", id: "https://gitlab.example.com/acme",
+			name: "a_URL", id: "https://gitlab.example.com/acme",
 			wantRefusal: []string{"looks like a URL", "acme/platform"},
 		},
 		{
-			name: "a leading slash", id: "/acme",
+			name: "a_leading_slash", id: "/acme",
 			wantRefusal: []string{"starts or ends with a slash"},
 		},
 		{
-			name: "a trailing slash", id: "acme/",
+			name: "a_trailing_slash", id: "acme/",
 			wantRefusal: []string{"starts or ends with a slash"},
 		},
 		{
-			name: "an empty segment", id: "acme//platform",
+			name: "an_empty_segment", id: "acme//platform",
 			wantRefusal: []string{"empty path segment"},
 		},
 		{
-			name: "a reserved suffix", id: "acme/api.git",
+			name: "a_reserved_suffix", id: "acme/api.git",
 			wantRefusal: []string{".git", "reserves"},
 		},
 		{
-			name: "a segment starting with a hyphen", id: "acme/-platform",
+			name: "a_segment_starting_with_a_hyphen", id: "acme/-platform",
 			wantRefusal: []string{"starts with"},
 		},
 		{
-			name: "a character GitLab does not allow", id: "acme/plat form",
+			name: "a_character_GitLab_does_not_allow", id: "acme/plat form",
 			wantRefusal: []string{"letters, digits, underscores", "pass the group alone"},
 		},
 		{
@@ -163,23 +172,21 @@ func TestTheCollectIDIsValidatedOnceAndLoudly(t *testing.T) {
 			// quotes the character the caller actually typed. Reading the leading
 			// BYTE instead names a character that is not in the id at all, which is
 			// the one direction a refusal must not be wrong in.
-			name: "a segment beginning with a multi-byte rune", id: "édition",
+			name: "a_segment_beginning_with_a_multi-byte_rune", id: "édition",
 			wantRefusal: []string{"starts with", "'é'"},
 		},
 		{
-			name: "a multi-byte rune in a later segment", id: "acme/日本",
+			name: "a_multi-byte_rune_in_a_later_segment", id: "acme/日本",
 			wantRefusal: []string{"starts with", "'日'"},
 		},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			api := &recordingAPI{}
-			_, err := walk.Collector{API: api.build}.Walk(
+			got, err := walk.Collector{API: api.build}.Walk(
 				context.Background(), row.id, walk.Params{}, framework.ForeignContext{})
 
 			if len(row.wantRefusal) == 0 {
-				if err != nil {
-					t.Fatalf("a valid group path was refused: %v", err)
-				}
+				assertAcceptedID(t, row.id, row.wantNodeID, got, err)
 				return
 			}
 			if err == nil {
@@ -197,15 +204,27 @@ func TestTheCollectIDIsValidatedOnceAndLoudly(t *testing.T) {
 	}
 }
 
-// TestATrimmedIDIsTheOneThatReachesTheNodeIDs. The trim is not cosmetic: it
-// decides the string every node id in the graph is built from.
-func TestATrimmedIDIsTheOneThatReachesTheNodeIDs(t *testing.T) {
-	got := mustWalk(t, &recordingAPI{}, "  acme  ")
-	rendered := render(t, got)
-	if !strings.Contains(rendered, "gitlab:acme/Group/acme") {
-		t.Errorf("the node ids were not built from the trimmed id:\n%s", rendered)
+// assertAcceptedID checks an accepted collect id's walk: it succeeded, its
+// result carries no graph name derived from the id, and, when wantNodeID is
+// set, it carries that node id and no untrimmed one.
+func assertAcceptedID(t *testing.T, id, wantNodeID string, got framework.Result, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("a valid group path was refused: %v", err)
 	}
-	if strings.Contains(rendered, "gitlab:  acme") {
+	rendered := render(t, got)
+	if strings.Contains(rendered, "gitlab-"+strings.TrimSpace(id)) {
+		t.Errorf(`the result carries the source provider's derived graph name; this module neither prefixes nor rewrites the collect id:
+%s`, rendered)
+	}
+	if wantNodeID == "" {
+		return
+	}
+	if !strings.Contains(rendered, wantNodeID) {
+		t.Errorf("the result does not carry %q, the node id built from the trimmed collect id:\n%s",
+			wantNodeID, rendered)
+	}
+	if strings.Contains(rendered, "gitlab: ") {
 		t.Errorf("an untrimmed id reached the node ids:\n%s", rendered)
 	}
 }

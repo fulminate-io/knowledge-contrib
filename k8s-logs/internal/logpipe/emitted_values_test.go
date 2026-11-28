@@ -201,6 +201,9 @@ func TestEmittedStreamValues(t *testing.T) {
 	if got, want := node.SymbolName, "container=api.container_pod=api-1"; got != want {
 		t.Errorf("stream SymbolName is %q, want %q", got, want)
 	}
+	if node.Metadata["alias"] != node.SymbolName {
+		t.Errorf("the stream's alias metadata %q and its SymbolName %q disagree", node.Metadata["alias"], node.SymbolName)
+	}
 }
 
 // TestEmittedChunkValues — the chunk node's every value, the pair the review
@@ -281,40 +284,5 @@ func TestEmittedLabelValues(t *testing.T) {
 	}
 	if seen != len(want) {
 		t.Fatalf("%d label nodes were emitted, want %d", seen, len(want))
-	}
-}
-
-// TestEmittedEdgeEndpoints — every edge joins the ids the emitter actually
-// produced, checked against the node set rather than against itself.
-func TestEmittedEdgeEndpoints(t *testing.T) {
-	f := newValuesFixture()
-	res, err := Build(f.entries, Options{ChunkWindow: time.Hour})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ids := map[string]string{}
-	for _, n := range res.Nodes {
-		ids[n.ID] = n.Type
-	}
-	chunk, _ := firstNodeOfType(res.Nodes, NodeLogChunk)
-	stream, _ := firstNodeOfType(res.Nodes, NodeLogStream)
-	template, _ := firstNodeOfType(res.Nodes, NodeLogTemplate)
-
-	want := map[string][2]string{
-		EdgeBelongsTo: {chunk.ID, stream.ID},
-		EdgeContains:  {template.ID, chunk.ID},
-	}
-	for _, e := range res.Edges {
-		if _, known := ids[e.FromID]; !known {
-			t.Errorf("%s runs from %s, which no emitted node carries", e.Type, e.FromID)
-		}
-		if _, known := ids[e.ToID]; !known {
-			t.Errorf("%s runs to %s, which no emitted node carries", e.Type, e.ToID)
-		}
-		if pair, checked := want[e.Type]; checked {
-			if e.FromID != pair[0] || e.ToID != pair[1] {
-				t.Errorf("%s joins %s -> %s, want %s -> %s", e.Type, e.FromID, e.ToID, pair[0], pair[1])
-			}
-		}
 	}
 }

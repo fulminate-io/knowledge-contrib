@@ -80,6 +80,10 @@ external file keeps its URL.
 Node ids are `notion:page:<id>`, `notion:database:<id>`,
 `notion:data-source:<id>` and `notion:comment:<id>`.
 
+A node carries no `summary`. Summaries are a collector's own to write, and
+there is no summarizer to opt into; this collector writes none, so a node is
+embedded and keyword-indexed from its name and its `content`.
+
 ## Register by hand
 
 ```bash

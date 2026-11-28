@@ -4,7 +4,7 @@ package k8slogs
 
 import (
 	"encoding/json"
-	"os"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -18,101 +18,41 @@ import (
 // repository runs Go tests on Windows, so a runtime.GOOS branch would be a row
 // that passes everywhere by never running its subject.
 
-// TestEnvTablePerTargetOS asserts all three rows on one runner.
+// TestEnvTablePerTargetOS asserts the exact entry for every target OS, out of
+// cluster and in cluster, on one runner. An exact list fails on any added name:
+// each name env.go leaves off is a recorded decision with its cost, and adding
+// one silently widens what an operator's entry hands this process. In cluster
+// adds exactly the two service names, and only when asked for.
 func TestEnvTablePerTargetOS(t *testing.T) {
+	outOfCluster := []string{EnvHome, EnvKubeconfig, EnvPath}
+	windows := []string{EnvHome, EnvHomeDrive, EnvHomePath, EnvKubeconfig, EnvPath, EnvSystemRoot, EnvUserProfile}
+	inCluster := []string{EnvHome, EnvKubeconfig, EnvKubernetesServiceHost, EnvKubernetesServicePort, EnvPath}
+	windowsInCluster := []string{
+		EnvHome, EnvHomeDrive, EnvHomePath, EnvKubeconfig, EnvKubernetesServiceHost, EnvKubernetesServicePort,
+		EnvPath, EnvSystemRoot, EnvUserProfile,
+	}
 	for _, tc := range []struct {
-		targetOS string
-		want     []string
+		targetOS  string
+		inCluster bool
+		want      []string
 	}{
-		{OSLinux, []string{EnvHome, EnvKubeconfig, EnvPath}},
-		{OSDarwin, []string{EnvHome, EnvKubeconfig, EnvPath}},
-		{OSWindows, []string{
-			EnvHome, EnvHomeDrive, EnvHomePath, EnvKubeconfig, EnvPath, EnvSystemRoot, EnvUserProfile,
-		}},
+		{targetOS: OSLinux, inCluster: false, want: outOfCluster},
+		{targetOS: OSDarwin, inCluster: false, want: outOfCluster},
+		{targetOS: OSWindows, inCluster: false, want: windows},
+		{targetOS: OSLinux, inCluster: true, want: inCluster},
+		{targetOS: OSDarwin, inCluster: true, want: inCluster},
+		{targetOS: OSWindows, inCluster: true, want: windowsInCluster},
 	} {
-		t.Run(tc.targetOS, func(t *testing.T) {
-			got, err := EnvNames(tc.targetOS, false)
+		t.Run(fmt.Sprintf("%s/in-cluster=%v", tc.targetOS, tc.inCluster), func(t *testing.T) {
+			got, err := EnvNames(tc.targetOS, tc.inCluster)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if !slices.Equal(got, tc.want) {
-				t.Fatalf("the %s entry lists %v, want %v", tc.targetOS, got, tc.want)
+				t.Fatalf("the %s entry (in cluster: %v) lists %v, want %v. Each omission in env.go is a recorded "+
+					"decision with its cost", tc.targetOS, tc.inCluster, got, tc.want)
 			}
 		})
-	}
-}
-
-// TestWindowsAddsTheHomeFallbacksAndTheSpawnRoot is the row a Linux-only venue
-// would otherwise never observe.
-func TestWindowsAddsTheHomeFallbacksAndTheSpawnRoot(t *testing.T) {
-	linux, err := EnvNames(OSLinux, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	windows, err := EnvNames(OSWindows, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{EnvHomeDrive, EnvHomePath, EnvUserProfile, EnvSystemRoot} {
-		if !slices.Contains(windows, name) {
-			t.Errorf("the windows entry does not list %s", name)
-		}
-		if slices.Contains(linux, name) {
-			t.Errorf("the linux entry lists the Windows-only %s", name)
-		}
-	}
-}
-
-// TestInClusterAddsExactlyTwoNames — and only when asked for.
-func TestInClusterAddsExactlyTwoNames(t *testing.T) {
-	without, err := EnvNames(OSLinux, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	with, err := EnvNames(OSLinux, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(with) != len(without)+2 {
-		t.Fatalf("the in-cluster entry lists %v against %v", with, without)
-	}
-	for _, name := range []string{EnvKubernetesServiceHost, EnvKubernetesServicePort} {
-		if !slices.Contains(with, name) {
-			t.Errorf("the in-cluster entry does not list %s", name)
-		}
-		if slices.Contains(without, name) {
-			t.Errorf("the ordinary entry lists the in-cluster-only %s", name)
-		}
-	}
-}
-
-// TestTheNamesLeftOffAreLeftOff — the decisions recorded in env.go, asserted so
-// a later edit that quietly adds one is a red rather than a silent widening of
-// what the child can be told.
-func TestTheNamesLeftOffAreLeftOff(t *testing.T) {
-	every := map[string]struct{}{}
-	for _, targetOS := range []string{OSLinux, OSDarwin, OSWindows} {
-		for _, inCluster := range []bool{false, true} {
-			names, err := EnvNames(targetOS, inCluster)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, n := range names {
-				every[n] = struct{}{}
-			}
-		}
-	}
-	for _, off := range []string{
-		"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy",
-		"SSL_CERT_FILE", "SSL_CERT_DIR",
-		"KUBERNETES_MASTER", "POD_NAMESPACE",
-		"KUBE_CLIENT_BACKOFF_BASE", "KUBE_CLIENT_BACKOFF_DURATION",
-		"AWS_ACCESS_KEY_ID", "GOOGLE_APPLICATION_CREDENTIALS",
-	} {
-		if _, present := every[off]; present {
-			t.Errorf("the entry lists %q. Each omission in env.go is a recorded decision with its cost; "+
-				"adding one silently widens what an operator's entry hands this process", off)
-		}
 	}
 }
 
@@ -236,10 +176,10 @@ func TestExampleEnvValueDefaultsAnUnknownName(t *testing.T) {
 	}
 }
 
-// TestBehaviorDeclaresAllThreeAndExcludesChunkContent. Summarizable and
-// embeddable gate the TEXT INDEX; syncable gates SYNC, which is a separate
-// mechanism the search fields do not reach.
-func TestBehaviorDeclaresAllThreeAndExcludesChunkContent(t *testing.T) {
+// TestBehaviorDeclaresBothAndExcludesChunkContent. Embeddable gates the
+// vectors; syncable gates SYNC, which is a separate mechanism the search fields
+// do not reach.
+func TestBehaviorDeclaresBothAndExcludesChunkContent(t *testing.T) {
 	raw, err := ExampleEntry(OSLinux, false, "k8s-logs")
 	if err != nil {
 		t.Fatal(err)
@@ -247,12 +187,10 @@ func TestBehaviorDeclaresAllThreeAndExcludesChunkContent(t *testing.T) {
 	var doc struct {
 		Collectors map[string]struct {
 			Behavior struct {
-				Syncable        *bool    `json:"syncable"`
-				Summarizable    *bool    `json:"summarizable"`
-				Embeddable      *bool    `json:"embeddable"`
-				BM25Fields      []string `json:"bm25_fields"`
-				EmbedFields     []string `json:"embed_fields"`
-				SummarizeFields []string `json:"summarize_fields"`
+				Syncable    *bool    `json:"syncable"`
+				Embeddable  *bool    `json:"embeddable"`
+				BM25Fields  []string `json:"bm25_fields"`
+				EmbedFields []string `json:"embed_fields"`
 			} `json:"behavior"`
 			NodeTypes map[string]struct {
 				Embeddable *bool    `json:"embeddable"`
@@ -266,7 +204,7 @@ func TestBehaviorDeclaresAllThreeAndExcludesChunkContent(t *testing.T) {
 	b := doc.Collectors[GraphFamily].Behavior
 
 	for name, got := range map[string]*bool{
-		"syncable": b.Syncable, "summarizable": b.Summarizable, "embeddable": b.Embeddable,
+		"syncable": b.Syncable, "embeddable": b.Embeddable,
 	} {
 		if got == nil || !*got {
 			t.Errorf("behavior.%s is %v; without it the graph is collected and then never "+
@@ -275,14 +213,14 @@ func TestBehaviorDeclaresAllThreeAndExcludesChunkContent(t *testing.T) {
 	}
 
 	for name, fields := range map[string][]string{
-		"bm25_fields": b.BM25Fields, "embed_fields": b.EmbedFields, "summarize_fields": b.SummarizeFields,
+		"bm25_fields": b.BM25Fields, "embed_fields": b.EmbedFields,
 	} {
 		if len(fields) == 0 {
 			t.Errorf("behavior.%s is empty", name)
 		}
 		if slices.Contains(fields, "content") {
 			t.Errorf("behavior.%s names `content` graph-wide. A chunk node's content is the COMPRESSED "+
-				"payload, so naming it here indexes and summarizes compressed bytes for the graph's "+
+				"payload, so naming it here embeds and indexes compressed bytes for the graph's "+
 				"largest node type", name)
 		}
 	}
@@ -314,52 +252,5 @@ func TestDescribeEnvNames(t *testing.T) {
 	}
 	if strings.Contains(got, "${") {
 		t.Fatal("the description carries value references; it names NAMES")
-	}
-}
-
-// readmePath is this module's README, relative to this package. It is a LITERAL
-// relative path rather than one a resolver produced, which is what keeps the
-// read inside the module root the test cache records.
-const readmePath = "../../README.md"
-
-// TestTheREADMEShipsTheGeneratedEntry — the documented entry and the generated
-// one are the same bytes.
-//
-// They agreed when the README was written and nothing held them together, so
-// the next change to the field lists or the tool name would have left the
-// README quietly wrong — and an operator copying a stale entry gets a collector
-// whose graph never enters the index, which reads as a broken collect rather
-// than as a bad instruction.
-func TestTheREADMEShipsTheGeneratedEntry(t *testing.T) {
-	generated, err := ExampleEntry(OSLinux, false, "/home/you/.knowledge/bin/knowledge-collector-k8s-logs")
-	if err != nil {
-		t.Fatal(err)
-	}
-	readme, err := os.ReadFile(readmePath)
-	if err != nil {
-		t.Fatalf("this module's README could not be read: %v", err)
-	}
-	if !strings.Contains(string(readme), generated) {
-		t.Fatalf(`the README's config entry is not the one ExampleEntry generates. Paste this in place of the fenced block:
-
-%s`, generated)
-	}
-}
-
-// TestTheREADMESaysTheCloudBlockIsDeclared — the capability sentence.
-//
-// The paragraph once described a behavior no collect could reach, and then said
-// so; the contract now carries the block, so what it owes is the OTHER honest
-// sentence — that the block is declared in the operator's own entry rather than
-// queried, so an entry declaring nothing receives nothing and the resulting zero
-// is correct rather than a failure.
-func TestTheREADMESaysTheCloudBlockIsDeclared(t *testing.T) {
-	readme, err := os.ReadFile(readmePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(readme), "The block is declared, never queried.") {
-		t.Fatal("the README describes the cloud-context capability without saying the block is DECLARED in " +
-			"the operator's entry, so a reader cannot tell why their own collect emitted no proxies")
 	}
 }

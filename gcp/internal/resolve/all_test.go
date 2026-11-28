@@ -3,6 +3,7 @@
 package resolve_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/fulminate-io/knowledge-contrib/gcp/internal/gcpcontent"
@@ -41,6 +42,24 @@ func hasEdge(rels []gcpgraph.Relation, from, to, edgeType string) bool {
 		}
 	}
 	return false
+}
+
+// sameEdges reports whether rels holds exactly the edges in want, each as many
+// times as want lists it, in any order.
+func sameEdges(rels []gcpgraph.Relation, want []edgeKey) bool {
+	count := map[edgeKey]int{}
+	for _, k := range edgeKeys(rels) {
+		count[k]++
+	}
+	for _, k := range want {
+		count[k]--
+	}
+	for _, n := range count {
+		if n != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func TestAllRunsEveryResolverOverOneWalk(t *testing.T) {
@@ -108,62 +127,101 @@ func TestAllRunsEveryResolverOverOneWalk(t *testing.T) {
 	}
 }
 
-// TestAllDerivesTheFiveEdgeTypesNoEnumerationEmits is the requirement stated as
-// its own row: the five types exist in the declared vocabulary only because
-// these resolvers produce them, so a module that declares them and derives them
-// never is exactly what this catches.
-func TestAllDerivesTheFiveEdgeTypesNoEnumerationEmits(t *testing.T) {
-	in := gcpgraph.Result{
-		Resources: []gcpgraph.Resource{
-			webInstance(t),
-			firewallResource(t, "in", gcpcontent.Firewall{
-				Name: "in", Network: vpc, Direction: "INGRESS",
-				SourceRanges: []string{"0.0.0.0/0"}, Allowed: allowTCP443(),
-			}),
-			firewallResource(t, "out", gcpcontent.Firewall{
-				Name: "out", Network: vpc, Direction: "EGRESS",
-				DestinationRanges: []string{"10.0.0.0/8"}, Allowed: allowTCP443(),
-			}),
-			subnetResource(t, hostVPC),
-			arRepo(t),
-			runService(t, runSvcID, "api", "us-central1-docker.pkg.dev/proj-a/images/api:v1"),
-			serviceAccount(t, foreignSA, "foreign@proj-b.iam.gserviceaccount.com"),
-		},
-		Relations: []gcpgraph.Relation{grant(foreignSA, "roles/iam.serviceAccountUser")},
-	}
-	got, err := resolve.All("proj-a", in)
-	if err != nil {
-		t.Fatalf("All: %v", err)
-	}
-	emitted := map[string]bool{}
-	for _, r := range got.Relations {
-		emitted[r.Type] = true
-	}
-	for _, edgeType := range []string{
-		gcpgraph.EdgeAllowsIngressFrom,
-		gcpgraph.EdgeAllowsEgressTo,
-		gcpgraph.EdgeSharedWith,
-		gcpgraph.EdgeUsesImage,
-		gcpgraph.EdgeTrusts,
-	} {
-		if !emitted[edgeType] {
-			t.Errorf("the derived edge type %q was declared but never produced", edgeType)
-		}
-	}
-}
-
-// TestAllFailsLoudlyWhenAResolverCannotRead is the composition's own fail-loud
-// arm: one unreadable resource fails the whole derivation rather than producing
-// a quietly smaller graph.
-func TestAllFailsLoudlyWhenAResolverCannotRead(t *testing.T) {
-	_, err := resolve.All("proj-a", gcpgraph.Result{Resources: []gcpgraph.Resource{{
+// TestEveryResolverFailsLoudlyOnCorruptContent hands each resolver, and All,
+// one resource of its kind whose content does not decode, and requires an error
+// that names the resource rather than a quietly smaller graph.
+func TestEveryResolverFailsLoudlyOnCorruptContent(t *testing.T) {
+	brokenFirewall := gcpgraph.Resource{
 		ID:           "https://www.googleapis.com/compute/v1/projects/proj-a/global/firewalls/broken",
 		Name:         "broken",
 		ResourceType: gcpgraph.ResourceTypeFirewall,
 		Content:      []byte("{not json"),
-	}}})
-	if err == nil {
-		t.Fatal("All swallowed a resolver failure")
+	}
+	for _, tc := range []struct {
+		name      string
+		run       func(gcpgraph.Result) error
+		resources func(t *testing.T) []gcpgraph.Resource
+		names     string
+		silent    string
+	}{
+		{
+			name: "all",
+			run: func(in gcpgraph.Result) error {
+				_, err := resolve.All("proj-a", in)
+				return err
+			},
+			resources: func(*testing.T) []gcpgraph.Resource { return []gcpgraph.Resource{brokenFirewall} },
+			names:     "broken",
+			silent:    "All swallowed a resolver failure",
+		},
+		{
+			name: "dns record targets",
+			run: func(in gcpgraph.Result) error {
+				_, err := resolve.DNSRecordTargets(in)
+				return err
+			},
+			resources: func(*testing.T) []gcpgraph.Resource {
+				return []gcpgraph.Resource{{
+					ID: recordID, Name: "a.example.com.", ResourceType: gcpgraph.ResourceTypeDNSRecordSet,
+					Content: []byte("{not json"),
+				}}
+			},
+			names:  "a.example.com.",
+			silent: "a record set with undecodable content was skipped silently",
+		},
+		{
+			name: "firewall",
+			run: func(in gcpgraph.Result) error {
+				_, err := resolve.Firewall(in)
+				return err
+			},
+			resources: func(*testing.T) []gcpgraph.Resource { return []gcpgraph.Resource{brokenFirewall} },
+			names:     "broken",
+			silent:    "a firewall rule with undecodable content was skipped silently",
+		},
+		{
+			// The repository keeps the index non-empty, so the resolver reads the
+			// service instead of returning before it.
+			name: "cloud run images",
+			run: func(in gcpgraph.Result) error {
+				_, err := resolve.CloudRunImages(in)
+				return err
+			},
+			resources: func(t *testing.T) []gcpgraph.Resource {
+				return []gcpgraph.Resource{
+					arRepo(t),
+					{ID: runSvcID, Name: "api", ResourceType: gcpgraph.ResourceTypeRunService,
+						Content: []byte("{not json")},
+				}
+			},
+			names:  "api",
+			silent: "a service with undecodable content was skipped silently",
+		},
+		{
+			name: "shared vpc",
+			run: func(in gcpgraph.Result) error {
+				_, err := resolve.SharedVPC("proj-a", in)
+				return err
+			},
+			resources: func(*testing.T) []gcpgraph.Resource {
+				return []gcpgraph.Resource{{
+					ID: localSubID, Name: "sn", ResourceType: gcpgraph.ResourceTypeSubnetwork,
+					Content: []byte("{not json"),
+				}}
+			},
+			names:  "sn",
+			silent: "a subnet with undecodable content was skipped silently",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.run(gcpgraph.Result{Resources: tc.resources(t)})
+			if err == nil {
+				t.Fatal(tc.silent)
+			}
+			if !strings.Contains(err.Error(), tc.names) {
+				t.Errorf("error %q does not name the resource %q it could not read", err, tc.names)
+			}
+		})
 	}
 }
 

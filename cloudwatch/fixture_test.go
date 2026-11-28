@@ -53,12 +53,6 @@ type recordedGroup struct {
 type recordedFixture struct {
 	Groups       []recordedGroup          `json:"groups"`
 	CloudContext framework.ForeignContext `json:"cloud_context"`
-	Resolutions  []struct {
-		LabelKey   string `json:"label_key"`
-		LabelValue string `json:"label_value"`
-		Account    string `json:"account"`
-		ResourceID string `json:"resource_id"`
-	} `json:"resolutions"`
 }
 
 // loadFixture decodes the recorded fixture.
@@ -92,20 +86,6 @@ func (f recordedFixture) params() Params {
 // rather than a local one is deliberate: a change to that type's wire names
 // breaks this fixture rather than silently producing an empty block.
 func (f recordedFixture) declaredBlock() framework.ForeignContext { return f.CloudContext }
-
-// resolutions is the RESOLUTIONS the fixture records as expected. They are the
-// answer the production route must arrive at from the declared block above, not
-// an input handed to the walk.
-func (f recordedFixture) resolutions() []ResolvedProxy {
-	out := make([]ResolvedProxy, 0, len(f.Resolutions))
-	for _, r := range f.Resolutions {
-		out = append(out, ResolvedProxy{
-			LabelKey: r.LabelKey, LabelValue: r.LabelValue,
-			Account: r.Account, ResourceID: r.ResourceID,
-		})
-	}
-	return out
-}
 
 // fakeFilterClient serves recorded pages per log group.
 //

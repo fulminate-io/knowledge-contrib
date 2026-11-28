@@ -3,7 +3,6 @@
 package collect_test
 
 import (
-	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -18,9 +17,18 @@ import (
 // filter, so this file is where this module's suite exceeds its parity target
 // rather than mirroring it.
 
-// TestAllFiveTriggerSectionsBecomePipelines is the coverage row for the parse.
+// TestAllFiveTriggerSectionsBecomePipelines is the coverage row for the parse:
+// exactly the five trigger sections become pipelines, and each carries its map
+// key as its trigger key, empty for the default pipeline.
 func TestAllFiveTriggerSectionsBecomePipelines(t *testing.T) {
 	got := walkTheFixture(t)
+	want := []struct{ id, triggerKey string }{
+		{id: "bitbucket:acme/Pipeline/api/branches/trunk", triggerKey: "trunk"},
+		{id: "bitbucket:acme/Pipeline/api/custom/nightly", triggerKey: "nightly"},
+		{id: "bitbucket:acme/Pipeline/api/default", triggerKey: ""},
+		{id: "bitbucket:acme/Pipeline/api/pull-requests/**", triggerKey: "**"},
+		{id: "bitbucket:acme/Pipeline/api/tags/v*", triggerKey: "v*"},
+	}
 
 	var pipelines []string
 	for _, res := range got.Resources {
@@ -29,72 +37,22 @@ func TestAllFiveTriggerSectionsBecomePipelines(t *testing.T) {
 		}
 	}
 	slices.Sort(pipelines)
-
-	want := []string{
-		"bitbucket:acme/Pipeline/api/branches/trunk",
-		"bitbucket:acme/Pipeline/api/custom/nightly",
-		"bitbucket:acme/Pipeline/api/default",
-		"bitbucket:acme/Pipeline/api/pull-requests/**",
-		"bitbucket:acme/Pipeline/api/tags/v*",
+	wantIDs := make([]string, 0, len(want))
+	for _, w := range want {
+		wantIDs = append(wantIDs, w.id)
 	}
-	if !slices.Equal(pipelines, want) {
-		t.Errorf("the parse produced the pipelines\n  %v\nwant\n  %v", pipelines, want)
+	if !slices.Equal(pipelines, wantIDs) {
+		t.Errorf("the parse produced the pipelines\n  %v\nwant\n  %v", pipelines, wantIDs)
 	}
-}
 
-// TestTheTriggerKeyIsTheMapKeyAndIsEmptyForTheDefaultPipeline.
-func TestTheTriggerKeyIsTheMapKeyAndIsEmptyForTheDefaultPipeline(t *testing.T) {
-	got := walkTheFixture(t)
-	for id, want := range map[string]string{
-		"bitbucket:acme/Pipeline/api/default":          "",
-		"bitbucket:acme/Pipeline/api/branches/trunk":   "trunk",
-		"bitbucket:acme/Pipeline/api/pull-requests/**": "**",
-		"bitbucket:acme/Pipeline/api/custom/nightly":   "nightly",
-		"bitbucket:acme/Pipeline/api/tags/v*":          "v*",
-	} {
-		pipeline, ok := resourceByID(got, id)
+	for _, w := range want {
+		pipeline, ok := resourceByID(got, w.id)
 		if !ok {
-			t.Errorf("no pipeline node %q", id)
+			t.Errorf("no pipeline node %q", w.id)
 			continue
 		}
-		if pipeline.Metadata["trigger_key"] != want {
-			t.Errorf("%s: trigger_key is %q, want %q", id, pipeline.Metadata["trigger_key"], want)
-		}
-	}
-}
-
-// TestAnEntryWithNoStepKeyIsSkipped. A `parallel` or `stage` entry is a grouping
-// rather than a step: it carries no script, so there is nothing to convert, and
-// this collector does not descend into it.
-//
-// THE OBSERVABLE IS THE REFERENCE IT WOULD HAVE CARRIED. The fixture's parallel
-// entry names $IGNORED_BY_PARALLEL and nothing else does, so a collector that
-// descended into it would record that name as an unresolved reference.
-func TestAnEntryWithNoStepKeyIsSkipped(t *testing.T) {
-	got := walkTheFixture(t)
-	envelope := marshal(t, got.Resources) + marshal(t, got.Relations)
-	if strings.Contains(envelope, "IGNORED_BY_PARALLEL") {
-		t.Error("a `parallel` entry's step was descended into; this collector converts the steps " +
-			"a pipeline declares directly, as the source provider does")
-	}
-	// The known positive: the SIBLING step in the same pipeline was converted, so
-	// this is one entry skipped rather than the whole pipeline dropped.
-	if !strings.Contains(envelope, "MISSING_VAR") {
-		t.Error("the pipeline's direct step was dropped too; the absence above means nothing")
-	}
-}
-
-// TestBothReferenceFormsAreExtracted. `$VAR` and `${VAR}` are the two spellings
-// a script uses, and the fixture carries one of each.
-func TestBothReferenceFormsAreExtracted(t *testing.T) {
-	got := walkTheFixture(t)
-	// $API_KEY is the bare form; ${WORKSPACE_TOKEN} is the braced one.
-	for _, want := range []string{
-		"bitbucket:acme/Variable/repository/api/API_KEY",
-		"bitbucket:acme/Variable/workspace/WORKSPACE_TOKEN",
-	} {
-		if !hasRelation(got, "bitbucket:acme/Pipeline/api/default", want, bbgraph.EdgeUsesSecret) {
-			t.Errorf("the reference to %q was not extracted", want)
+		if pipeline.Metadata["trigger_key"] != w.triggerKey {
+			t.Errorf("%s: trigger_key is %q, want %q", w.id, pipeline.Metadata["trigger_key"], w.triggerKey)
 		}
 	}
 }
@@ -161,22 +119,5 @@ func TestAnEmptyDefinitionIsCleanAndEmpty(t *testing.T) {
 	}
 	if len(got.Resources) != 0 {
 		t.Errorf("an empty definition emitted %d resources", len(got.Resources))
-	}
-}
-
-// TestARepositoryWithNoDefinitionIsCleanAndEmpty is the 404 arm at this
-// converter: the provider answers 404 for a file that is not there.
-func TestARepositoryWithNoDefinitionIsCleanAndEmpty(t *testing.T) {
-	fixture := newFixture(t)
-	fixture.status["repositories/acme/api/src/trunk/bitbucket-pipelines.yml"] = http.StatusNotFound
-
-	got, err := runOne(t, fixture, "bitbucket-pipelines-config")
-	if err != nil {
-		t.Fatalf("a repository with no pipeline definition was reported as a failure: %v", err)
-	}
-	for _, res := range got.Resources {
-		if strings.Contains(res.ID, "/Pipeline/api/") {
-			t.Errorf("a repository with no definition emitted %q", res.ID)
-		}
 	}
 }

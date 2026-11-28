@@ -237,7 +237,7 @@ var externalPatterns = []externalPattern{
 // name, the environment variable name, the reference name, the key name — and
 // never from a Secret or ConfigMap value. A connection string is exactly the
 // kind of value that carries a password beside the hostname, and this graph is
-// summarized, embedded and synced. An implementation that built the evidence
+// indexed, embedded and synced. An implementation that built the evidence
 // from the raw value would write an operator's credential into a replicated
 // store, AND EVERY OTHER ASSERTION ABOUT THIS FUNCTION WOULD STILL PASS: the
 // edge would exist, its endpoints would be right, its count would be right.

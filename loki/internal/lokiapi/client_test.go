@@ -3,8 +3,11 @@
 package lokiapi
 
 import (
+	"compress/gzip"
 	"context"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -145,15 +148,6 @@ func TestTheCredentialHeadersAreWrittenFromTheEnvironment(t *testing.T) {
 			},
 		},
 		{
-			name: "compression is negotiated only when it is asked for",
-			env:  map[string]string{EnvHTTPCompression: "true"},
-			assert: func(t *testing.T, req map[string]string) {
-				if got := req["header:Accept-Encoding"]; got != "gzip" {
-					t.Fatalf("Accept-Encoding = %q, want gzip", got)
-				}
-			},
-		},
-		{
 			name: "an unauthenticated collect sends no credential at all",
 			env:  nil,
 			assert: func(t *testing.T, req map[string]string) {
@@ -181,6 +175,53 @@ func TestTheCredentialHeadersAreWrittenFromTheEnvironment(t *testing.T) {
 				t.Fatalf("requests = %d, want 1", len(f.requests))
 			}
 			tc.assert(t, f.requests[0])
+		})
+	}
+
+	// COMPRESSION IS ASKED FOR ON THE WIRE AND THE REPLY IS DECODED. The fake
+	// answers gzip whenever the request accepts it, the way a Loki behind a
+	// compressing gateway does, so a client that asked for gzip and then read the
+	// encoded bytes as JSON fails its walk here.
+	for _, tc := range []struct {
+		name           string
+		env            map[string]string
+		acceptEncoding string
+	}{
+		{name: "compression-asked-for", env: map[string]string{EnvHTTPCompression: "true"}, acceptEncoding: "gzip"},
+		{name: "compression-not-asked-for", env: nil, acceptEncoding: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var accepted []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				accepted = append(accepted, r.Header.Get("Accept-Encoding"))
+				w.Header().Set("Content-Type", "application/json")
+				body := successBody(map[string]string{"app": "c"}, windowEndAt.UnixNano(), 1)
+				if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+					_ = json.NewEncoder(w).Encode(body)
+					return
+				}
+				w.Header().Set("Content-Encoding", "gzip")
+				zw := gzip.NewWriter(w)
+				_ = json.NewEncoder(zw).Encode(body)
+				_ = zw.Close()
+			}))
+			t.Cleanup(server.Close)
+
+			c, err := NewClient(server.URL, mustSettings(t, tc.env))
+			if err != nil {
+				t.Fatalf("NewClient: %v", err)
+			}
+			got, err := c.Walk(context.Background(), Query{}, windowStartAt, windowEndAt)
+			if err != nil {
+				t.Fatalf("with %v the walk failed reading the reply: %v", tc.env, err)
+			}
+			if len(got.Entries) != 1 {
+				t.Errorf("with %v the walk decoded %d entries, want 1", tc.env, len(got.Entries))
+			}
+			if len(accepted) != 1 || accepted[0] != tc.acceptEncoding {
+				t.Errorf("with %v the request carried Accept-Encoding %q, want one request carrying %q",
+					tc.env, accepted, tc.acceptEncoding)
+			}
 		})
 	}
 }
@@ -255,28 +296,23 @@ func TestARetryableFailureIsRetriedAndA4xxIsNot(t *testing.T) {
 	})
 }
 
-// TestTheRetryBackoffGrowsAndIsCapped covers the backoff arithmetic directly,
-// so the retry test above can stay fast without leaving the growth unasserted.
+// TestTheRetryBackoffGrowsAndIsCapped reads the wait before each retry off the
+// function that computes it: it doubles from the minimum and stops at the
+// maximum. The maximum is not a doubling of the minimum, so the attempt whose
+// doubling overshoots it is the row that sees the cap.
 func TestTheRetryBackoffGrowsAndIsCapped(t *testing.T) {
-	s := Settings{ClientMinBackoff: 10 * time.Millisecond, ClientMaxBackoff: 40 * time.Millisecond}
+	s := Settings{ClientMinBackoff: 10 * time.Millisecond, ClientMaxBackoff: 30 * time.Millisecond}
 	for _, tc := range []struct {
 		attempt int
 		want    time.Duration
 	}{
 		{attempt: 0, want: 10 * time.Millisecond},
 		{attempt: 1, want: 20 * time.Millisecond},
-		{attempt: 2, want: 40 * time.Millisecond},
-		{attempt: 3, want: 40 * time.Millisecond},
-		{attempt: 9, want: 40 * time.Millisecond},
+		{attempt: 2, want: 30 * time.Millisecond},
+		{attempt: 9, want: 30 * time.Millisecond},
 	} {
-		start := time.Now()
-		if err := sleepBackoff(context.Background(), s, tc.attempt); err != nil {
-			t.Fatalf("sleepBackoff: %v", err)
-		}
-		// The assertion is a FLOOR, not a window: a loaded machine sleeps
-		// longer, and asserting an upper bound would make this flake.
-		if elapsed := time.Since(start); elapsed < tc.want {
-			t.Fatalf("attempt %d slept %s, want at least %s", tc.attempt, elapsed, tc.want)
+		if got := backoffWait(s, tc.attempt); got != tc.want {
+			t.Errorf("the wait after attempt %d is %s, want %s", tc.attempt, got, tc.want)
 		}
 	}
 }
@@ -356,47 +392,40 @@ func TestTheProxyDecisionIsMadeOnceAtConstruction(t *testing.T) {
 	}
 }
 
-// TestCompressionDecidesTheTransportSetting pins the flag onto the transport,
+// TestTheTransportCarriesTheOperatorsFlags pins each flag onto the transport,
 // so "the header was sent" and "the transport was configured" are separate
-// observations.
-func TestCompressionDecidesTheTransportSetting(t *testing.T) {
-	off, err := buildTransport(mustSettings(t, nil))
-	if err != nil {
-		t.Fatalf("buildTransport: %v", err)
-	}
-	if !off.DisableCompression {
-		t.Fatal("compression is negotiated by the transport with the flag unset")
-	}
-	on, err := buildTransport(mustSettings(t, map[string]string{EnvHTTPCompression: "true"}))
-	if err != nil {
-		t.Fatalf("buildTransport: %v", err)
-	}
-	if on.DisableCompression {
-		t.Fatal("compression is disabled with the flag set")
-	}
-}
-
-// TestTLSSkipVerifyReachesTheTransport is the one assertion this suite makes
-// about the TLS configuration: that the operator's own explicit choice is what
-// sets it. Whether a handshake then succeeds is the standard library's, and
-// asserting it would need a private certificate authority to dial.
-func TestTLSSkipVerifyReachesTheTransport(t *testing.T) {
-	off, err := buildTransport(mustSettings(t, nil))
-	if err != nil {
-		t.Fatalf("buildTransport: %v", err)
-	}
-	if off.TLSClientConfig.InsecureSkipVerify {
-		t.Fatal("certificate verification is skipped with the flag unset")
-	}
-	on, err := buildTransport(mustSettings(t, map[string]string{EnvTLSSkipVerify: "true"}))
-	if err != nil {
-		t.Fatalf("buildTransport: %v", err)
-	}
-	if !on.TLSClientConfig.InsecureSkipVerify {
-		t.Fatal("the operator's explicit skip-verify did not reach the transport")
-	}
-	if off.TLSClientConfig.MinVersion != 0x0303 {
-		t.Fatalf("the minimum TLS version is %#x, want TLS 1.2", off.TLSClientConfig.MinVersion)
+// observations. The TLS rows are the one assertion this suite makes about the
+// TLS configuration: that the operator's own explicit choice is what sets it,
+// over a TLS 1.2 floor. Whether a handshake then succeeds is the standard
+// library's, and asserting it would need a private certificate authority to
+// dial.
+func TestTheTransportCarriesTheOperatorsFlags(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		env   map[string]string
+		field func(*http.Transport) any
+		want  any
+	}{
+		{name: "compression is left to the transport only when asked for", env: nil,
+			field: func(tr *http.Transport) any { return tr.DisableCompression }, want: true},
+		{name: "the compression flag enables it", env: map[string]string{EnvHTTPCompression: "true"},
+			field: func(tr *http.Transport) any { return tr.DisableCompression }, want: false},
+		{name: "certificates are verified with the flag unset", env: nil,
+			field: func(tr *http.Transport) any { return tr.TLSClientConfig.InsecureSkipVerify }, want: false},
+		{name: "the operator's explicit skip-verify reaches the transport", env: map[string]string{EnvTLSSkipVerify: "true"},
+			field: func(tr *http.Transport) any { return tr.TLSClientConfig.InsecureSkipVerify }, want: true},
+		{name: "the minimum TLS version is 1.2", env: nil,
+			field: func(tr *http.Transport) any { return tr.TLSClientConfig.MinVersion }, want: uint16(0x0303)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr, err := buildTransport(mustSettings(t, tc.env))
+			if err != nil {
+				t.Fatalf("buildTransport: %v", err)
+			}
+			if got := tc.field(tr); got != tc.want {
+				t.Fatalf("with %v the transport carries %v, want %v", tc.env, got, tc.want)
+			}
+		})
 	}
 }
 
@@ -407,11 +436,11 @@ func TestTheClientHasAnExplicitTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
-	if c.http.Timeout == 0 {
-		t.Fatal("the client has no timeout")
-	}
 	if c.http == http.DefaultClient {
 		t.Fatal("the client is http.DefaultClient")
+	}
+	if c.http.Timeout == 0 {
+		t.Fatal("the client has no timeout")
 	}
 	if c.http.Transport == nil {
 		t.Fatal("the client uses the default transport rather than the one built from the environment")

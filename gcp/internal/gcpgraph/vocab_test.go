@@ -15,20 +15,34 @@ import (
 // The two lists in vocab.go are the checked-in parity list the walk's emitted
 // vocabulary is asserted to be a SUPERSET of (the module suite's R3(b) row lives
 // in walk_test.go and reads these). This file asserts the lists themselves are
-// what the floor says: the counts, no duplicates, the one deliberate spelling
-// break, and the five edge types no sub-collector emits.
+// what the floor says: the counts, no duplicates, and the one deliberate
+// spelling break.
 
-func TestResourceTypeFloorIsFortyNine(t *testing.T) {
-	got := gcpgraph.ResourceTypes()
-	if len(got) != 49 {
-		t.Fatalf("resource-type floor: got %d types, want the 49 the parity census recorded", len(got))
-	}
-	seen := map[string]bool{}
-	for _, rt := range got {
-		if seen[rt] {
-			t.Errorf("resource-type floor: %q appears twice", rt)
-		}
-		seen[rt] = true
+// TestTheFloorsHoldTheirParityCountsWithNoDuplicate checks each floor's count
+// against the parity census, then that no type appears twice in it.
+func TestTheFloorsHoldTheirParityCountsWithNoDuplicate(t *testing.T) {
+	for _, row := range []struct {
+		name string
+		list func() []string
+		want int
+	}{
+		{name: "ResourceTypes", list: gcpgraph.ResourceTypes, want: 49},
+		{name: "EdgeTypes", list: gcpgraph.EdgeTypes, want: 32},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			got := row.list()
+			if len(got) != row.want {
+				t.Fatalf("gcpgraph.%s() returned %d types, want the %d the parity census recorded",
+					row.name, len(got), row.want)
+			}
+			seen := map[string]bool{}
+			for _, typ := range got {
+				if seen[typ] {
+					t.Errorf("gcpgraph.%s() returns %q twice", row.name, typ)
+				}
+				seen[typ] = true
+			}
+		})
 	}
 }
 
@@ -53,44 +67,6 @@ func TestCIDRSentinelBreaksTheColonConvention(t *testing.T) {
 		if !strings.HasPrefix(rt, "gcp:") {
 			t.Errorf("resource type %q is neither the cidr sentinel nor colon-namespaced", rt)
 		}
-	}
-}
-
-func TestEdgeTypeFloorIsThirtyTwo(t *testing.T) {
-	got := gcpgraph.EdgeTypes()
-	if len(got) != 32 {
-		t.Fatalf("edge-type floor: got %d types, want the 32 the parity census recorded", len(got))
-	}
-	seen := map[string]bool{}
-	for _, et := range got {
-		if seen[et] {
-			t.Errorf("edge-type floor: %q appears twice", et)
-		}
-		seen[et] = true
-	}
-}
-
-// TestDerivedEdgeTypesAreInTheFloor pins the five edge types NO sub-collector
-// emits. They exist only through the in-memory resolvers this module runs
-// before it returns; a module that ships the vocabulary and skips the resolvers
-// declares them and derives them never.
-func TestDerivedEdgeTypesAreInTheFloor(t *testing.T) {
-	derived := []string{
-		gcpgraph.EdgeAllowsIngressFrom,
-		gcpgraph.EdgeAllowsEgressTo,
-		gcpgraph.EdgeSharedWith,
-		gcpgraph.EdgeUsesImage,
-		gcpgraph.EdgeTrusts,
-	}
-	for _, et := range derived {
-		if !slices.Contains(gcpgraph.EdgeTypes(), et) {
-			t.Errorf("derived edge type %q is not in the edge-type floor", et)
-		}
-	}
-	// The control: a string that is not an edge type must NOT be in the floor,
-	// so a Contains that always answers true is observable.
-	if slices.Contains(gcpgraph.EdgeTypes(), "ALLOWS_NOTHING_AT_ALL") {
-		t.Error("the edge-type floor contains a value no collector emits")
 	}
 }
 

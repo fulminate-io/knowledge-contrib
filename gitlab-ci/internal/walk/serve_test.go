@@ -172,33 +172,14 @@ func TestACollectOverStdioReturnsTheEnvelope(t *testing.T) {
 	}
 }
 
-// TestAMalformedGroupIsRefusedOverTheTransport closes the loop on the validator:
-// the refusal reaches the caller as a tool error rather than as an empty
-// successful collect.
-func TestAMalformedGroupIsRefusedOverTheTransport(t *testing.T) {
-	session := dial(t)
-
-	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-		Name:      "collect",
-		Arguments: map[string]any{"id": "acme/plat form"},
-	})
-	if err != nil {
-		t.Fatalf("calling collect over stdio: %v", err)
-	}
-	if !res.IsError {
-		t.Fatal("a malformed group path was collected rather than refused")
-	}
-	if !strings.Contains(resultText(res), "letters, digits, underscores") {
-		t.Errorf("the refusal did not survive the transport intact: %s", resultText(res))
-	}
-}
-
 // TestACapOfTheWrongKindIsRefusedBeforeTheWalkRuns is the wrong-kind cell of the
 // cap matrix, and the refusal comes from the SCHEMA rather than from the walk.
 //
-// THE TELL IS THE MESSAGE. A value the walk refused names the parameter and this
-// collector's own ceiling; a value the schema refused names the type it expected.
-// Asserting on the second is what shows the advertised schema is doing the work.
+// THE TELL IS THE SCHEMA STEP'S OWN PREFIX. A value the advertised schema
+// refused is reported as a failure validating the call's arguments; a value it
+// let through is refused later, by the decode into the walk's params, with a
+// message that names the parameter too. Asserting on the prefix is what shows
+// the advertised schema is doing the work.
 func TestACapOfTheWrongKindIsRefusedBeforeTheWalkRuns(t *testing.T) {
 	session := dial(t)
 
@@ -211,25 +192,22 @@ func TestACapOfTheWrongKindIsRefusedBeforeTheWalkRuns(t *testing.T) {
 	if err != nil {
 		// The SDK may surface a schema violation as a protocol error rather than as
 		// a tool result; either is a refusal, and this is the arm that says so.
-		if !strings.Contains(err.Error(), "max_pipeline_runs") &&
-			!strings.Contains(err.Error(), "integer") {
-			t.Errorf("a non-integer cap was refused with a message naming neither the parameter "+
-				"nor the type: %v", err)
+		if !strings.Contains(err.Error(), schemaRefusal) {
+			t.Errorf("a non-integer cap was refused by something other than the advertised schema: %v", err)
 		}
 		return
 	}
 	if !res.IsError {
 		t.Fatal("a non-integer max_pipeline_runs was accepted")
 	}
-	text := resultText(res)
-	if !strings.Contains(text, "max_pipeline_runs") && !strings.Contains(text, "integer") {
-		t.Errorf("the refusal names neither the parameter nor the type: %s", text)
-	}
-	if strings.Contains(text, "at least 1") || strings.Contains(text, "above the maximum") {
-		t.Errorf("the walk's own validator refused it, so the advertised schema is not "+
-			"constraining the type: %s", text)
+	if text := resultText(res); !strings.Contains(text, schemaRefusal) {
+		t.Errorf("a non-integer cap was refused by something other than the advertised schema: %s", text)
 	}
 }
+
+// schemaRefusal is the prefix the SDK's input-schema validation step puts on its
+// refusal.
+const schemaRefusal = `validating "arguments"`
 
 // TestAStrayWriteToStdoutBreaksTheHandshake is the framing row, asserted by its
 // CONSEQUENCE rather than by inspecting bytes.

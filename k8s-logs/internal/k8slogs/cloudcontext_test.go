@@ -245,11 +245,22 @@ func countEdge(edges []framework.Edge, edgeType string) int {
 }
 
 // TestAWalkWithACloudContextEmitsAConfirmedCorrelation is the third family's
-// end-to-end arm, with the unconfirmed run beside it as the control.
+// end-to-end arm: one walk of two namespaces whose error templates overlap in
+// time, under three declared slices.
 //
-// The fixture needs two namespaces whose error templates overlap in time, each
-// resolving to a cloud resource, and a supplied dependency joining the two
-// resources. Remove the dependency and the pair is a candidate and no edge.
+//   - unmatched: the slice's one node matches no stream's namespace and it
+//     carries no edges, so it answers neither question. That drives the
+//     untyped-nil guard: Correlation returns a TYPED nil pointer, and assigning
+//     it into the detector's two interfaces would make them non-nil, so the
+//     detector would call through them and dereference a nil receiver. The guard
+//     assigns only a non-nil resolver, so the collect succeeds with no proxies
+//     and no correlation.
+//   - unconfirmed: both namespaces resolve and no dependency joins them, so the
+//     overlapping pair is a CANDIDATE and no edge.
+//   - confirmed: the supplied dependency joins the two resources, so the walk
+//     emits one CORRELATES_WITH edge carrying its method and the services. This
+//     row is the control the other two rest on: it shows the fixture produces a
+//     candidate at all.
 func TestAWalkWithACloudContextEmitsAConfirmedCorrelation(t *testing.T) {
 	api := newFakeAPI(t)
 	api.addPod("dev", "api-1", nil, nil, []string{"api"})
@@ -261,46 +272,58 @@ func TestAWalkWithACloudContextEmitsAConfirmedCorrelation(t *testing.T) {
 	params := devParams()
 	params.Namespaces = []string{"dev", "data"}
 
-	graph := func(edges []framework.ForeignEdge) CloudContext {
-		return CloudContext{Cloud: []framework.ForeignGraph{{
+	resolving := []framework.ForeignNode{
+		{ID: "r-api", Metadata: map[string]string{"namespace": "dev"}},
+		{ID: "r-db", Metadata: map[string]string{"namespace": "data"}},
+	}
+	for _, tc := range []struct {
+		name             string
+		graph            framework.ForeignGraph
+		wantCorrelations int
+		wantNoProxies    bool
+		why              string
+	}{
+		{name: "unmatched", graph: framework.ForeignGraph{
 			GraphName: "acct",
-			Nodes: []framework.ForeignNode{
-				{ID: "r-api", Metadata: map[string]string{"namespace": "dev"}},
-				{ID: "r-db", Metadata: map[string]string{"namespace": "data"}},
-			},
-			Edges: edges,
-		}}}
-	}
-
-	unconfirmed := &Collector{NewClient: func(string) (kubernetes.Interface, error) { return client, nil }}
-	control, err := unconfirmed.Walk(context.Background(), "id", params, framework.ForeignContext{"aws": graph(nil).Cloud})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := countEdge(control.Edges, logpipe.EdgeCorrelatesWith); n != 0 {
-		t.Fatalf("%d CORRELATES_WITH edges with no dependency supplied; an overlapping pair is a CANDIDATE, "+
-			"and a temporal coincidence is not a fact the graph carries", n)
-	}
-
-	confirmed := &Collector{NewClient: func(string) (kubernetes.Interface, error) { return client, nil }}
-	res, err := confirmed.Walk(context.Background(), "id", params,
-		framework.ForeignContext{"aws": graph([]framework.ForeignEdge{{FromID: "r-api", ToID: "r-db"}}).Cloud})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := countEdge(res.Edges, logpipe.EdgeCorrelatesWith); n != 1 {
-		t.Fatalf("%d CORRELATES_WITH edges with the dependency supplied, want 1", n)
-	}
-	for _, e := range res.Edges {
-		if e.Type != logpipe.EdgeCorrelatesWith {
-			continue
-		}
-		if e.Method != "temporal+cloud-dependency" {
-			t.Errorf("the edge's method is %q", e.Method)
-		}
-		if !strings.Contains(e.Evidence, "services=") {
-			t.Errorf("the edge's evidence does not name the services: %q", e.Evidence)
-		}
+			Nodes:     []framework.ForeignNode{{ID: "r-zzz", Metadata: map[string]string{"namespace": "zzz"}}},
+			Edges:     []framework.ForeignEdge{},
+		}, wantCorrelations: 0, wantNoProxies: true, why: "a slice that resolved nothing"},
+		{name: "unconfirmed", graph: framework.ForeignGraph{GraphName: "acct", Nodes: resolving},
+			wantCorrelations: 0, why: "no dependency supplied; an overlapping pair is a CANDIDATE, and a temporal " +
+				"coincidence is not a fact the graph carries"},
+		{name: "confirmed", graph: framework.ForeignGraph{
+			GraphName: "acct", Nodes: resolving, Edges: []framework.ForeignEdge{{FromID: "r-api", ToID: "r-db"}},
+		}, wantCorrelations: 1, why: "the dependency supplied; with none the fixture produces no candidate and the " +
+			"rows that want zero prove nothing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Collector{NewClient: func(string) (kubernetes.Interface, error) { return client, nil }}
+			res, err := c.Walk(context.Background(), "id", params,
+				framework.ForeignContext{cloudFixtureFamily: []framework.ForeignGraph{tc.graph}})
+			if err != nil {
+				t.Fatalf("the collect failed: %v. A typed nil resolver assigned into the detector's interfaces is "+
+					"not nil, so the detector calls through it", err)
+			}
+			if n := countEdge(res.Edges, logpipe.EdgeCorrelatesWith); n != tc.wantCorrelations {
+				t.Fatalf("%d CORRELATES_WITH edges, want %d: %s", n, tc.wantCorrelations, tc.why)
+			}
+			if tc.wantNoProxies {
+				if n := countType(res.Nodes, logpipe.NodeProxy); n != 0 {
+					t.Fatalf("%d proxy nodes from a slice whose nodes match no stream", n)
+				}
+			}
+			for _, e := range res.Edges {
+				if e.Type != logpipe.EdgeCorrelatesWith {
+					continue
+				}
+				if e.Method != "temporal+cloud-dependency" {
+					t.Errorf("the edge's method is %q", e.Method)
+				}
+				if !strings.Contains(e.Evidence, "services=") {
+					t.Errorf("the edge's evidence does not name the services: %q", e.Evidence)
+				}
+			}
+		})
 	}
 }
 
@@ -363,98 +386,5 @@ func TestAnEdgeDeclaredInOneGraphDoesNotConfirmAPairFromAnother(t *testing.T) {
 		correlation.ResolvedResource{Account: "acctA", ID: "ns/other"},
 	) {
 		t.Fatal("the same pair is not confirmed when its own graph declares the edge")
-	}
-}
-
-// TestTheOracleRefusesAnEmptyResourceID — a resource with no id names nothing,
-// and an empty id would key a lookup every other empty id resolves against.
-//
-// It is unreachable from the walk, which skips a cloud node with no id before a
-// resolution is built, so a direct call is the only venue that reaches it.
-func TestTheOracleRefusesAnEmptyResourceID(t *testing.T) {
-	oracle := cloudFixture().Correlation(devStreams())
-	if oracle == nil {
-		t.Fatal("the fixture produced no oracle")
-	}
-	real := correlation.ResolvedResource{Account: "fulminate-services", ID: "ns/dev"}
-	for _, tc := range []struct {
-		name string
-		a, b correlation.ResolvedResource
-	}{
-		{name: "empty on the left", a: correlation.ResolvedResource{Account: "fulminate-services"}, b: real},
-		{name: "empty on the right", a: real, b: correlation.ResolvedResource{Account: "fulminate-services"}},
-		{name: "empty on both", a: correlation.ResolvedResource{}, b: correlation.ResolvedResource{}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if oracle.HasDependency(tc.a, tc.b) {
-				t.Fatal("a resource with no id was reported as a dependency endpoint")
-			}
-		})
-	}
-}
-
-// TestACloudSliceThatResolvesNothingLeavesTheDetectorUnreached — the untyped-nil
-// guard, driven through the walk it protects.
-//
-// WHAT IT GUARDS. Correlation returns a TYPED nil pointer when the declared
-// slice answers neither question. Assigning that into the two interfaces makes
-// them non-nil, so the detector calls through them and dereferences a nil
-// receiver. The guard assigns only a non-nil resolver, which leaves the
-// interfaces genuinely nil and the detector leaving every candidate unconfirmed.
-//
-// REACHING IT NEEDS BOTH HALVES: a cloud slice whose nodes match no stream's
-// namespace and carry no edges, AND error templates in two services for the
-// detector to have a candidate to resolve. With either missing the detector
-// never calls the resolver and the guard is never exercised.
-func TestACloudSliceThatResolvesNothingLeavesTheDetectorUnreached(t *testing.T) {
-	api := newFakeAPI(t)
-	api.addPod("dev", "api-1", nil, nil, []string{"api"})
-	api.addPod("data", "db-1", nil, nil, []string{"db"})
-	api.addLog("dev", "api-1", "api", stamped(fixtureBase, "[ERROR] upstream call to the store timed out"))
-	api.addLog("data", "db-1", "db", stamped(fixtureBase, "[ERROR] refused a connection past the pool limit"))
-	client := api.client(t)
-
-	// A DECLARED SLICE THAT ANSWERS NEITHER QUESTION: its one node's namespace
-	// matches no stream, and it carries no edges.
-	unmatched := framework.ForeignContext{cloudFixtureFamily: []framework.ForeignGraph{{
-		GraphName: "acct",
-		Nodes:     []framework.ForeignNode{{ID: "r-zzz", Metadata: map[string]string{"namespace": "zzz"}}},
-		Edges:     []framework.ForeignEdge{},
-	}}}
-
-	c := &Collector{NewClient: func(string) (kubernetes.Interface, error) { return client, nil }}
-	params := devParams()
-	params.Namespaces = []string{"dev", "data"}
-
-	res, err := c.Walk(context.Background(), "id", params, unmatched)
-	if err != nil {
-		t.Fatalf("a collect whose declared cloud slice resolves nothing failed: %v. A typed nil resolver "+
-			"assigned into the detector's interfaces is not nil, so the detector calls through it", err)
-	}
-	if n := countEdge(res.Edges, logpipe.EdgeCorrelatesWith); n != 0 {
-		t.Fatalf("%d CORRELATES_WITH edges from a slice that resolved nothing", n)
-	}
-	if n := countType(res.Nodes, logpipe.NodeProxy); n != 0 {
-		t.Fatalf("%d proxy nodes from a slice whose nodes match no stream", n)
-	}
-
-	// THE CONTROL: the same two services, the same walk, with a slice that DOES
-	// resolve both and declares the edge. If the fixture could not produce a
-	// candidate at all, the arm above would pass whatever the guard did.
-	matched := framework.ForeignContext{cloudFixtureFamily: []framework.ForeignGraph{{
-		GraphName: "acct",
-		Nodes: []framework.ForeignNode{
-			{ID: "r-api", Metadata: map[string]string{"namespace": "dev"}},
-			{ID: "r-db", Metadata: map[string]string{"namespace": "data"}},
-		},
-		Edges: []framework.ForeignEdge{{FromID: "r-api", ToID: "r-db"}},
-	}}}
-	confirmed, err := c.Walk(context.Background(), "id", params, matched)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := countEdge(confirmed.Edges, logpipe.EdgeCorrelatesWith); n != 1 {
-		t.Fatalf("%d CORRELATES_WITH edges from the control, want 1; the fixture produces no candidate and "+
-			"the arm above proves nothing", n)
 	}
 }

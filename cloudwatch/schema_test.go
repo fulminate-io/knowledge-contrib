@@ -53,51 +53,79 @@ func TestAdvertisedParamsDeclareTheLogGroupsAndTheWindow(t *testing.T) {
 	}
 }
 
-// TestACollectWithNoLogGroupIsRefusedBeforeTheWalk is R2's refusal row: the
-// client validates against the advertised schema, so a paramless collect never
-// reaches the handler.
-func TestACollectWithNoLogGroupIsRefusedBeforeTheWalk(t *testing.T) {
+// TestTheLiveProviderRefusesBadParamsThenNamesTheCredentialChain drives one
+// real child whose environment block leaves it no credential. A collect naming
+// no log group is refused naming the missing key, because the client validates
+// against the advertised schema; one naming max_entries 0 is refused by this
+// collector naming the parameter and telling the caller to omit the key, so the
+// schema and the decoding kept the zero-versus-absent distinction across the
+// seam. The same collect with a log group and no bound is the control for both:
+// it passes validation and reaches the walk, which fails loud naming the
+// credential chain rather than returning an empty successful graph.
+func TestTheLiveProviderRefusesBadParamsThenNamesTheCredentialChain(t *testing.T) {
 	p := dialStdioProviderWithEnv(t, modeServe, credentialFreeBlock(t))
 
 	res, err := p.call(t, map[string]any{"id": "instance-1", "params": map[string]any{}})
 	if err == nil && (res == nil || !res.IsError) {
 		t.Fatal("a collect naming no log group was accepted")
 	}
-	text := refusalText(res, err)
-	if !strings.Contains(text, "log_groups") {
+	if text := refusalText(res, err); !strings.Contains(text, "log_groups") {
 		t.Errorf("the refusal does not name the missing key: %s", text)
 	}
 
-	// THE SAME-RUN CONTROL: the identical call WITH the key present reaches the
-	// handler, so the refusal above is attributable to the missing key and not
-	// to the provider refusing everything.
+	res, err = p.call(t, map[string]any{
+		"id":     "instance-1",
+		"params": map[string]any{"log_groups": []any{"/g"}, "max_entries": 0},
+	})
+	if err == nil && (res == nil || !res.IsError) {
+		t.Fatalf("a collect naming max_entries 0 was accepted: %v", res)
+	}
+	text := refusalText(res, err)
+	if !strings.Contains(text, "max_entries") {
+		t.Errorf("the refusal does not name the parameter: %s", text)
+	}
+	// The refusal must be THIS collector's, naming the distinction, not a
+	// schema type error from the layer above.
+	if !strings.Contains(text, "omit the key") {
+		t.Errorf("the refusal does not tell the caller what to do instead: %s", text)
+	}
+
 	res, err = p.call(t, map[string]any{
 		"id":     "instance-1",
 		"params": map[string]any{"log_groups": []any{"/g"}},
 	})
-	if err != nil {
-		t.Fatalf("the call with the key present failed at the transport: %v", err)
+	if err == nil && (res == nil || !res.IsError) {
+		t.Fatalf("a collect with no credential in the child's environment succeeded: %v", res)
 	}
-	reached := refusalText(res, nil)
-	if strings.Contains(reached, "log_groups") {
-		t.Errorf("the call with the key present was still refused for the key: %s", reached)
+	reached := refusalText(res, err)
+	for _, refusedKey := range []string{"log_groups", "max_entries"} {
+		if strings.Contains(reached, refusedKey) {
+			t.Errorf("a collect naming its log group and no bound was still refused for %s: %s", refusedKey, reached)
+		}
 	}
-	// The walk itself fails, because the child's block leaves it no AWS
-	// credential —
-	// that arm is asserted in TestCredentialChainFailureNamesTheChain. What
-	// this control shows is that validation let the call through.
-	if !strings.Contains(reached, "credential") && !strings.Contains(reached, "region") {
-		t.Errorf("the call with the key present did not reach the walk: %s", reached)
+	for _, want := range []string{"credential", "chain"} {
+		if !strings.Contains(strings.ToLower(reached), want) {
+			t.Errorf("the walk's refusal does not name %q: %s", want, reached)
+		}
+	}
+	if strings.Contains(reached, "nodes") {
+		t.Errorf("the refusal looks like a successful empty result: %s", reached)
 	}
 }
 
-// TestConfigurationEntryDeclaresTheBehaviorBlock is R2's behavior row. Without
-// all three flags the collected graph is stored and walkable but never enters
-// the text index, and a search against it reads zero forever.
-func TestConfigurationEntryDeclaresTheBehaviorBlock(t *testing.T) {
+// TestTheGeneratedEntryIsOneTheDaemonCanStartAndIndex checks the entry
+// ExampleEntry generates: both behavior flags (without them the collected graph
+// is stored and walkable but has no vectors and does not sync) and bm25_fields
+// carrying content (a chunk's entry block is its content); the stdio shape
+// naming this tool and the command the caller passed, which is absolute and
+// whose basename is the binary the release publishes (the daemon resolves an
+// entry's command once against its OWN PATH, which never holds the directory
+// collectors are installed into, so a bare command cannot start); and every
+// declared environment name on both targets, keyed by the registration name.
+func TestTheGeneratedEntryIsOneTheDaemonCanStartAndIndex(t *testing.T) {
 	entry := ExampleEntry(TargetPOSIX, exampleCommand)
-	if !entry.Behavior.Syncable || !entry.Behavior.Summarizable || !entry.Behavior.Embeddable {
-		t.Errorf("behavior = %+v, want all three true", entry.Behavior)
+	if !entry.Behavior.Syncable || !entry.Behavior.Embeddable {
+		t.Errorf("behavior = %+v, want both true", entry.Behavior)
 	}
 	if len(entry.Behavior.BM25Fields) == 0 {
 		t.Error("the behavior block names no bm25_fields, so nothing decides which text is indexed")
@@ -106,23 +134,24 @@ func TestConfigurationEntryDeclaresTheBehaviorBlock(t *testing.T) {
 		t.Errorf("bm25_fields = %v, want it to carry content — a chunk's entry block is its content",
 			entry.Behavior.BM25Fields)
 	}
-	// THE COMMAND IS THE ONE THE CALLER PASSED, and its basename is the binary
-	// the release publishes. It used to be compared to the bare binaryName,
-	// which is why the generator emitted a bare command for as long as it did:
-	// a command the daemon resolves against its OWN PATH and never finds.
 	if entry.Type != "stdio" || entry.Command != exampleCommand || entry.Tool != toolName {
 		t.Errorf("entry = {type:%q command:%q tool:%q}, want the stdio shape naming this command and tool",
 			entry.Type, entry.Command, entry.Tool)
+	}
+	if !filepath.IsAbs(entry.Command) {
+		t.Errorf("the generated entry's command is %q, which is not absolute; the daemon resolves it "+
+			"against its own PATH and would never find it", entry.Command)
 	}
 	if filepath.Base(entry.Command) != binaryName {
 		t.Errorf("the entry's command basename is %q, and the release publishes %q",
 			filepath.Base(entry.Command), binaryName)
 	}
-}
+	// THE PARAMETER IS REAL, not decoration: a caller installing to its own
+	// directory gets its own path.
+	if got := ExampleEntry(TargetPOSIX, "/opt/knowledge/"+binaryName).Command; got != "/opt/knowledge/"+binaryName {
+		t.Errorf("the command parameter did not reach the entry: %q", got)
+	}
 
-// TestExampleEntryCarriesEveryDeclaredEnvironmentName pins that the generated
-// entry and the declared environment cannot drift apart.
-func TestExampleEntryCarriesEveryDeclaredEnvironmentName(t *testing.T) {
 	for _, target := range []TargetOS{TargetPOSIX, TargetWindows} {
 		entry := ExampleEntry(target, exampleCommand)
 		declared := DeclaredEnv(target)
@@ -203,52 +232,4 @@ func mustJSON(t *testing.T, v any) string {
 		t.Fatalf("marshaling for the failure message: %v", err)
 	}
 	return string(body)
-}
-
-// TestAnExplicitZeroBoundIsRefusedThroughTheLiveProvider carries the
-// zero-versus-absent distinction across the whole seam rather than asserting it
-// on the validator alone.
-//
-// IT IS NOT REDUNDANT WITH THE UNIT ARM. Between a caller and the validator sit
-// the advertised schema and the argument decoding, and either could erase the
-// distinction: a schema that declared the field non-nullable would refuse the
-// zero with a type error naming nothing useful, and a decoding that dropped an
-// explicit zero would hand the walk an absent bound and drain the source. Only
-// a call through the real provider observes which of the three happened.
-func TestAnExplicitZeroBoundIsRefusedThroughTheLiveProvider(t *testing.T) {
-	p := dialStdioProviderWithEnv(t, modeServe, credentialFreeBlock(t))
-
-	res, err := p.call(t, map[string]any{
-		"id":     "instance-1",
-		"params": map[string]any{"log_groups": []any{"/g"}, "max_entries": 0},
-	})
-	if err == nil && (res == nil || !res.IsError) {
-		t.Fatalf("a collect naming max_entries 0 was accepted: %v", res)
-	}
-	text := refusalText(res, err)
-	if !strings.Contains(text, "max_entries") {
-		t.Errorf("the refusal does not name the parameter: %s", text)
-	}
-	// The refusal must be THIS collector's, naming the distinction, not a
-	// schema type error from the layer above.
-	if !strings.Contains(text, "omit the key") {
-		t.Errorf("the refusal does not tell the caller what to do instead: %s", text)
-	}
-
-	// THE CONTROL, in the same run: the same collect with the key OMITTED gets
-	// past validation and reaches the walk, which then fails at the credential
-	// chain, since the child's block leaves it none. That is what shows the
-	// zero was refused for its value rather than for the key being present at
-	// all.
-	res, err = p.call(t, map[string]any{
-		"id":     "instance-1",
-		"params": map[string]any{"log_groups": []any{"/g"}},
-	})
-	reached := refusalText(res, err)
-	if strings.Contains(reached, "max_entries") {
-		t.Errorf("a collect that omitted max_entries was still refused for it: %s", reached)
-	}
-	if !strings.Contains(strings.ToLower(reached), "credential") {
-		t.Errorf("the collect with the key omitted did not reach the walk: %s", reached)
-	}
 }

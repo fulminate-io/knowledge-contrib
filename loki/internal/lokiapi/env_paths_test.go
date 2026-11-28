@@ -4,6 +4,7 @@ package lokiapi
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,19 +20,21 @@ import (
 // swallowed, and the operator is told their file "is empty" when it could not be
 // opened at all.
 
-// TestEachPathValuedNameErrorsNamingTheVariableAndThePath is the unreadable-path
-// arm, over EVERY path-valued name this collector reads. Nothing upstream sees
-// such a failure: the collector runs as a spawned child whose working directory
-// is a temporary one and whose environment is exactly its config entry, so a
+// TestEachPathValuedNameErrorsNamingTheVariableAndThePath covers the
+// unreadable-path arm over EVERY path-valued name this collector reads, and the
+// two content arms between "unreadable" and "read": a token file that holds
+// nothing, which would otherwise become an empty Authorization header, and a
+// certificate authority file holding no PEM. Nothing upstream sees such a
+// failure: the collector runs as a spawned child whose working directory is a
+// temporary one and whose environment is exactly its config entry, so a
 // mistyped path would otherwise become a transport failure the operator cannot
 // trace back to what they wrote.
 //
 // EACH CASE ASSERTS THE ERROR'S OWN TEXT, not merely that the variable and the
-// path appear in it. Two of these names have a DOWNSTREAM guard whose message
-// also names both — an empty token file, and a file holding no PEM — so a test
+// path appear in it. The two content guards' messages also name both, so a test
 // that asserted only "names the variable and the path" passes with the read
 // error swallowed, and the operator is then told their file "is empty" when it
-// was in fact unreadable. The read arm and the content arm are separate cells
+// was in fact unreadable. The read rows and the content rows are separate cells
 // with distinct expected text for exactly that reason.
 func TestEachPathValuedNameErrorsNamingTheVariableAndThePath(t *testing.T) {
 	dir := t.TempDir()
@@ -47,40 +50,39 @@ func TestEachPathValuedNameErrorsNamingTheVariableAndThePath(t *testing.T) {
 	cases := []struct {
 		name     string
 		variable string
-		env      map[string]string
-		path     string
+		path     string // the path the variable names; empty means a file holding content
+		content  string
+		extraEnv map[string]string
 		wantText string
 	}{
-		{
-			name: "a bearer-token file that does not exist", variable: EnvBearerTokenFile,
-			env: map[string]string{EnvBearerTokenFile: missing}, path: missing,
-			wantText: "reading the bearer token named by",
-		},
-		{
-			name: "a bearer-token path that cannot be read", variable: EnvBearerTokenFile,
-			env: map[string]string{EnvBearerTokenFile: unreadable}, path: unreadable,
-			wantText: "reading the bearer token named by",
-		},
-		{
-			name: "a certificate authority that does not exist", variable: EnvCACertPath,
-			env: map[string]string{EnvCACertPath: missing}, path: missing,
-			wantText: "reading the certificate authority named by",
-		},
-		{
-			name: "a certificate authority path that cannot be read", variable: EnvCACertPath,
-			env: map[string]string{EnvCACertPath: unreadable}, path: unreadable,
-			wantText: "reading the certificate authority named by",
-		},
-		{
-			name: "a client certificate that does not exist", variable: EnvClientCertPath,
-			env: map[string]string{EnvClientCertPath: missing, EnvClientKeyPath: missing}, path: missing,
-			wantText: "loading the client certificate named by",
-		},
+		{name: "a bearer-token file that does not exist", variable: EnvBearerTokenFile, path: missing,
+			wantText: "reading the bearer token named by"},
+		{name: "a bearer-token path that cannot be read", variable: EnvBearerTokenFile, path: unreadable,
+			wantText: "reading the bearer token named by"},
+		{name: "a certificate authority that does not exist", variable: EnvCACertPath, path: missing,
+			wantText: "reading the certificate authority named by"},
+		{name: "a certificate authority path that cannot be read", variable: EnvCACertPath, path: unreadable,
+			wantText: "reading the certificate authority named by"},
+		{name: "a client certificate that does not exist", variable: EnvClientCertPath, path: missing,
+			extraEnv: map[string]string{EnvClientKeyPath: missing}, wantText: "loading the client certificate named by"},
+		{name: "a bearer-token file that holds nothing", variable: EnvBearerTokenFile, content: "   \n",
+			wantText: "is empty"},
+		{name: "a certificate authority file holding no PEM", variable: EnvCACertPath, content: "this is not a certificate",
+			wantText: "holds no PEM certificate"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := NewClient("http://loki.example:3100", mustSettings(t, tc.env))
-			if problem := checkNamesBoth(err, tc.variable, tc.path); problem != nil {
+			path := tc.path
+			if path == "" {
+				path = filepath.Join(t.TempDir(), "file")
+				if err := os.WriteFile(path, []byte(tc.content), 0o600); err != nil {
+					t.Fatalf("writing %s: %v", path, err)
+				}
+			}
+			env := map[string]string{tc.variable: path}
+			maps.Copy(env, tc.extraEnv)
+			_, err := NewClient("http://loki.example:3100", mustSettings(t, env))
+			if problem := checkNamesBoth(err, tc.variable, path); problem != nil {
 				t.Fatal(problem)
 			}
 			if !strings.Contains(err.Error(), tc.wantText) {
@@ -122,48 +124,6 @@ func TestAReadablePathSucceedsThroughTheSamePath(t *testing.T) {
 	}
 	if len(c.bearer) != len("s3cr3t") {
 		t.Fatalf("the trimmed token is %d bytes, want %d", len(c.bearer), len("s3cr3t"))
-	}
-}
-
-// TestAnEmptyTokenFileIsRefused covers the arm between "unreadable" and "read":
-// a file that exists and holds nothing would otherwise become an empty
-// Authorization header.
-func TestAnEmptyTokenFileIsRefused(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "empty")
-	if err := os.WriteFile(path, []byte("   \n"), 0o600); err != nil {
-		t.Fatalf("writing: %v", err)
-	}
-	_, err := NewClient("http://loki.example:3100", mustSettings(t, map[string]string{EnvBearerTokenFile: path}))
-	if err == nil {
-		t.Fatal("an empty token file was accepted")
-	}
-	if problem := checkNamesBoth(err, EnvBearerTokenFile, path); problem != nil {
-		t.Fatal(problem)
-	}
-	// AND IT SAYS THE FILE IS EMPTY, not that it could not be read. The two
-	// causes send an operator to different places, and this is the half of the
-	// pair that keeps the read arm above honest.
-	if !strings.Contains(err.Error(), "is empty") {
-		t.Fatalf("the error says %q, which does not distinguish an EMPTY file from an unreadable one", err.Error())
-	}
-}
-
-// TestACertificateAuthorityFileWithNoPEMIsRefused covers the parse arm, which
-// is distinct from the read arm above.
-func TestACertificateAuthorityFileWithNoPEMIsRefused(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "ca.pem")
-	if err := os.WriteFile(path, []byte("this is not a certificate"), 0o600); err != nil {
-		t.Fatalf("writing: %v", err)
-	}
-	_, err := NewClient("http://loki.example:3100", mustSettings(t, map[string]string{EnvCACertPath: path}))
-	if err == nil {
-		t.Fatal("a file holding no PEM certificate was accepted as a certificate authority")
-	}
-	if problem := checkNamesBoth(err, EnvCACertPath, path); problem != nil {
-		t.Fatal(problem)
-	}
-	if !strings.Contains(err.Error(), "holds no PEM certificate") {
-		t.Fatalf("the error says %q, which does not distinguish a file with no PEM from an unreadable one", err.Error())
 	}
 }
 

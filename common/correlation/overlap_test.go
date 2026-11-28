@@ -70,27 +70,101 @@ func TestFindCorrelations_OneAttributableTemplate(t *testing.T) {
 	if len(results) != 0 {
 		t.Errorf("a template no stream attributes to a service cannot pair, got %+v", results)
 	}
+	// NIL, NOT AN EMPTY SLICE: the pairing loop past this floor allocates a
+	// zero-length slice, so only the floor returns nil here.
+	if results != nil {
+		t.Errorf("fewer than two attributed templates return nil, got %#v", results)
+	}
 }
 
-// TestTemporalOverlap_ZeroWindowFallsBackToTheDefault pins the one coercion the
-// parity target has and this module keeps: an unset window is the default rather
-// than a zero-width one, which would make every pair disjoint.
-func TestTemporalOverlap_ZeroWindowFallsBackToTheDefault(t *testing.T) {
+// TestTemporalOverlap holds one row per arm of temporalOverlap. Every wanted
+// score is computed from the fixture, not read back: the window is sixty
+// seconds, so each set range pads by thirty seconds on each side, and the score
+// is the shared span over the wider padded range. The first three rows and the
+// disjoint one keep the parity target's arm names.
+func TestTemporalOverlap(t *testing.T) {
 	base := time.Date(2026, 4, 13, 14, 0, 0, 0, time.UTC)
-	a := templateAt("a", SeverityError, base, 0)
-	b := templateAt("b", SeverityError, base.Add(20*time.Second), 0)
+	fiveMinutes := templateAt("a", SeverityError, base, 5*time.Minute)
+	point := templateAt("a", SeverityError, base, 0)
+	pointLater := templateAt("b", SeverityError, base.Add(20*time.Second), 0)
 
-	zeroScore, zeroOK := temporalOverlap(a, b, 0)
-	defScore, defOK := temporalOverlap(a, b, defaultCorrelationWindow)
-	if !zeroOK || !defOK {
-		t.Fatalf("both runs must overlap: zero=%v default=%v", zeroOK, defOK)
-	}
-	if zeroScore != defScore {
-		t.Errorf("a zero window scored %f, the default scored %f", zeroScore, defScore)
-	}
-	// A NEGATIVE WINDOW TAKES THE SAME ARM, which is what the `<= 0` guard says.
-	if negScore, negOK := temporalOverlap(a, b, -time.Hour); !negOK || negScore != defScore {
-		t.Errorf("a negative window scored %f/%v, the default scored %f", negScore, negOK, defScore)
+	for _, row := range []struct {
+		name      string
+		a, b      *Template
+		window    time.Duration
+		wantOK    bool
+		wantScore float64
+	}{{
+		// [-30s, 5m30s] and [1m30s, 7m30s] share 4m of a wider 6m.
+		name:      "Overlapping",
+		a:         fiveMinutes,
+		b:         templateAt("b", SeverityError, base.Add(2*time.Minute), 5*time.Minute),
+		window:    testWindow,
+		wantOK:    true,
+		wantScore: 4.0 / 6.0,
+	}, {
+		// b is an hour later — half-window padding cannot close the gap.
+		name:   "Disjoint",
+		a:      templateAt("a", SeverityError, base, time.Second),
+		b:      templateAt("b", SeverityError, base.Add(time.Hour), time.Second),
+		window: testWindow,
+	}, {
+		// Two point events 20s apart pad to [-30s, 30s] and [-10s, 50s]; the
+		// shared span is 40s and the wider range is 60s.
+		name:      "PointEventsWithinWindow",
+		a:         point,
+		b:         pointLater,
+		window:    testWindow,
+		wantOK:    true,
+		wantScore: 40.0 / 60.0,
+	}, {
+		// An unset window is the default rather than a zero-width one, which would
+		// make every pair disjoint.
+		name:      "zero_window_takes_the_default",
+		a:         point,
+		b:         pointLater,
+		window:    0,
+		wantOK:    true,
+		wantScore: 40.0 / 60.0,
+	}, {
+		name:      "negative_window_takes_the_default",
+		a:         point,
+		b:         pointLater,
+		window:    -time.Hour,
+		wantOK:    true,
+		wantScore: 40.0 / 60.0,
+	}, {
+		// Two ranges of zero width that intersect are the same instant: 1, not a
+		// division by a zero wider range.
+		name:      "degenerate_ranges_score_one",
+		a:         &Template{ID: "a", Severity: SeverityError},
+		b:         &Template{ID: "b", Severity: SeverityError},
+		window:    testWindow,
+		wantOK:    true,
+		wantScore: 1,
+	}, {
+		// The detector's own nil refusal makes these unreachable from outside;
+		// temporalOverlap is also the module's own helper.
+		name:   "nil_second_template",
+		a:      fiveMinutes,
+		window: testWindow,
+	}, {
+		name:   "nil_first_template",
+		b:      fiveMinutes,
+		window: testWindow,
+	}} {
+		t.Run(row.name, func(t *testing.T) {
+			score, ok := temporalOverlap(row.a, row.b, row.window)
+			if ok != row.wantOK {
+				t.Fatalf("temporalOverlap reported overlap %v, want %v (score %f)", ok, row.wantOK, score)
+			}
+			if !ok {
+				return
+			}
+			if diff := score - row.wantScore; diff > 1e-9 || diff < -1e-9 {
+				t.Errorf("score = %f, want %f", score, row.wantScore)
+			}
+		})
 	}
 }
 
@@ -113,32 +187,6 @@ func TestExpandRange_ZeroBoundPassesThroughUnpadded(t *testing.T) {
 			t.Errorf("expandRange(%v, %v) padded an unknown bound: got %v..%v",
 				tc.first, tc.last, gotFirst, gotLast)
 		}
-	}
-}
-
-// TestTemporalOverlap_DegenerateRangesScoreOne is the divide-by-zero class: two
-// ranges of zero width that intersect are the same instant, which scores 1
-// rather than dividing by a zero wider-range.
-func TestTemporalOverlap_DegenerateRangesScoreOne(t *testing.T) {
-	a := &Template{ID: "a", Severity: SeverityError}
-	b := &Template{ID: "b", Severity: SeverityError}
-	score, ok := temporalOverlap(a, b, testWindow)
-	if !ok || score != 1 {
-		t.Errorf("two unset ranges are the same instant: score=%f ok=%v", score, ok)
-	}
-}
-
-// TestTemporalOverlap_NilTemplateDoesNotOverlap is the arm the detector's own
-// nil refusal makes unreachable from outside, kept because temporalOverlap is
-// also the module's own helper.
-func TestTemporalOverlap_NilTemplateDoesNotOverlap(t *testing.T) {
-	base := time.Date(2026, 4, 13, 14, 0, 0, 0, time.UTC)
-	a := templateAt("a", SeverityError, base, time.Minute)
-	if _, ok := temporalOverlap(a, nil, testWindow); ok {
-		t.Error("a nil template overlaps nothing")
-	}
-	if _, ok := temporalOverlap(nil, a, testWindow); ok {
-		t.Error("a nil template overlaps nothing")
 	}
 }
 

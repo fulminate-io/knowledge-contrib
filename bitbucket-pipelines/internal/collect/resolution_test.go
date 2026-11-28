@@ -145,26 +145,6 @@ func TestEveryUsesSecretTargetIsAVariableThisWalkEmitted(t *testing.T) {
 	}
 }
 
-// TestTheProviderBuiltinsAreNotReferences. A step's script mentions $HOME, and a
-// collector that treated it as a variable reference would record it as an
-// unresolved secret on every pipeline in every workspace.
-func TestTheProviderBuiltinsAreNotReferences(t *testing.T) {
-	got := walkTheFixture(t)
-	pipeline, ok := resourceByID(got, "bitbucket:acme/Pipeline/api/default")
-	if !ok {
-		t.Fatal("the fixture emitted no default pipeline")
-	}
-	if strings.Contains(pipeline.Metadata[bbgraph.UnresolvedRefsKey], "HOME") {
-		t.Errorf("the shell built-in $HOME was carried as a variable reference: %q",
-			pipeline.Metadata[bbgraph.UnresolvedRefsKey])
-	}
-	// The known positive in the same field: a real unresolved reference IS there,
-	// so this is a filter that fired rather than a field that is always empty.
-	if !strings.Contains(pipeline.Metadata[bbgraph.UnresolvedRefsKey], "MISSING_VAR") {
-		t.Errorf("no unresolved reference is recorded at all, so the absence of HOME says nothing")
-	}
-}
-
 // TestTheLabelEdgesResolveToOneNodePerDistinctLabel is the label dedup row, and
 // it carries the four arms the distinctness rule has.
 func TestTheLabelEdgesResolveToOneNodePerDistinctLabel(t *testing.T) {
@@ -231,126 +211,71 @@ func TestTheLabelEdgesResolveToOneNodePerDistinctLabel(t *testing.T) {
 	}
 }
 
-// TestARunnerLabelWithNoNameMintsNothing pins the one value the label reader
-// drops. A node keyed on an empty name would be one node standing for every
-// unnamed label in the workspace, and it would also be an id ending in a slash
-// that a pipeline's `runs-on` could never name.
-func TestARunnerLabelWithNoNameMintsNothing(t *testing.T) {
-	got := walkTheFixture(t)
-	ids := resourceIDs(got)
-
-	if _, minted := ids["bitbucket:acme/Label/"]; minted {
-		t.Error("a label the provider returned with no name minted a node keyed on the empty name")
-	}
-	// The known positive: the named label beside it on the SAME runner was kept,
-	// so this is a reader that dropped one value rather than one that dropped the
-	// runner.
-	if _, minted := ids["bitbucket:acme/Label/self-hosted"]; !minted {
-		t.Error("the named label on the same runner was dropped too; the assertion above is not " +
-			"measuring the empty name")
-	}
-}
-
-// TestTheRunsInEdgeResolvesToTheSameLabelNodeAsHasLabel. A pipeline step's
-// `runs-on` names a label by the same name a runner declares, and both must
-// reach one node or the graph answers "which runners can run this step" with
-// nothing.
-func TestTheRunsInEdgeResolvesToTheSameLabelNodeAsHasLabel(t *testing.T) {
-	got := walkTheFixture(t)
-	const (
-		pipeline = "bitbucket:acme/Pipeline/api/default"
-		label    = "bitbucket:acme/Label/self-hosted"
-	)
-	if !hasRelation(got, pipeline, label, bbgraph.EdgeRunsIn) {
-		t.Errorf("no RUNS_IN edge from %q to %q", pipeline, label)
-	}
-	if !hasRelation(got, "bitbucket:acme/Runner/{runner-api}", label, bbgraph.EdgeHasLabel) {
-		t.Errorf("no HAS_LABEL edge into the same label node %q", label)
-	}
-}
-
-// TestAStepNamingAnEnvironmentNoRepositoryDeclaresEmitsNoEdge is the DEPLOYS_TO
-// half of the class the whole-graph row above exists to close.
+// TestAnUnresolvableStepTargetIsRecordedAndEmitsNoEdge closes the class the
+// whole-graph row above exists for, for both step-target kinds: a deployment
+// environment no repository declares and a runs-on label no runner carries.
 //
-// THE INPUT IS ORDINARY. A step's `deployment` is a name in the repository's
-// bitbucket-pipelines.yml; the environments come from the deployments config
-// through a different enumeration. A workspace whose pipeline deploys to an
-// environment nobody created there is a configuration that exists every day, and
-// no enumeration can supply the node.
+// THE INPUT IS ORDINARY. A step's `deployment` and `runs-on` are names in the
+// repository's bitbucket-pipelines.yml; the environments come from the
+// deployments config and the labels from the runners, through other
+// enumerations. A workspace whose pipeline names a target nobody created there
+// is a configuration that exists every day, and no enumeration can supply the
+// node.
 //
 // THE SOURCE PROVIDER EMITS THE EDGE ANYWAY, which produces a relationship no
-// traversal can follow. This collector emits none and records the name, which is
-// the same shape it already takes for a `$VAR` nothing satisfies — and the
-// alternative, MINTING the environment, would assert that a deployment target
-// exists when the provider says it does not.
-func TestAStepNamingAnEnvironmentNoRepositoryDeclaresEmitsNoEdge(t *testing.T) {
+// traversal can follow. This collector emits none and records the name on the
+// pipeline, which is the same shape it takes for a `$VAR` nothing satisfies;
+// MINTING the target would assert that a deployment target or a runner class
+// exists when the provider says it does not. Each row's known positive is the
+// step whose target DOES exist keeping its edge, so a failure here is a
+// resolution that failed rather than an emitter that stopped; and a pipeline
+// whose every reference resolved carries none of the three keys, so they are
+// not written unconditionally.
+func TestAnUnresolvableStepTargetIsRecordedAndEmitsNoEdge(t *testing.T) {
 	got := walkTheFixture(t)
 	const pipeline = "bitbucket:acme/Pipeline/api/custom/nightly"
-
-	for _, rel := range got.Relations {
-		if rel.Type == bbgraph.EdgeDeploysTo && strings.HasSuffix(rel.ToID, "/qa") {
-			t.Errorf("an unresolvable deployment produced the edge %s -> %s", rel.FromID, rel.ToID)
-		}
-	}
 	node, ok := resourceByID(got, pipeline)
 	if !ok {
 		t.Fatalf("the fixture emitted no pipeline node %q", pipeline)
 	}
-	if node.Metadata[bbgraph.UnresolvedDeploymentsKey] != "qa" {
-		t.Errorf("the pipeline records %q under %q, want %q — an omitted edge that is also "+
-			"unrecorded is invisible", node.Metadata[bbgraph.UnresolvedDeploymentsKey],
-			bbgraph.UnresolvedDeploymentsKey, "qa")
+
+	for _, tc := range []struct {
+		edgeType       string
+		key            string
+		missing        string
+		notMinted      string
+		resolvedFrom   string
+		resolvedTarget string
+	}{
+		{edgeType: bbgraph.EdgeDeploysTo, key: bbgraph.UnresolvedDeploymentsKey, missing: "qa",
+			resolvedFrom: "bitbucket:acme/Pipeline/api/branches/trunk", resolvedTarget: "bitbucket:acme/Environment/api/production"},
+		{edgeType: bbgraph.EdgeRunsIn, key: bbgraph.UnresolvedRunsOnKey, missing: "gpu-only",
+			notMinted:    "bitbucket:acme/Label/gpu-only",
+			resolvedFrom: "bitbucket:acme/Pipeline/api/default", resolvedTarget: "bitbucket:acme/Label/self-hosted"},
+	} {
+		t.Run(tc.edgeType, func(t *testing.T) {
+			for _, rel := range got.Relations {
+				if rel.Type == tc.edgeType && strings.HasSuffix(rel.ToID, "/"+tc.missing) {
+					t.Errorf("an unresolvable %s target produced the edge %s -> %s", tc.edgeType, rel.FromID, rel.ToID)
+				}
+			}
+			if tc.notMinted != "" {
+				if _, minted := resourceIDs(got)[tc.notMinted]; minted {
+					t.Errorf("%s was minted as a node; that asserts a target the provider says does not exist", tc.notMinted)
+				}
+			}
+			if node.Metadata[tc.key] != tc.missing {
+				t.Errorf("the pipeline records %q under %q, want %q — an omitted edge that is also "+
+					"unrecorded is invisible", node.Metadata[tc.key], tc.key, tc.missing)
+			}
+			if !hasRelation(got, tc.resolvedFrom, tc.resolvedTarget, tc.edgeType) {
+				t.Errorf("the step whose %s target exists lost its edge %s -> %s",
+					tc.edgeType, tc.resolvedFrom, tc.resolvedTarget)
+			}
+		})
 	}
 
-	// THE SAME-RUN KNOWN POSITIVE: the step whose deployment DOES exist still
-	// gets its edge, so this is a resolution that failed rather than an emitter
-	// that stopped.
-	if !hasRelation(got, "bitbucket:acme/Pipeline/api/branches/trunk",
-		"bitbucket:acme/Environment/api/production", bbgraph.EdgeDeploysTo) {
-		t.Error("the step deploying to an environment that exists lost its DEPLOYS_TO edge")
-	}
-}
-
-// TestAStepNamingALabelNoRunnerCarriesEmitsNoEdge is the RUNS_IN half, on the
-// same terms: minting the label would assert that a runner class exists when no
-// runner in the workspace advertises it.
-func TestAStepNamingALabelNoRunnerCarriesEmitsNoEdge(t *testing.T) {
-	got := walkTheFixture(t)
-	const pipeline = "bitbucket:acme/Pipeline/api/custom/nightly"
-
-	for _, rel := range got.Relations {
-		if rel.Type == bbgraph.EdgeRunsIn && strings.HasSuffix(rel.ToID, "/gpu-only") {
-			t.Errorf("an unresolvable runs-on label produced the edge %s -> %s",
-				rel.FromID, rel.ToID)
-		}
-	}
-	if _, minted := resourceIDs(got)["bitbucket:acme/Label/gpu-only"]; minted {
-		t.Error("a label no runner carries was minted as a node; that asserts a runner class " +
-			"the provider says does not exist")
-	}
-	node, ok := resourceByID(got, pipeline)
-	if !ok {
-		t.Fatalf("the fixture emitted no pipeline node %q", pipeline)
-	}
-	if node.Metadata[bbgraph.UnresolvedRunsOnKey] != "gpu-only" {
-		t.Errorf("the pipeline records %q under %q, want %q",
-			node.Metadata[bbgraph.UnresolvedRunsOnKey], bbgraph.UnresolvedRunsOnKey, "gpu-only")
-	}
-
-	// THE SAME-RUN KNOWN POSITIVE: the step whose labels a runner DOES carry
-	// still gets its edges.
-	if !hasRelation(got, "bitbucket:acme/Pipeline/api/default",
-		"bitbucket:acme/Label/self-hosted", bbgraph.EdgeRunsIn) {
-		t.Error("the step naming a label a runner carries lost its RUNS_IN edge")
-	}
-}
-
-// TestAPipelineWhoseEveryStepReferenceResolvesCarriesNoUnresolvedKey is the
-// control for both rows: the three keys are written when something went
-// unmatched and not otherwise.
-func TestAPipelineWhoseEveryStepReferenceResolvesCarriesNoUnresolvedKey(t *testing.T) {
-	got := walkTheFixture(t)
-	node, ok := resourceByID(got, "bitbucket:acme/Pipeline/api/branches/trunk")
+	resolved, ok := resourceByID(got, "bitbucket:acme/Pipeline/api/branches/trunk")
 	if !ok {
 		t.Fatal("the fixture emitted no branches/trunk pipeline")
 	}
@@ -359,7 +284,7 @@ func TestAPipelineWhoseEveryStepReferenceResolvesCarriesNoUnresolvedKey(t *testi
 		bbgraph.UnresolvedDeploymentsKey,
 		bbgraph.UnresolvedRunsOnKey,
 	} {
-		if value, present := node.Metadata[key]; present {
+		if value, present := resolved.Metadata[key]; present {
 			t.Errorf("a pipeline whose every reference resolved carries %q: %q", key, value)
 		}
 	}

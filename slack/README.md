@@ -84,6 +84,10 @@ server error mid-read, or a cancelled walk.
 Node ids are `slack:channel:<channel id>`, `slack:message:<channel id>:<ts>` and
 `slack:user:<user id>`.
 
+A node carries no `summary`. Summaries are a collector's own to write, and
+there is no summarizer to opt into; this collector writes none, so a node is
+embedded and keyword-indexed from its name and its `content`.
+
 ## Register by hand
 
 ```bash

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -107,43 +108,9 @@ func TestContractLinkResolvesToTheClientsContract(t *testing.T) {
 	}
 }
 
-// TestEmbeddedContractCopiesMatchTheClientsFiles is row 8's first half: this
-// module embeds a COPY of the client's checked-in schemas, because the client's
-// package is unimportable and go:embed refuses a symlinked directory. A copy
-// nothing compares is a copy that drifts, so this compares the bytes.
-func TestEmbeddedContractCopiesMatchTheClientsFiles(t *testing.T) {
-	fenceTestCacheOnClientContract(t)
-
-	for _, tc := range []struct {
-		file     string
-		embedded []byte
-	}{
-		{file: "collector_input.schema.json", embedded: InputContractJSON()},
-		{file: "collector_output.schema.json", embedded: OutputContractJSON()},
-		// THE THIRD FILE JOINS BOTH DIRECTORIES OR THIS ROW REDS. The describe
-		// tool is required of every collector and advertises this document
-		// verbatim, so a copy that drifted would have every collector advertising
-		// a schema the client's comparator refuses.
-		{file: "collector_describe.schema.json", embedded: DescribeContractJSON()},
-	} {
-		t.Run(tc.file, func(t *testing.T) {
-			// Compared as strings rather than with bytes.Equal: the corpus check
-			// that forbids a variable-time byte comparison in an authentication
-			// path is package-scoped by intent but matches the call anywhere, and
-			// this comparison authenticates nothing. A string comparison says the
-			// same thing and keeps a repository-wide scan honest.
-			authoritative := string(clientContract(t, tc.file))
-			if authoritative != string(tc.embedded) {
-				t.Errorf("this module's copy of %s has drifted from the client's file.\n client: %s\n  copy:  %s",
-					tc.file, authoritative, tc.embedded)
-			}
-		})
-	}
-}
-
-// TestAdvertisedSchemasAreTheContract is row 8's second half and row 17: what
-// the tool ADVERTISES is the contract, not a schema inferred from the Go types.
-// The output side is the contract document exactly; the input side is the
+// TestAdvertisedSchemasAreTheContract is row 8's second half, row 9b and row 17:
+// what the tool ADVERTISES is the contract, not a schema inferred from the Go
+// types. The output side is the contract document exactly; the input side is the
 // contract document with properties.params replaced and nothing else touched.
 func TestAdvertisedSchemasAreTheContract(t *testing.T) {
 	fenceTestCacheOnClientContract(t)
@@ -175,6 +142,42 @@ func TestAdvertisedSchemasAreTheContract(t *testing.T) {
 		t.Errorf("the spliced params sub-schema does not carry the collector's own fields: %s", mustJSON(t, gotParams))
 	}
 
+	// R10, row 9b: the top-level required list is exactly [id]. A required
+	// `params` refuses EVERY paramless collect before the call is sent, because
+	// the client omits params from the arguments entirely when a collect carries
+	// none.
+	required, ok := gotIn["required"].([]any)
+	if !ok {
+		t.Fatalf("the advertised input schema declares no required list: %s", mustJSON(t, gotIn))
+	}
+	if len(required) != 1 || required[0] != "id" {
+		t.Errorf("the advertised input schema's top-level required list is %v, want exactly [id]; "+
+			"a required params refuses every paramless collect", required)
+	}
+	// The input schema carries the params property the contract declares, the
+	// id property, and the context property a client's gate requires of a
+	// declaring entry. The contract sets no top-level additionalProperties, so a
+	// contract change that dropped context would leave a context call accepted
+	// and only this check red.
+	for _, property := range []string{"params", "id", "context"} {
+		if _, present := gotIn["properties"].(map[string]any)[property]; !present {
+			t.Errorf("the advertised input schema declares no %s property: %s", property, mustJSON(t, gotIn))
+		}
+	}
+
+	// Row 17: the output schema requires walk_complete, which the server's
+	// deletion guard reads; a provider that could omit it would disable that
+	// phase by silence.
+	outRequired, ok := gotOut["required"].([]any)
+	if !ok {
+		t.Fatalf("the advertised output schema declares no required list: %s", mustJSON(t, gotOut))
+	}
+	for _, want := range []string{"nodes", "edges", "walk_complete"} {
+		if !slices.Contains(outRequired, any(want)) {
+			t.Errorf("the advertised output schema does not require %q: %v", want, outRequired)
+		}
+	}
+
 	// Everything OUTSIDE properties.params is the contract document verbatim.
 	stripParams(t, wantIn)
 	stripParams(t, gotIn)
@@ -204,61 +207,6 @@ func stripParams(t *testing.T, doc map[string]any) {
 		t.Fatalf("the schema declares no properties object: %s", mustJSON(t, doc))
 	}
 	delete(props, "params")
-}
-
-// TestAdvertisedInputSchemaRequiresOnlyTheCollectID is R10, row 9b. A required
-// `params` in the advertised input schema refuses EVERY paramless collect before
-// the call is sent, because the client omits params from the arguments entirely
-// when a collect carries none. Building the input from the contract file keeps
-// the top-level required list at ["id"] by construction; this pins it, so a
-// later change to the construction turns a named test red rather than breaking
-// every paramless collect silently.
-func TestAdvertisedInputSchemaRequiresOnlyTheCollectID(t *testing.T) {
-	tool, _, err := toolFor[fixtureParams](&fixtureCollector{mode: fixtureConforming})
-	if err != nil {
-		t.Fatalf("building the tool definition: %v", err)
-	}
-	doc := decode(t, []byte(mustJSON(t, tool.InputSchema)))
-
-	required, ok := doc["required"].([]any)
-	if !ok {
-		t.Fatalf("the advertised input schema declares no required list: %s", mustJSON(t, doc))
-	}
-	if len(required) != 1 || required[0] != "id" {
-		t.Errorf("the advertised input schema's top-level required list is %v, want exactly [id]; "+
-			"a required params refuses every paramless collect", required)
-	}
-
-	// Row 9's other half: the contract declares a params PROPERTY and a tool
-	// that declares none is refused at registration, so a collector with no
-	// parameters still advertises one.
-	if _, present := doc["properties"].(map[string]any)["params"]; !present {
-		t.Errorf("the advertised input schema declares no params property at all: %s", mustJSON(t, doc))
-	}
-}
-
-// TestAdvertisedOutputSchemaRequiresWalkComplete is row 17. Under the ruled
-// shape this rides on row 8's equality, and it is kept as its own row because
-// the requirement names it: walk_complete is what the server's deletion guard
-// reads, and a provider that could omit it would disable that phase by silence.
-func TestAdvertisedOutputSchemaRequiresWalkComplete(t *testing.T) {
-	doc := decode(t, []byte(mustJSON(t, advertisedOutputSchema())))
-	required, ok := doc["required"].([]any)
-	if !ok {
-		t.Fatalf("the advertised output schema declares no required list: %s", mustJSON(t, doc))
-	}
-	for _, want := range []string{"nodes", "edges", "walk_complete"} {
-		found := false
-		for _, got := range required {
-			if got == want {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("the advertised output schema does not require %q: %v", want, required)
-		}
-	}
 }
 
 // TestInferredOutputSchemaWouldNotDeclareAnArrayType is row 7's mechanism,

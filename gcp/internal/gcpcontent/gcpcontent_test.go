@@ -62,125 +62,82 @@ func checkKeys(got, want []string) error {
 	return errors.Join(errs...)
 }
 
-// TestInstanceContentKeys pins every key of the stored instance content. Three
-// of them are read by a resolver on the far side of the walk — tags,
-// serviceAccounts and networkInterfaces — and a drift in any of them empties an
-// index rather than raising an error, so each is in the declared set below.
-func TestInstanceContentKeys(t *testing.T) {
-	got := keysOf(t, gcpcontent.Instance{
-		Name: "vm-1", SelfLink: "self", Zone: "z", MachineType: "e2", Status: "RUNNING",
-		CreationTimestamp: "t", Labels: map[string]string{"env": "prod"},
-		Tags: []string{"web"}, ServiceAccounts: []string{"svc@p.iam.gserviceaccount.com"},
-		NetworkInterfaces: []gcpcontent.NetworkInterface{{Network: "n"}},
-		Disks:             []string{"d"},
-	})
-	if err := checkKeys(got, []string{
-		"creationTimestamp", "disks", "labels", "machineType", "name",
-		"networkInterfaces", "selfLink", "serviceAccounts", "status", "tags", "zone",
-	}); err != nil {
-		t.Error(err)
-	}
-}
-
-func TestNetworkInterfaceContentKeys(t *testing.T) {
-	got := keysOf(t, gcpcontent.NetworkInterface{
-		Network: "n", Subnetwork: "s", NetworkIP: "10.0.0.1", ExternalIP: "34.1.2.3",
-	})
-	if err := checkKeys(got, []string{"externalIP", "network", "networkIP", "subnetwork"}); err != nil {
-		t.Error(err)
-	}
-}
-
-// TestFirewallContentKeys pins the rule shape the firewall resolver dispatches
-// on. Every one of these decides a branch: the direction picks the arm and the
-// edge type, the three source families pick the cell, and disabled and allowed
-// decide whether the rule contributes at all.
-func TestFirewallContentKeys(t *testing.T) {
-	got := keysOf(t, gcpcontent.Firewall{
-		Name: "fw", SelfLink: "self", Network: "n", Direction: "INGRESS", Disabled: true,
-		Priority: 1000, TargetTags: []string{"t"}, TargetServiceAccounts: []string{"tsa"},
-		SourceRanges: []string{"0.0.0.0/0"}, SourceTags: []string{"s"},
-		SourceServiceAccounts: []string{"ssa"}, DestinationRanges: []string{"10.0.0.0/8"},
-		Allowed: []gcpcontent.FirewallRule{{Protocol: "tcp"}},
-		Denied:  []gcpcontent.FirewallRule{{Protocol: "udp"}},
-	})
-	if err := checkKeys(got, []string{
-		"allowed", "denied", "destinationRanges", "direction", "disabled", "name",
-		"network", "priority", "selfLink", "sourceRanges", "sourceServiceAccounts",
-		"sourceTags", "targetServiceAccounts", "targetTags",
-	}); err != nil {
-		t.Error(err)
-	}
-}
-
-func TestFirewallRuleContentKeys(t *testing.T) {
-	got := keysOf(t, gcpcontent.FirewallRule{Protocol: "tcp", Ports: []string{"443"}})
-	if err := checkKeys(got, []string{"ports", "protocol"}); err != nil {
-		t.Error(err)
-	}
-}
-
-func TestSubnetworkContentKeys(t *testing.T) {
-	got := keysOf(t, gcpcontent.Subnetwork{
-		Name: "sn", SelfLink: "self", Network: "n", Region: "r",
-		IPCIDRRange: "10.0.0.0/24", Purpose: "PRIVATE",
-	})
-	if err := checkKeys(got, []string{"ipCidrRange", "name", "network", "purpose", "region", "selfLink"}); err != nil {
-		t.Error(err)
-	}
-}
-
-func TestRunServiceContentKeys(t *testing.T) {
-	got := keysOf(t, gcpcontent.RunService{
-		Name: "svc", URI: "https://svc", Images: []string{"gcr.io/p/app"},
-		Ingress: "all", ServiceAcc: "svc@p.iam.gserviceaccount.com",
-	})
-	if err := checkKeys(got, []string{"images", "ingress", "name", "serviceAccount", "uri"}); err != nil {
-		t.Error(err)
-	}
-}
-
-func TestRecordSetContentKeys(t *testing.T) {
-	got := keysOf(t, gcpcontent.RecordSet{
-		Name: "a.example.com.", Type: "A", TTL: 300, Rrdatas: []string{"34.1.2.3"}, Zone: "z",
-	})
-	if err := checkKeys(got, []string{"name", "rrdatas", "ttl", "type", "zone"}); err != nil {
-		t.Error(err)
-	}
-}
-
-func TestSQLInstanceContentKeys(t *testing.T) {
-	got := keysOf(t, gcpcontent.SQLInstance{
-		Name: "db", DatabaseVersion: "POSTGRES_15", Region: "r", State: "RUNNABLE",
-		Tier: "db-f1-micro", IPAddresses: []string{"35.1.2.3"},
-	})
-	if err := checkKeys(got, []string{"databaseVersion", "ipAddresses", "name", "region", "state", "tier"}); err != nil {
-		t.Error(err)
-	}
-}
-
-func TestForwardingRuleContentKeys(t *testing.T) {
-	got := keysOf(t, gcpcontent.ForwardingRule{
-		Name: "fr", SelfLink: "self", IPAddress: "34.9.9.9", IPProtocol: "TCP",
-		PortRange: "443", Target: "t", Network: "n", Subnetwork: "s", Region: "r",
-	})
-	if err := checkKeys(got, []string{
-		"ipAddress", "ipProtocol", "name", "network", "portRange", "region",
-		"selfLink", "subnetwork", "target",
-	}); err != nil {
-		t.Error(err)
-	}
-}
-
-func TestGenericContentKeys(t *testing.T) {
-	got := keysOf(t, gcpcontent.Generic{
-		Name: "n", SelfLink: "self", Description: "d", State: "s", Location: "l",
-		CreateTime: "t", Labels: map[string]string{"a": "b"}, Fields: map[string]string{"c": "d"},
-	})
-	if err := checkKeys(got, []string{
-		"createTime", "description", "fields", "labels", "location", "name", "selfLink", "state",
-	}); err != nil {
-		t.Error(err)
+// TestContentKeys pins every key of each curated type's stored content, built
+// with every field set, against the literal key list a consumer reads.
+func TestContentKeys(t *testing.T) {
+	for _, row := range []struct {
+		name  string
+		value any
+		keys  []string
+	}{
+		// Three instance keys are read by a resolver on the far side of the
+		// walk — tags, serviceAccounts and networkInterfaces — and a drift in any
+		// of them empties an index rather than raising an error.
+		{name: "Instance", value: gcpcontent.Instance{
+			Name: "vm-1", SelfLink: "self", Zone: "z", MachineType: "e2", Status: "RUNNING",
+			CreationTimestamp: "t", Labels: map[string]string{"env": "prod"},
+			Tags: []string{"web"}, ServiceAccounts: []string{"svc@p.iam.gserviceaccount.com"},
+			NetworkInterfaces: []gcpcontent.NetworkInterface{{Network: "n"}},
+			Disks:             []string{"d"},
+		}, keys: []string{
+			"creationTimestamp", "disks", "labels", "machineType", "name",
+			"networkInterfaces", "selfLink", "serviceAccounts", "status", "tags", "zone",
+		}},
+		{name: "NetworkInterface", value: gcpcontent.NetworkInterface{
+			Network: "n", Subnetwork: "s", NetworkIP: "10.0.0.1", ExternalIP: "34.1.2.3",
+		}, keys: []string{"externalIP", "network", "networkIP", "subnetwork"}},
+		// The firewall rule shape the firewall resolver dispatches on: the
+		// direction picks the arm and the edge type, the three source families
+		// pick the cell, and disabled and allowed decide whether the rule
+		// contributes at all.
+		{name: "Firewall", value: gcpcontent.Firewall{
+			Name: "fw", SelfLink: "self", Network: "n", Direction: "INGRESS", Disabled: true,
+			Priority: 1000, TargetTags: []string{"t"}, TargetServiceAccounts: []string{"tsa"},
+			SourceRanges: []string{"0.0.0.0/0"}, SourceTags: []string{"s"},
+			SourceServiceAccounts: []string{"ssa"}, DestinationRanges: []string{"10.0.0.0/8"},
+			Allowed: []gcpcontent.FirewallRule{{Protocol: "tcp"}},
+			Denied:  []gcpcontent.FirewallRule{{Protocol: "udp"}},
+		}, keys: []string{
+			"allowed", "denied", "destinationRanges", "direction", "disabled", "name",
+			"network", "priority", "selfLink", "sourceRanges", "sourceServiceAccounts",
+			"sourceTags", "targetServiceAccounts", "targetTags",
+		}},
+		{name: "FirewallRule", value: gcpcontent.FirewallRule{Protocol: "tcp", Ports: []string{"443"}},
+			keys: []string{"ports", "protocol"}},
+		{name: "Subnetwork", value: gcpcontent.Subnetwork{
+			Name: "sn", SelfLink: "self", Network: "n", Region: "r",
+			IPCIDRRange: "10.0.0.0/24", Purpose: "PRIVATE",
+		}, keys: []string{"ipCidrRange", "name", "network", "purpose", "region", "selfLink"}},
+		{name: "RunService", value: gcpcontent.RunService{
+			Name: "svc", URI: "https://svc", Images: []string{"gcr.io/p/app"},
+			Ingress: "all", ServiceAcc: "svc@p.iam.gserviceaccount.com",
+		}, keys: []string{"images", "ingress", "name", "serviceAccount", "uri"}},
+		{name: "RecordSet", value: gcpcontent.RecordSet{
+			Name: "a.example.com.", Type: "A", TTL: 300, Rrdatas: []string{"34.1.2.3"}, Zone: "z",
+		}, keys: []string{"name", "rrdatas", "ttl", "type", "zone"}},
+		{name: "SQLInstance", value: gcpcontent.SQLInstance{
+			Name: "db", DatabaseVersion: "POSTGRES_15", Region: "r", State: "RUNNABLE",
+			Tier: "db-f1-micro", IPAddresses: []string{"35.1.2.3"},
+		}, keys: []string{"databaseVersion", "ipAddresses", "name", "region", "state", "tier"}},
+		{name: "ForwardingRule", value: gcpcontent.ForwardingRule{
+			Name: "fr", SelfLink: "self", IPAddress: "34.9.9.9", IPProtocol: "TCP",
+			PortRange: "443", Target: "t", Network: "n", Subnetwork: "s", Region: "r",
+		}, keys: []string{
+			"ipAddress", "ipProtocol", "name", "network", "portRange", "region",
+			"selfLink", "subnetwork", "target",
+		}},
+		{name: "Generic", value: gcpcontent.Generic{
+			Name: "n", SelfLink: "self", Description: "d", State: "s", Location: "l",
+			CreateTime: "t", Labels: map[string]string{"a": "b"}, Fields: map[string]string{"c": "d"},
+		}, keys: []string{
+			"createTime", "description", "fields", "labels", "location", "name", "selfLink", "state",
+		}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			if err := checkKeys(keysOf(t, row.value), row.keys); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 }
 
@@ -197,35 +154,41 @@ func TestOmitemptyKeepsAnEmptyResourceSmall(t *testing.T) {
 	}
 }
 
-// TestUnmarshalTreatsEmptyContentAsAbsentNotAsAFailure keeps the two apart: a
-// resource whose converter stored nothing is not a decode error, and a resolver
-// that could not tell them apart would swallow real corruption.
-func TestUnmarshalTreatsEmptyContentAsAbsentNotAsAFailure(t *testing.T) {
-	var got gcpcontent.Instance
-	present, err := gcpcontent.Unmarshal(nil, &got)
-	if err != nil || present {
-		t.Errorf("nil content: got (present=%v, err=%v), want (false, nil)", present, err)
-	}
-	present, err = gcpcontent.Unmarshal([]byte(""), &got)
-	if err != nil || present {
-		t.Errorf("empty content: got (present=%v, err=%v), want (false, nil)", present, err)
-	}
-}
-
-// TestUnmarshalFailsLoudlyOnCorruptContent is the other half: content that is
-// present and not decodable is an error naming the target type, never a
-// zero-valued struct a resolver would read as "this resource has nothing".
-func TestUnmarshalFailsLoudlyOnCorruptContent(t *testing.T) {
-	var got gcpcontent.Instance
-	present, err := gcpcontent.Unmarshal([]byte("{not json"), &got)
-	if err == nil {
-		t.Fatal("corrupt content decoded without an error")
-	}
-	if present {
-		t.Error("corrupt content reported as present")
-	}
-	if !strings.Contains(err.Error(), "gcpcontent.Instance") {
-		t.Errorf("error %q does not name the target type", err)
+// TestUnmarshalTreatsEmptyContentAsAbsentAndCorruptContentAsAFailure keeps the
+// two apart: a resource whose converter stored nothing is not a decode error,
+// and content that is present and not decodable is an error naming the target
+// type, never a zero-valued struct a resolver would read as "this resource has
+// nothing". A resolver that could not tell them apart would swallow real
+// corruption.
+func TestUnmarshalTreatsEmptyContentAsAbsentAndCorruptContentAsAFailure(t *testing.T) {
+	for _, row := range []struct {
+		name    string
+		raw     []byte
+		wantErr bool
+	}{
+		{name: "nil content", raw: nil},
+		{name: "empty content", raw: []byte("")},
+		{name: "corrupt content", raw: []byte("{not json"), wantErr: true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			var got gcpcontent.Instance
+			present, err := gcpcontent.Unmarshal(row.raw, &got)
+			if present {
+				t.Errorf("%s reported as present", row.name)
+			}
+			if !row.wantErr {
+				if err != nil {
+					t.Errorf("%s: got err=%v, want nil", row.name, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("corrupt content decoded without an error")
+			}
+			if !strings.Contains(err.Error(), "gcpcontent.Instance") {
+				t.Errorf("error %q does not name the target type", err)
+			}
+		})
 	}
 }
 

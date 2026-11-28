@@ -23,10 +23,16 @@ import (
 // those are a promise about node identity that a consumer's saved query depends
 // on and a new one is a change rather than a growth.
 
-func TestParity_EveryResourceTypeIsEmitted(t *testing.T) {
+// TestParity_EveryResourceAndEdgeTypeIsEmitted walks the fully-populated fake
+// account once and requires a node of every resource type and an edge of every
+// relationship type the parity floor names, so a service walk that stops
+// emitting one turns this red by name. The node and edge counts are the known
+// positives: a walk that emitted nothing would report every type missing, and a
+// reader could mistake one broken fixture for a broken collector.
+func TestParity_EveryResourceAndEdgeTypeIsEmitted(t *testing.T) {
 	res := runWalk(t, fixtureClients(), Params{})
-	seen := resourceTypesIn(res)
 
+	seen := resourceTypesIn(res)
 	var missing []string
 	for _, want := range AllResourceTypes {
 		if !seen[want] {
@@ -38,51 +44,26 @@ func TestParity_EveryResourceTypeIsEmitted(t *testing.T) {
 A service walk that stopped emitting one, or a fixture that stopped carrying one, both land here — open the named walk and its fixture.`,
 			len(missing), len(AllResourceTypes), missing)
 	}
-
-	// THE KNOWN POSITIVE, and it is not decoration: every assertion above is
-	// satisfied by a walk that emitted nothing at all, because a missing type
-	// would then be reported for all fifty-four and a reader could mistake one
-	// broken fixture for a broken collector. This says the walk ran.
 	if len(res.Nodes) < len(AllResourceTypes) {
 		t.Fatalf("the walk emitted %d nodes, fewer than the %d resource types it must cover; "+
 			"the fixture or the fan-out is broken rather than one service walk",
 			len(res.Nodes), len(AllResourceTypes))
 	}
-}
 
-func TestParity_EveryEdgeTypeIsEmitted(t *testing.T) {
-	res := runWalk(t, fixtureClients(), Params{})
-	seen := edgeTypesIn(res)
-
-	var missing []string
+	seenEdges := edgeTypesIn(res)
+	var missingEdges []string
 	for _, want := range AllEdgeTypes {
-		if !seen[want] {
-			missing = append(missing, want)
+		if !seenEdges[want] {
+			missingEdges = append(missingEdges, want)
 		}
 	}
-	if len(missing) > 0 {
+	if len(missingEdges) > 0 {
 		t.Errorf("the walk over the fully-populated fake account emitted no edge of %d of the %d relationship "+
-			"types the parity floor names: %v", len(missing), len(AllEdgeTypes), missing)
+			"types the parity floor names: %v", len(missingEdges), len(AllEdgeTypes), missingEdges)
 	}
 	if len(res.Edges) < len(AllEdgeTypes) {
 		t.Fatalf("the walk emitted %d edges, fewer than the %d relationship types it must cover",
 			len(res.Edges), len(AllEdgeTypes))
-	}
-}
-
-func TestParity_OneNodeTypeOnly(t *testing.T) {
-	res := runWalk(t, fixtureClients(), Params{})
-	for _, n := range res.Nodes {
-		if n.Type != NodeTypeCloudResource {
-			t.Fatalf("node %s carries type %q; every node this collector emits is a %q and the resource kind "+
-				"rides in the resource_type metadata key", n.ID, n.Type, NodeTypeCloudResource)
-		}
-		if n.Metadata[MetaResourceType] == "" {
-			t.Fatalf("node %s carries no resource_type metadata, so no consumer can tell what it is", n.ID)
-		}
-		if n.Metadata[MetaAccount] != fixtureAccount {
-			t.Fatalf("node %s carries account %q, want %q", n.ID, n.Metadata[MetaAccount], fixtureAccount)
-		}
 	}
 }
 

@@ -195,43 +195,79 @@ func TestThePipelineRunIDsMetadataAndConditionalKeys(t *testing.T) {
 	}
 }
 
-// TestTheHistoryDepthCapsWhatIsRead is the one capped enumeration's boundary.
+// TestTheHistoryDepthCapsWhatIsRead is the one capped enumeration's boundary,
+// over the recorded workspace's two runs and over two full pages of runs.
+//
+// On the recorded workspace the depth sits BELOW what the fixture carries (the
+// cap bites), EXACTLY at it, and ABOVE it (everything, and the cap does not
+// invent runs).
+//
+// COUNTING NODES CANNOT OBSERVE THE PAGINATION SENTINEL. The cap truncates the
+// accumulated slice AND halts the client's page loop; with the halt removed the
+// truncation still bounds the result, so the node count is identical while the
+// collector reads every page of a repository's whole run history and discards
+// the tail. Against a repository with thousands of runs that is a large multiple
+// of the requests, against the same workspace rate limit this module retries
+// on. So the two-page rows also count requests, at the page boundary: one below
+// a full page, exactly a full page, and one above it.
 func TestTheHistoryDepthCapsWhatIsRead(t *testing.T) {
-	fixture := newFixture(t)
-	client := fixture.client()
-	repositories, err := collect.Repositories(client).Run(context.Background(), fixtureWorkspace)
-	if err != nil {
-		t.Fatalf("the repository listing: %v", err)
-	}
+	const runsPath = "repositories/acme/api/pipelines"
+	twoFullPages := []string{fullRunsPage(0), fullRunsPage(1)}
 
-	for _, depth := range []struct {
-		value int
-		want  int
+	for _, arm := range []struct {
+		pages    []string // nil: the recorded workspace's runs
+		depth    int
+		runs     int
+		requests int // 0: not counted
+		why      string
 	}{
-		{value: 1, want: 1},  // BELOW what the fixture carries: the cap bites.
-		{value: 2, want: 2},  // EXACTLY what it carries.
-		{value: 50, want: 2}, // ABOVE it: everything, and the cap does not invent runs.
+		{depth: 1, runs: 1, why: "below what the fixture carries: the cap bites"},
+		{depth: 2, runs: 2, why: "exactly what it carries"},
+		{depth: 50, runs: 2, why: "above it: everything, and the cap does not invent runs"},
+		{pages: twoFullPages, depth: 99, runs: 99, requests: 1, why: "below a full page: the first page satisfies the depth"},
+		{pages: twoFullPages, depth: 100, runs: 100, requests: 1, why: "exactly a full page: the depth is reached ON that page and the walk stops"},
+		{pages: twoFullPages, depth: 101, runs: 101, requests: 2, why: "one above: the second page is needed, and only the second"},
 	} {
-		var runs collect.Subcollector
-		for _, sub := range collect.AfterRepos(client, collect.RepoInfos(repositories), depth.value) {
-			if sub.Name == "bitbucket-pipeline-runs" {
-				runs = sub
+		t.Run(fmt.Sprintf("depth-%d", arm.depth), func(t *testing.T) {
+			fixture := newFixture(t)
+			if arm.pages != nil {
+				fixture.pages[runsPath] = arm.pages
 			}
-		}
-		got, err := runs.Run(context.Background(), fixtureWorkspace)
-		if err != nil {
-			t.Fatalf("depth %d: %v", depth.value, err)
-		}
-		var emitted int
-		for _, res := range got.Resources {
-			if res.ResourceType == bbgraph.ResourceTypePipelineRun {
-				emitted++
+
+			client := fixture.client()
+			repositories, err := collect.Repositories(client).Run(context.Background(), fixtureWorkspace)
+			if err != nil {
+				t.Fatalf("the repository listing: %v", err)
 			}
-		}
-		if emitted != depth.want {
-			t.Errorf("a history depth of %d emitted %d runs, want %d",
-				depth.value, emitted, depth.want)
-		}
+			var runs collect.Subcollector
+			for _, sub := range collect.AfterRepos(client, collect.RepoInfos(repositories), arm.depth) {
+				if sub.Name == "bitbucket-pipeline-runs" {
+					runs = sub
+				}
+			}
+			got, err := runs.Run(context.Background(), fixtureWorkspace)
+			if err != nil {
+				t.Fatalf("depth %d: %v", arm.depth, err)
+			}
+
+			var emitted int
+			for _, res := range got.Resources {
+				if res.ResourceType == bbgraph.ResourceTypePipelineRun {
+					emitted++
+				}
+			}
+			if emitted != arm.runs {
+				t.Errorf("a history depth of %d emitted %d runs, want %d (%s)", arm.depth, emitted, arm.runs, arm.why)
+			}
+			if arm.requests == 0 {
+				return
+			}
+			if requests := fixture.requests(runsPath); requests != arm.requests {
+				t.Errorf("depth %d made %d requests, want %d (%s). The result is bounded either "+
+					"way; what the sentinel decides is whether the whole history was read first",
+					arm.depth, requests, arm.requests, arm.why)
+			}
+		})
 	}
 }
 
@@ -276,12 +312,18 @@ func TestTheRunnerIDsScopesAndBothParentArms(t *testing.T) {
 // regardless — while the stored `scope` metadata and the stored content both
 // silently change from `deployment` to `env`. So the word is asserted directly,
 // for all three scopes, in both places it is stored.
+//
+// The secured flag is the one property of a variable that tells an operator
+// whether the value is readable at all, and a converter that hard-coded it would
+// be indistinguishable from one that read it on a fixture where every variable
+// is secured, so it is asserted both ways.
 func TestTheThreeVariableScopesCarryTheirOwnWordAndTheirOwnIDShape(t *testing.T) {
 	got := walkTheFixture(t)
 
-	for _, want := range []struct{ id, scope, repo, environment string }{
+	for _, want := range []struct{ id, scope, repo, environment, secured string }{
 		{id: "bitbucket:acme/Variable/workspace/WORKSPACE_TOKEN", scope: "workspace", repo: "", environment: ""},
-		{id: "bitbucket:acme/Variable/repository/api/API_KEY", scope: "repository", repo: "api", environment: ""},
+		{id: "bitbucket:acme/Variable/repository/api/API_KEY", scope: "repository", repo: "api", environment: "", secured: "true"},
+		{id: "bitbucket:acme/Variable/repository/api/DEPLOY_KEY", scope: "repository", repo: "api", environment: "", secured: "false"},
 		{id: "bitbucket:acme/Variable/env/api/production/DEPLOY_KEY", scope: "deployment", repo: "api", environment: "production"},
 	} {
 		variable, ok := resourceByID(got, want.id)
@@ -301,6 +343,9 @@ func TestTheThreeVariableScopesCarryTheirOwnWordAndTheirOwnIDShape(t *testing.T)
 			t.Errorf("%s: the stored environment is %q, want %q",
 				want.id, variable.Metadata["environment"], want.environment)
 		}
+		if want.secured != "" && variable.Metadata["secured"] != want.secured {
+			t.Errorf("%s: secured is %q, want %q", want.id, variable.Metadata["secured"], want.secured)
+		}
 
 		// THE SAME WORD IS STORED A SECOND TIME, in the node's content, and the
 		// two must agree.
@@ -319,27 +364,6 @@ func TestTheThreeVariableScopesCarryTheirOwnWordAndTheirOwnIDShape(t *testing.T)
 		if content.Key != variable.Metadata["key"] {
 			t.Errorf("%s: the content's key %q and the metadata's %q disagree",
 				want.id, content.Key, variable.Metadata["key"])
-		}
-	}
-}
-
-// TestTheSecuredFlagIsCarriedBothWays. It is the one property of a variable that
-// tells an operator whether the value is readable at all, and a converter that
-// hard-coded it would be indistinguishable from one that read it on a fixture
-// where every variable is secured.
-func TestTheSecuredFlagIsCarriedBothWays(t *testing.T) {
-	got := walkTheFixture(t)
-	for id, want := range map[string]string{
-		"bitbucket:acme/Variable/repository/api/API_KEY":    "true",
-		"bitbucket:acme/Variable/repository/api/DEPLOY_KEY": "false",
-	} {
-		variable, ok := resourceByID(got, id)
-		if !ok {
-			t.Errorf("no variable node %q", id)
-			continue
-		}
-		if variable.Metadata["secured"] != want {
-			t.Errorf("%s: secured is %q, want %q", id, variable.Metadata["secured"], want)
 		}
 	}
 }
@@ -378,69 +402,6 @@ func TestOneRunnerReachedFromTwoScopesIsOneNode(t *testing.T) {
 	}
 	if strings.Contains(marshal(t, got.Relations), `"bitbucket:acme/Runner/{runner-ws}","ToID":"bitbucket:acme/Repository/api"`) {
 		t.Error("the deduplicated runner also belongs to the repository that listed it second")
-	}
-}
-
-// TestTheHistoryDepthStopsThePaginationAndNotOnlyTheResult is the boundary the
-// row above cannot see.
-//
-// COUNTING NODES CANNOT OBSERVE THE SENTINEL. The cap truncates the accumulated
-// slice AND halts the client's page loop; with the halt removed the truncation
-// still bounds the result, so the node count is identical and every existing
-// assertion passes — while the collector reads every page of a repository's
-// whole run history and discards the tail. Against a repository with thousands
-// of runs that is a large multiple of the requests, against the same workspace
-// rate limit this module retries on.
-//
-// SO THE DISCRIMINATING HALF IS THE REQUEST COUNT, at the page boundary: one
-// below a full page, exactly a full page, and one above it.
-func TestTheHistoryDepthStopsThePaginationAndNotOnlyTheResult(t *testing.T) {
-	const runsPath = "repositories/acme/api/pipelines"
-
-	for _, arm := range []struct {
-		depth    int
-		runs     int
-		requests int
-		why      string
-	}{
-		{depth: 99, runs: 99, requests: 1, why: "below a full page: the first page satisfies the depth"},
-		{depth: 100, runs: 100, requests: 1, why: "exactly a full page: the depth is reached ON that page and the walk stops"},
-		{depth: 101, runs: 101, requests: 2, why: "one above: the second page is needed, and only the second"},
-	} {
-		fixture := newFixture(t)
-		fixture.pages[runsPath] = []string{fullRunsPage(0), fullRunsPage(1)}
-
-		client := fixture.client()
-		repositories, err := collect.Repositories(client).Run(context.Background(), fixtureWorkspace)
-		if err != nil {
-			t.Fatalf("the repository listing: %v", err)
-		}
-		var runs collect.Subcollector
-		for _, sub := range collect.AfterRepos(client, collect.RepoInfos(repositories), arm.depth) {
-			if sub.Name == "bitbucket-pipeline-runs" {
-				runs = sub
-			}
-		}
-		got, err := runs.Run(context.Background(), fixtureWorkspace)
-		if err != nil {
-			t.Fatalf("depth %d: %v", arm.depth, err)
-		}
-
-		var emitted int
-		for _, res := range got.Resources {
-			if res.ResourceType == bbgraph.ResourceTypePipelineRun {
-				emitted++
-			}
-		}
-		if emitted != arm.runs {
-			t.Errorf("depth %d emitted %d runs, want %d (%s)",
-				arm.depth, emitted, arm.runs, arm.why)
-		}
-		if requests := fixture.requests(runsPath); requests != arm.requests {
-			t.Errorf("depth %d made %d requests, want %d (%s). The result is bounded either "+
-				"way; what the sentinel decides is whether the whole history was read first",
-				arm.depth, requests, arm.requests, arm.why)
-		}
 	}
 }
 

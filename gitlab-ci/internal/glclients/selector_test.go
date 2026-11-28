@@ -111,20 +111,6 @@ func TestASelectorThatIsNotAURLIsRefused(t *testing.T) {
 	}
 }
 
-// TestTheDefaultCarriesItsTrailingSlash. The selector is applied only when it
-// differs from this string, so the two have to agree byte for byte with what the
-// source provider wrote.
-func TestTheDefaultCarriesItsTrailingSlash(t *testing.T) {
-	if glclients.DefaultBaseURL != "https://gitlab.com/" {
-		t.Errorf("the default base URL is %q, want the source provider's own literal",
-			glclients.DefaultBaseURL)
-	}
-	if !strings.HasSuffix(glclients.DefaultBaseURL, "/") {
-		t.Error("the default base URL has lost its trailing slash; the comparison that decides " +
-			"whether an override is applied is exact")
-	}
-}
-
 // TestTheProviderIsBuiltOnlyWithACredential drives the one function that reads
 // the real process environment, which is the wiring every other row here bypasses
 // by injecting a lookup.
@@ -141,7 +127,15 @@ func TestTheProviderIsBuiltOnlyWithACredential(t *testing.T) {
 		t.Fatal("the provider was built with no credential in the environment")
 	}
 
+	// The userinfo refusal reaches the builder too, which is what keeps the
+	// install script's own guard from being undone here.
 	t.Setenv(enventry.PrimaryTokenVariable, "a-token-for-this-test-only")
+	t.Setenv(enventry.BaseURLVariable, "https://someone:secret@gitlab.example.com/")
+	if _, _, err := glclients.API(t.Context()); err == nil {
+		t.Fatal("a base URL carrying userinfo reached the client builder")
+	}
+	t.Setenv(enventry.BaseURLVariable, "")
+
 	api, release, err := glclients.API(t.Context())
 	if err != nil {
 		t.Fatalf("the provider was refused with a token set: %v", err)
@@ -164,28 +158,16 @@ func TestTheProviderIsBuiltOnlyWithACredential(t *testing.T) {
 	}
 }
 
-// TestASelfHostedSelectorIsAcceptedByTheBuilder is the self-hosted arm end to
-// end, driven with a SCRATCH URL and never with a credential.
-func TestASelfHostedSelectorIsAcceptedByTheBuilder(t *testing.T) {
-	t.Setenv(enventry.PrimaryTokenVariable, "a-token-for-this-test-only")
-	t.Setenv(enventry.BaseURLVariable, "https://gitlab.example.com/")
-
-	if _, _, err := glclients.API(t.Context()); err != nil {
-		t.Fatalf("a self-hosted instance selector was refused: %v", err)
-	}
-
-	// And the userinfo refusal reaches this path too, which is what keeps the
-	// install script's own guard from being undone here.
-	t.Setenv(enventry.BaseURLVariable, "https://someone:secret@gitlab.example.com/")
-	if _, _, err := glclients.API(t.Context()); err == nil {
-		t.Fatal("a base URL carrying userinfo reached the client builder")
-	}
-}
-
 // TestTheOverrideIsAppliedOnlyForAnInstanceOtherThanTheDefault. Whether the SDK
 // is handed a base URL at all is not inspectable after the fact, so the decision
-// is a predicate and this is what drives it.
+// is a predicate and this is what drives it. The selector is applied only when it
+// differs from the default, so the default has to agree byte for byte, trailing
+// slash included, with what the source provider wrote.
 func TestTheOverrideIsAppliedOnlyForAnInstanceOtherThanTheDefault(t *testing.T) {
+	if glclients.DefaultBaseURL != "https://gitlab.com/" {
+		t.Errorf("the default base URL is %q, want the source provider's own literal",
+			glclients.DefaultBaseURL)
+	}
 	for _, row := range []struct {
 		baseURL string
 		want    bool

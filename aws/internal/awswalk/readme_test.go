@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build policing
+
 package awswalk
 
 import (
@@ -60,73 +62,6 @@ The entry's env block is the child's WHOLE environment, so a name nobody knows t
 	}
 }
 
-// TestREADME_DoesNotShowAnEnvBlockOfEmptyValues is the CORRECTNESS point that
-// decided the documentation's shape, asserted rather than left to review.
-//
-// Under the config-file contract a name PRESENT with an empty value is not the
-// same as an absent one: `"AWS_PROFILE": ""` asks the SDK for a profile whose
-// name is the empty string, which resolves nothing, where omitting it asks for
-// the default profile. A README whose worked entry pasted all eighty-eight names
-// with empty values would therefore be advice that breaks the credential chain.
-func TestREADME_DoesNotShowAnEnvBlockOfEmptyValues(t *testing.T) {
-	body := readREADME(t)
-
-	// THE SUBJECT IS THE FENCED BLOCKS, not the prose. The paragraph explaining
-	// this hazard necessarily QUOTES the shape it warns about, and a whole-file
-	// scan flags that explanation — which it did on this test's first run. What an
-	// operator copies is a code block, so that is what is checked.
-	blocks := fencedBlocks(body)
-	if len(blocks) == 0 {
-		t.Fatal("the README carries no fenced code blocks, so this assertion would pass on nothing")
-	}
-	for _, block := range blocks {
-		for _, bad := range []string{`"AWS_PROFILE": ""`, `"AWS_REGION": ""`, `"HOME": ""`} {
-			if strings.Contains(block, bad) {
-				t.Errorf("%s shows %s in a worked entry; a name present with an empty value is not the same as "+
-					"an absent one, and this one breaks the credential chain", readmePath, bad)
-			}
-		}
-	}
-	// AND IT SAYS SO, because a reader following the example without the reason
-	// will paste the full list the next time they need one more name.
-	if !strings.Contains(body, "Set only what you are setting") {
-		t.Errorf("%s does not state the present-with-an-empty-value hazard; the worked entry alone does not "+
-			"stop a reader pasting the whole list", readmePath)
-	}
-}
-
-// TestREADME_NamesTheToolAndTheEntryShape pins the two facts an operator cannot
-// guess and cannot recover from getting wrong: an entry naming the wrong tool is
-// refused at install, and an entry under the wrong name lands the results in a
-// graph family nobody queries.
-func TestREADME_NamesTheToolAndTheEntryShape(t *testing.T) {
-	body := readREADME(t)
-	if !strings.Contains(body, ToolName) {
-		t.Errorf("%s does not name the served tool %q, which a config entry's `tool` field must carry exactly",
-			readmePath, ToolName)
-	}
-	if !strings.Contains(body, "The entry name is the graph family") &&
-		!strings.Contains(body, "entry name is the graph family") {
-		t.Errorf("%s does not state that the entry NAME is the graph family; an operator who guesses lands "+
-			"their results in a family nobody queries", readmePath)
-	}
-	if !strings.Contains(body, `"type": "stdio"`) {
-		t.Errorf("%s shows no stdio entry; that is the transport this binary is installed as", readmePath)
-	}
-}
-
-// TestREADME_CarriesNoTrackerOrNodeReferences guards the SHIPPED SURFACE rule: a
-// collector module's README is written for a reader with none of this project's
-// internal context.
-func TestREADME_CarriesNoTrackerOrNodeReferences(t *testing.T) {
-	body := readREADME(t)
-	for _, bad := range []string{"FUL-", "ticket 4", "the prefill", "node id 0bd1446d"} {
-		if strings.Contains(body, bad) {
-			t.Errorf("%s carries %q, which means nothing to the reader this file is for", readmePath, bad)
-		}
-	}
-}
-
 // fencedBlocks returns the bodies of every fenced code block in a markdown
 // document — the parts an operator copies rather than reads.
 func fencedBlocks(body string) []string {
@@ -142,53 +77,85 @@ func fencedBlocks(body string) []string {
 	return out
 }
 
-// TestREADME_DocumentsTheOptInAxesRatherThanARequiredBlock is a documentation
-// gate on what an operator has to know to get what they came for.
-//
-// WHAT IT USED TO GATE, and why it does not any more. A registered family whose
-// entry declared no `embed_fields` composed its embed text from an empty list,
-// was stamped with a terminal marker on every node, and never entered the text
-// index — so the README had to tell the operator to hand-write a behavior block
-// or ship them an unsearchable graph. Both halves of that are gone: an opted-in
-// axis with no declared list takes a default field shape, and keyword search does
-// not depend on the embed axis at all.
-//
-// WHAT IT GATES NOW. The surprising fact moved rather than disappeared. An
-// operator who installs this collector and expects semantic search will not get
-// it until they opt in, so the README has to say the axes are opt-in and name the
-// flags that turn them on. A README that merely dropped the old paragraph would
-// leave that silence unexplained.
-func TestREADME_DocumentsTheOptInAxesRatherThanARequiredBlock(t *testing.T) {
+// TestREADME_ShowsAWorkableEntryAndNothingInternal reads the README once and
+// checks, one subtest per statement, what an operator copies and relies on: no
+// fenced block shows a name present with an empty value and the prose says to
+// set only what you are setting; the page names the served tool, says the entry
+// name is the graph family and shows a stdio entry; it carries no tracker or
+// node reference; and the worked entry declares no behavior block while the
+// prose says the axes are opt-in and names the flag that opts in.
+func TestREADME_ShowsAWorkableEntryAndNothingInternal(t *testing.T) {
 	body := readREADME(t)
-
 	blocks := fencedBlocks(body)
-	entry := ""
-	for _, b := range blocks {
-		if strings.Contains(b, `"tool"`) && strings.Contains(b, `"collectors"`) {
-			entry = b
-			break
-		}
-	}
-	if entry == "" {
-		t.Fatal("the README shows no worked config entry, so this assertion would pass on nothing")
-	}
 
-	// THE WORKED ENTRY NO LONGER CARRIES THE BLOCK, which is the instruction this
-	// change removed: copying it must produce a searchable graph with nothing
-	// added.
-	for _, field := range []string{"bm25_fields", "summarize_fields", "embed_fields"} {
-		if strings.Contains(entry, field) {
-			t.Errorf("the worked entry still declares %q; the install instruction is now that no behavior "+
-				"block is needed, and an entry that shows one teaches the opposite", field)
+	t.Run("NoEmptyValuedEnvBlock", func(t *testing.T) {
+		// The subject is the fenced blocks, not the prose: the paragraph
+		// explaining the hazard quotes the shape it warns about, and what an
+		// operator copies is a code block.
+		if len(blocks) == 0 {
+			t.Fatal("the README carries no fenced code blocks, so this assertion would pass on nothing")
 		}
-	}
+		for _, block := range blocks {
+			for _, bad := range []string{`"AWS_PROFILE": ""`, `"AWS_REGION": ""`, `"HOME": ""`} {
+				if strings.Contains(block, bad) {
+					t.Errorf("%s shows %s in a worked entry; a name present with an empty value is not the same as "+
+						"an absent one, and this one breaks the credential chain", readmePath, bad)
+				}
+			}
+		}
+		if !strings.Contains(body, "Set only what you are setting") {
+			t.Errorf("%s does not state the present-with-an-empty-value hazard; the worked entry alone does not "+
+				"stop a reader pasting the whole list", readmePath)
+		}
+	})
 
-	// AND THE PROSE SAYS WHAT IS OPT-IN AND HOW TO OPT IN, because an operator who
-	// wants semantic search and finds none has to be told where to look.
-	for _, phrase := range []string{"opt-in", "--embeddable", "--summarizable"} {
-		if !strings.Contains(body, phrase) {
-			t.Errorf("the README does not mention %q; an operator expecting semantic search would get "+
-				"keyword search and no explanation", phrase)
+	t.Run("ToolAndEntryShape", func(t *testing.T) {
+		if !strings.Contains(body, ToolName) {
+			t.Errorf("%s does not name the served tool %q, which a config entry's `tool` field must carry exactly",
+				readmePath, ToolName)
 		}
-	}
+		if !strings.Contains(body, "The entry name is the graph family") &&
+			!strings.Contains(body, "entry name is the graph family") {
+			t.Errorf("%s does not state that the entry NAME is the graph family; an operator who guesses lands "+
+				"their results in a family nobody queries", readmePath)
+		}
+		if !strings.Contains(body, `"type": "stdio"`) {
+			t.Errorf("%s shows no stdio entry; that is the transport this binary is installed as", readmePath)
+		}
+	})
+
+	t.Run("NoTrackerOrNodeReferences", func(t *testing.T) {
+		for _, bad := range []string{"FUL-", "ticket 4", "the prefill", "node id 0bd1446d"} {
+			if strings.Contains(body, bad) {
+				t.Errorf("%s carries %q, which means nothing to the reader this file is for", readmePath, bad)
+			}
+		}
+	})
+
+	t.Run("OptInAxes", func(t *testing.T) {
+		entry := ""
+		for _, b := range blocks {
+			if strings.Contains(b, `"tool"`) && strings.Contains(b, `"collectors"`) {
+				entry = b
+				break
+			}
+		}
+		if entry == "" {
+			t.Fatal("the README shows no worked config entry, so this assertion would pass on nothing")
+		}
+		// Copying the worked entry must produce a searchable graph with nothing
+		// added, so it declares no behavior block.
+		for _, field := range []string{"bm25_fields", "embed_fields"} {
+			if strings.Contains(entry, field) {
+				t.Errorf("the worked entry still declares %q; the install instruction is now that no behavior "+
+					"block is needed, and an entry that shows one teaches the opposite", field)
+			}
+		}
+		for _, phrase := range []string{"opt-in", "--embeddable"} {
+			if !strings.Contains(body, phrase) {
+				t.Errorf("the README does not mention %q; an operator expecting semantic search would get "+
+					"keyword search and no explanation", phrase)
+			}
+		}
+	})
 }

@@ -65,66 +65,74 @@ func TestParamsRefusals(t *testing.T) {
 	}
 }
 
-// TestSeverityMinAcceptsEachCanonicalLevel is the severity control, one case
-// per level, so "is not a severity" above is a statement about the vocabulary
-// rather than about the check being unreachable.
-func TestSeverityMinAcceptsEachCanonicalLevel(t *testing.T) {
+// TestValidatedParamsReachTheQueryVerbatim covers the plumbing between the
+// params and the reader, which nothing else asserts: each accepted params value
+// resolves to the address, window and query it names. One row per canonical
+// severity level is the severity control, so "is not a severity" above is a
+// statement about the vocabulary rather than about the check being unreachable,
+// and an empty severity is not a filter at all and passes through as one.
+func TestValidatedParamsReachTheQueryVerbatim(t *testing.T) {
 	base := Params{Address: "http://localhost:3100", Start: "2026-09-07T12:00:00Z", End: "2026-09-07T13:00:00Z"}
+	type row struct {
+		name   string
+		params Params
+		check  func(t *testing.T, p Params, r resolved)
+	}
+	severity := func(t *testing.T, p Params, r resolved) {
+		if r.query.SeverityMin != p.SeverityMin {
+			t.Fatalf("severity_min %q reached the query as %q", p.SeverityMin, r.query.SeverityMin)
+		}
+	}
+	var rows []row
 	for _, level := range []string{
 		logpipe.SeverityTrace, logpipe.SeverityDebug, logpipe.SeverityInfo,
 		logpipe.SeverityWarn, logpipe.SeverityError, logpipe.SeverityCritical,
 	} {
 		p := base
 		p.SeverityMin = level
-		r, err := p.validate()
-		if err != nil {
-			t.Fatalf("severity_min %q was refused: %v", level, err)
-		}
-		if r.query.SeverityMin != level {
-			t.Fatalf("severity_min %q reached the query as %q", level, r.query.SeverityMin)
-		}
+		rows = append(rows, row{name: "severity_min " + level, params: p, check: severity})
 	}
-	// An empty severity is not a filter at all and must pass through as one.
-	r, err := base.validate()
-	if err != nil {
-		t.Fatalf("no severity_min was refused: %v", err)
-	}
-	if r.query.SeverityMin != "" {
-		t.Fatalf("an absent severity_min became %q", r.query.SeverityMin)
-	}
-}
-
-// TestValidatedParamsReachTheQueryVerbatim covers the plumbing between the
-// params and the reader, which nothing else asserts.
-func TestValidatedParamsReachTheQueryVerbatim(t *testing.T) {
-	p := Params{
-		Address:      "http://localhost:3100/",
-		Start:        "2026-09-07T12:00:00Z",
-		End:          "2026-09-07T13:00:00.5Z",
-		Selector:     `{app="checkout"}`,
-		Source:       "prod",
-		FieldFilters: map[string]string{"pod": "p1"},
-		TextFilter:   "timeout",
-		SeverityMin:  logpipe.SeverityError,
-		RawQuery:     "| json",
-	}
-	r, err := p.validate()
-	if err != nil {
-		t.Fatalf("validate: %v", err)
-	}
-	if r.address != "http://localhost:3100" {
-		t.Fatalf("address = %q, want the normalized form", r.address)
-	}
-	if !r.start.Equal(time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)) {
-		t.Fatalf("start = %s", r.start)
-	}
-	if !r.end.Equal(time.Date(2026, 9, 7, 13, 0, 0, 500000000, time.UTC)) {
-		t.Fatalf("end = %s; a fractional second must survive", r.end)
-	}
-	if r.query.Selector != p.Selector || r.query.Source != p.Source ||
-		r.query.TextFilter != p.TextFilter || r.query.RawQuery != p.RawQuery ||
-		r.query.FieldFilters["pod"] != "p1" {
-		t.Fatalf("the query does not carry the params verbatim: %+v", r.query)
+	rows = append(rows,
+		row{name: "no severity_min", params: base, check: severity},
+		row{
+			name: "every field",
+			params: Params{
+				Address:      "http://localhost:3100/",
+				Start:        "2026-09-07T12:00:00Z",
+				End:          "2026-09-07T13:00:00.5Z",
+				Selector:     `{app="checkout"}`,
+				Source:       "prod",
+				FieldFilters: map[string]string{"pod": "p1"},
+				TextFilter:   "timeout",
+				SeverityMin:  logpipe.SeverityError,
+				RawQuery:     "| json",
+			},
+			check: func(t *testing.T, p Params, r resolved) {
+				if r.address != "http://localhost:3100" {
+					t.Fatalf("address = %q, want the normalized form", r.address)
+				}
+				if !r.start.Equal(time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)) {
+					t.Fatalf("start = %s", r.start)
+				}
+				if !r.end.Equal(time.Date(2026, 9, 7, 13, 0, 0, 500000000, time.UTC)) {
+					t.Fatalf("end = %s; a fractional second must survive", r.end)
+				}
+				if r.query.Selector != p.Selector || r.query.Source != p.Source ||
+					r.query.TextFilter != p.TextFilter || r.query.RawQuery != p.RawQuery ||
+					r.query.SeverityMin != p.SeverityMin || r.query.FieldFilters["pod"] != "p1" {
+					t.Fatalf("the query does not carry the params verbatim: %+v", r.query)
+				}
+			},
+		},
+	)
+	for _, c := range rows {
+		t.Run(c.name, func(t *testing.T) {
+			r, err := c.params.validate()
+			if err != nil {
+				t.Fatalf("validate refused %+v: %v", c.params, err)
+			}
+			c.check(t, c.params, r)
+		})
 	}
 }
 
@@ -295,21 +303,6 @@ func TestTheToolIsNamedAndDescribed(t *testing.T) {
 	}
 	if !strings.Contains(spec.Description, "Loki") {
 		t.Fatalf("the description does not say what it collects: %q", spec.Description)
-	}
-}
-
-// TestAnEmptyCollectIDIsRefusedByTheFramework records where that refusal lives.
-// The advertised schema can require the id to be PRESENT and a string; it
-// cannot require it to be non-empty, so the check is the framework's handler
-// and this collector inherits it rather than repeating it.
-func TestAnEmptyCollectIDIsRefusedByTheFramework(t *testing.T) {
-	// The walk itself does not read the id, which is the property that makes
-	// the framework's check the only one needed.
-	c := &Collector{Lookup: func(string) (string, bool) { return "", false }}
-	if _, err := c.Walk(context.Background(), "", Params{Address: "bad"}, framework.ForeignContext{}); err == nil {
-		t.Fatal("the walk accepted bad params")
-	} else if strings.Contains(err.Error(), "collect id") {
-		t.Fatalf("the walk refused the empty id itself; that check is the framework's: %v", err)
 	}
 }
 

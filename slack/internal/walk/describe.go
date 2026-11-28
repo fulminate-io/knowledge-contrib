@@ -40,11 +40,10 @@ func EdgeTypes() []string { return []string{EdgeBelongsTo, EdgePostedBy, EdgeRep
 func (c Collector) Describe() framework.Declaration {
 	return framework.Declaration{
 		Behavior: framework.BehaviorDeclaration{
-			Summarizable: new(false),
-			Embeddable:   new(true),
-			Syncable:     new(true),
-			EmbedFields:  []string{"symbol_name", "content"},
-			Bm25Fields:   []string{"symbol_name", "content"},
+			Embeddable:  new(true),
+			Syncable:    new(true),
+			EmbedFields: []string{"symbol_name", "content"},
+			Bm25Fields:  []string{"symbol_name", "content"},
 		},
 		NodeTypes: NodeTypes(),
 		EdgeTypes: EdgeTypes(),

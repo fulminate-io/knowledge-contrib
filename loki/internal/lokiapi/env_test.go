@@ -3,6 +3,7 @@
 package lokiapi
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,13 @@ func TestNamesIsTheWholeSurfaceThisCollectorReads(t *testing.T) {
 		"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy",
 		"SSL_CERT_FILE", "SSL_CERT_DIR",
 	}
+	// LOKI_ADDR IS DELIBERATELY ABSENT: the endpoint is a tool parameter, and a
+	// collector that also read it from the environment would give an operator
+	// two places to set one thing. Checked before the whole-list comparison, so a
+	// declared LOKI_ADDR is reported as itself.
+	if slices.Contains(got, "LOKI_ADDR") {
+		t.Fatal("LOKI_ADDR is in the declared set; the address is a tool parameter")
+	}
 	if len(got) != len(want) {
 		t.Fatalf("Names() has %d entries, want %d:\n got %v\nwant %v", len(got), len(want), got, want)
 	}
@@ -39,44 +47,10 @@ func TestNamesIsTheWholeSurfaceThisCollectorReads(t *testing.T) {
 		}
 	}
 
-	// LOKI_ADDR IS DELIBERATELY ABSENT: the endpoint is a tool parameter, and a
-	// collector that also read it from the environment would give an operator
-	// two places to set one thing.
-	for _, name := range got {
-		if name == "LOKI_ADDR" {
-			t.Fatal("LOKI_ADDR is in the declared set; the address is a tool parameter")
-		}
-	}
-
 	// The returned slice is a copy: mutating it must not reach the package.
 	got[0] = "MUTATED"
 	if Names()[0] != "LOKI_USERNAME" {
 		t.Fatal("Names() hands out the package's own slice")
-	}
-}
-
-// TestTheTrustRootsAreDeclaredUnconditionally. They are NOT gated on the proxy
-// flag and NOT conditional on the platform: what the config entry carries is
-// what the child receives, and the platform decides only whether the standard
-// library consults the value.
-func TestTheTrustRootsAreDeclaredUnconditionally(t *testing.T) {
-	declared := map[string]bool{}
-	for _, n := range Names() {
-		declared[n] = true
-	}
-	for _, name := range []string{"SSL_CERT_FILE", "SSL_CERT_DIR"} {
-		if !declared[name] {
-			t.Fatalf("%s is not declared", name)
-		}
-	}
-	// The six proxy delegates are declared for the same reason: honoring
-	// LOKI_ENV_PROXY without them would make the flag decide nothing, because
-	// the child's environment is the entry's block and net/http reads them from
-	// the process environment.
-	for _, name := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"} {
-		if !declared[name] {
-			t.Fatalf("%s is not declared, but LOKI_ENV_PROXY is honored", name)
-		}
 	}
 }
 
@@ -141,115 +115,60 @@ func TestSettingsReadEveryDeclaredValue(t *testing.T) {
 	}
 }
 
-// TestAMalformedValueErrorsNamingTheVariableAndTheValue is the bad-input arm.
-// Each case would otherwise be a silent coercion: a boolean read as false, a
-// count read as zero, a duration read as none.
-func TestAMalformedValueErrorsNamingTheVariableAndTheValue(t *testing.T) {
+// TestLoadSettingsRefusesBadInputNamingIt is the bad-input arm of LoadSettings.
+// Each refused case would otherwise be a silent coercion or a request the
+// operator did not ask for: a boolean read as false, a count read as zero, a
+// duration read as none, a nil-auth request where an authenticated one was
+// configured (R4's fail-loud clause), two bearer-token spellings of which
+// either could be meant, or a maximum backoff below its minimum. Every refusal
+// carries each of wantIn: the variable and the value, the missing half of a
+// credential pair, or both conflicting names. The complete pairs load, so
+// "refused" is distinguishable from "these names are never accepted".
+func TestLoadSettingsRefusesBadInputNamingIt(t *testing.T) {
 	cases := []struct {
-		name  string
-		env   map[string]string
-		value string
+		name   string
+		env    map[string]string
+		wantIn []string // nil: the environment must load
 	}{
-		{EnvTLSSkipVerify, map[string]string{EnvTLSSkipVerify: "yes"}, "yes"},
-		{EnvEnvProxy, map[string]string{EnvEnvProxy: "on"}, "on"},
-		{EnvHTTPCompression, map[string]string{EnvHTTPCompression: "gzip"}, "gzip"},
-		{EnvNoCache, map[string]string{EnvNoCache: ""}, ""},
-		{EnvClientRetries, map[string]string{EnvClientRetries: "three"}, "three"},
-		{EnvClientRetries, map[string]string{EnvClientRetries: "-1"}, "-1"},
-		{EnvClientMinBackoff, map[string]string{EnvClientMinBackoff: "500"}, "500"},
-		{EnvClientMaxBackoff, map[string]string{EnvClientMaxBackoff: "-1s"}, "-1s"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name+"="+tc.value, func(t *testing.T) {
-			_, err := LoadSettings(mapLookup(tc.env))
-			if err == nil {
-				t.Fatalf("%s=%q was accepted", tc.name, tc.value)
-			}
-			if !strings.Contains(err.Error(), tc.name) {
-				t.Fatalf("the error does not name the variable: %v", err)
-			}
-			if !strings.Contains(err.Error(), tc.value) {
-				t.Fatalf("the error does not name the value: %v", err)
-			}
-		})
-	}
-}
-
-// TestASetButEmptyBooleanIsRefusedRatherThanDefaulted is the cell that
-// separates "never set" from "cleared". An operator who wrote
-// LOKI_TLS_SKIP_VERIFY= in their entry meant something; taking the default
-// there would decide it for them silently.
-func TestASetButEmptyBooleanIsRefusedRatherThanDefaulted(t *testing.T) {
-	if _, err := LoadSettings(mapLookup(map[string]string{EnvTLSSkipVerify: ""})); err == nil {
-		t.Fatal("a set-but-empty boolean was accepted as the default")
-	}
-	// The control in the same run: the same name UNSET takes the default.
-	s, err := LoadSettings(mapLookup(nil))
-	if err != nil {
-		t.Fatalf("LoadSettings with the name unset: %v", err)
-	}
-	if s.TLSSkipVerify {
-		t.Fatal("the unset default is not false")
-	}
-}
-
-// TestAHalfSetCredentialPairIsRefusedNamingTheMissingHalf covers every arm.
-// Each one is a nil-auth request where the operator asked for an authenticated
-// one, which is exactly what R4's fail-loud clause exists to prevent.
-func TestAHalfSetCredentialPairIsRefusedNamingTheMissingHalf(t *testing.T) {
-	cases := []struct {
-		name    string
-		env     map[string]string
-		missing string
-	}{
-		{name: "a username with no password", env: map[string]string{EnvUsername: "u"}, missing: EnvPassword},
-		{name: "a password with no username", env: map[string]string{EnvPassword: "p"}, missing: EnvUsername},
-		{name: "a client certificate with no key", env: map[string]string{EnvClientCertPath: "/c.pem"}, missing: EnvClientKeyPath},
-		{name: "a client key with no certificate", env: map[string]string{EnvClientKeyPath: "/k.pem"}, missing: EnvClientCertPath},
+		{name: "a boolean that is not one", env: map[string]string{EnvTLSSkipVerify: "yes"}, wantIn: []string{EnvTLSSkipVerify, "yes"}},
+		{name: "the proxy flag set to on", env: map[string]string{EnvEnvProxy: "on"}, wantIn: []string{EnvEnvProxy, "on"}},
+		{name: "the compression flag set to gzip", env: map[string]string{EnvHTTPCompression: "gzip"}, wantIn: []string{EnvHTTPCompression, "gzip"}},
+		// The empty value is named as the quoted empty string, which is what
+		// tells an operator the line is present and blank.
+		{name: "a boolean set to the empty string", env: map[string]string{EnvNoCache: ""}, wantIn: []string{EnvNoCache + `=""`}},
+		{name: "a retry count that is a word", env: map[string]string{EnvClientRetries: "three"}, wantIn: []string{EnvClientRetries, "three"}},
+		{name: "a negative retry count", env: map[string]string{EnvClientRetries: "-1"}, wantIn: []string{EnvClientRetries, "-1"}},
+		{name: "a backoff with no unit", env: map[string]string{EnvClientMinBackoff: "500"}, wantIn: []string{EnvClientMinBackoff, "500"}},
+		{name: "a negative backoff", env: map[string]string{EnvClientMaxBackoff: "-1s"}, wantIn: []string{EnvClientMaxBackoff, "-1s"}},
+		{name: "a username with no password", env: map[string]string{EnvUsername: "u"}, wantIn: []string{EnvPassword}},
+		{name: "a password with no username", env: map[string]string{EnvPassword: "p"}, wantIn: []string{EnvUsername}},
+		{name: "a client certificate with no key", env: map[string]string{EnvClientCertPath: "/c.pem"}, wantIn: []string{EnvClientKeyPath}},
+		{name: "a client key with no certificate", env: map[string]string{EnvClientKeyPath: "/k.pem"}, wantIn: []string{EnvClientCertPath}},
+		{name: "both bearer-token spellings", env: map[string]string{EnvBearerToken: "t", EnvBearerTokenFile: "/t"},
+			wantIn: []string{EnvBearerToken, EnvBearerTokenFile}},
+		{name: "a maximum backoff below the minimum", env: map[string]string{EnvClientMinBackoff: "5s", EnvClientMaxBackoff: "1s"},
+			wantIn: []string{EnvClientMinBackoff, EnvClientMaxBackoff}},
+		{name: "a complete username and password", env: map[string]string{EnvUsername: "u", EnvPassword: "p"}},
+		{name: "a complete client certificate and key", env: map[string]string{EnvClientCertPath: "/c.pem", EnvClientKeyPath: "/k.pem"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := LoadSettings(mapLookup(tc.env))
-			if err == nil {
-				t.Fatal("the half-set pair was accepted")
+			if tc.wantIn == nil {
+				if err != nil {
+					t.Fatalf("%v was refused: %v", tc.env, err)
+				}
+				return
 			}
-			if !strings.Contains(err.Error(), tc.missing) {
-				t.Fatalf("the error does not name the missing variable %s: %v", tc.missing, err)
+			if err == nil {
+				t.Fatalf("%v was accepted", tc.env)
+			}
+			for _, want := range tc.wantIn {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("the error does not name %s: %v", want, err)
+				}
 			}
 		})
-	}
-
-	// THE CONTROL: each pair, complete, must load. Without it "refused" would
-	// not be distinguishable from "these names are never accepted".
-	for _, env := range []map[string]string{
-		{EnvUsername: "u", EnvPassword: "p"},
-		{EnvClientCertPath: "/c.pem", EnvClientKeyPath: "/k.pem"},
-	} {
-		if _, err := LoadSettings(mapLookup(env)); err != nil {
-			t.Fatalf("the complete pair %v was refused: %v", env, err)
-		}
-	}
-}
-
-// TestTwoSpellingsOfOneBearerTokenAreRefused. Which one is meant is
-// undecidable, and picking one would silently ignore the other.
-func TestTwoSpellingsOfOneBearerTokenAreRefused(t *testing.T) {
-	_, err := LoadSettings(mapLookup(map[string]string{EnvBearerToken: "t", EnvBearerTokenFile: "/t"}))
-	if err == nil {
-		t.Fatal("both bearer-token spellings were accepted together")
-	}
-	for _, want := range []string{EnvBearerToken, EnvBearerTokenFile} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("the error does not name %s: %v", want, err)
-		}
-	}
-}
-
-// TestABackoffCeilingBelowItsFloorIsRefused covers the cross-field check.
-func TestABackoffCeilingBelowItsFloorIsRefused(t *testing.T) {
-	_, err := LoadSettings(mapLookup(map[string]string{EnvClientMinBackoff: "5s", EnvClientMaxBackoff: "1s"}))
-	if err == nil {
-		t.Fatal("a maximum backoff below the minimum was accepted")
 	}
 }
 
@@ -257,56 +176,6 @@ func TestABackoffCeilingBelowItsFloorIsRefused(t *testing.T) {
 func TestLoadSettingsRefusesANilLookup(t *testing.T) {
 	if _, err := LoadSettings(nil); err == nil {
 		t.Fatal("a nil lookup was accepted")
-	}
-}
-
-// TestASetButEmptyStringIsRefusedRatherThanTreatedAsUnset is the string half of
-// the rule envBool already carried for booleans.
-//
-// THE REACHABLE DAMAGE, name by name, is why this is not a tidiness rule. An
-// entry carrying `"LOKI_BEARER_TOKEN": ""` sent an UNAUTHENTICATED request and
-// reported nothing; an empty LOKI_AUTH_HEADER silently took the Authorization
-// default, so an operator behind a gateway that reserves that header saw their
-// choice ignored; an empty LOKI_ORG_ID queried the default tenant. Each is a
-// value the operator wrote into their own config entry and each was discarded.
-//
-// A name ABSENT from the entry keeps its old meaning: unset, no error. The
-// control below is what separates the two.
-func TestASetButEmptyStringIsRefusedRatherThanTreatedAsUnset(t *testing.T) {
-	for _, name := range []string{
-		EnvUsername, EnvPassword, EnvBearerToken, EnvBearerTokenFile, EnvAuthHeader, EnvOrgID,
-		EnvCACertPath, EnvClientCertPath, EnvClientKeyPath, EnvHTTPProxyURL, EnvQueryTags,
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := LoadSettings(mapLookup(map[string]string{name: ""}))
-			if err == nil {
-				t.Fatalf("%s set to the empty string was treated as unset", name)
-			}
-			if !strings.Contains(err.Error(), name) {
-				t.Fatalf("the error does not name the variable: %v", err)
-			}
-			if !strings.Contains(err.Error(), "empty string") {
-				t.Fatalf("the error does not say what is wrong: %v", err)
-			}
-		})
-	}
-
-	// THE CONTROL, in the same run: with EVERY one of those names ABSENT the
-	// settings load. Without it, the eleven refusals above would also pass on a
-	// LoadSettings that refused any environment at all.
-	if _, err := LoadSettings(mapLookup(nil)); err != nil {
-		t.Fatalf("an environment with none of those names set was refused: %v", err)
-	}
-
-	// AND THE DEFAULT SURVIVES for the one name that has one: an ABSENT
-	// LOKI_AUTH_HEADER still takes Authorization, which is the behavior the
-	// empty-string refusal must not have replaced.
-	s, err := LoadSettings(mapLookup(map[string]string{EnvOrgID: "tenant-1"}))
-	if err != nil {
-		t.Fatalf("LoadSettings: %v", err)
-	}
-	if s.AuthHeader != "Authorization" {
-		t.Fatalf("AuthHeader = %q, want the default for an absent name", s.AuthHeader)
 	}
 }
 

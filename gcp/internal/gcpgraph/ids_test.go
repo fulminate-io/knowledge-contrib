@@ -15,29 +15,20 @@ import (
 // while every node is present and every count looks right. Each spelling below
 // is pinned against the form the source-of-truth vocabulary uses.
 
-func TestCIDRSentinelID(t *testing.T) {
-	if got, want := gcpgraph.CIDRSentinelID("10.0.0.0/8"), "gcp:cidr:10.0.0.0/8"; got != want {
-		t.Errorf("CIDRSentinelID: got %q, want %q", got, want)
-	}
-}
-
-func TestBGPPeerID(t *testing.T) {
-	if got, want := gcpgraph.BGPPeerID("169.254.0.1"), "gcp:bgp-peer:169.254.0.1"; got != want {
-		t.Errorf("BGPPeerID: got %q, want %q", got, want)
-	}
-}
-
-func TestServiceAccountResourceName(t *testing.T) {
-	got := gcpgraph.ServiceAccountResourceName("proj-a", "svc@proj-a.iam.gserviceaccount.com")
-	want := "projects/proj-a/serviceAccounts/svc@proj-a.iam.gserviceaccount.com"
-	if got != want {
-		t.Errorf("ServiceAccountResourceName: got %q, want %q", got, want)
-	}
-}
-
-func TestProjectResourceName(t *testing.T) {
-	if got, want := gcpgraph.ProjectResourceName("proj-a"), "projects/proj-a"; got != want {
-		t.Errorf("ProjectResourceName: got %q, want %q", got, want)
+func TestIDSpellings(t *testing.T) {
+	for _, row := range []struct{ name, got, want string }{
+		{name: "CIDRSentinelID", got: gcpgraph.CIDRSentinelID("10.0.0.0/8"), want: "gcp:cidr:10.0.0.0/8"},
+		{name: "BGPPeerID", got: gcpgraph.BGPPeerID("169.254.0.1"), want: "gcp:bgp-peer:169.254.0.1"},
+		{
+			name: "ServiceAccountResourceName",
+			got:  gcpgraph.ServiceAccountResourceName("proj-a", "svc@proj-a.iam.gserviceaccount.com"),
+			want: "projects/proj-a/serviceAccounts/svc@proj-a.iam.gserviceaccount.com",
+		},
+		{name: "ProjectResourceName", got: gcpgraph.ProjectResourceName("proj-a"), want: "projects/proj-a"},
+	} {
+		if row.got != row.want {
+			t.Errorf("%s: got %q, want %q", row.name, row.got, row.want)
+		}
 	}
 }
 

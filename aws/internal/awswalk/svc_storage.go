@@ -73,7 +73,7 @@ func walkSecretsManager(ctx context.Context, w *walkContext) error {
 				// THE SECRET'S VALUE IS NEVER READ. ListSecrets returns metadata
 				// only, and this collector calls no operation that returns a
 				// secret value — a graph node carrying one would put the
-				// account's credentials into a searchable, summarized,
+				// account's credentials into a searchable, embedded,
 				// synchronized document.
 				detail := map[string]string{}
 				put(detail, "description", deref(s.Description))

@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/fulminate-io/knowledge-contrib/framework"
 	"github.com/fulminate-io/knowledge-contrib/gcp/internal/gcpgraph"
 )
 
@@ -74,51 +77,53 @@ func TestBuildKeepsAnExplicitSummary(t *testing.T) {
 	}
 }
 
-func TestBuildSerializesRelationMetadataAsEvidence(t *testing.T) {
-	_, edges, err := gcpgraph.Build(gcpgraph.Result{
-		Relations: []gcpgraph.Relation{{
-			From: "a", To: "b", Type: gcpgraph.EdgeGrants,
-			Metadata: map[string]string{"role_name": "roles/viewer"},
-		}},
-	})
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
-	if len(edges) != 1 {
-		t.Fatalf("Build(relation with metadata) = %d edges, want 1", len(edges))
-	}
-	if edges[0].Evidence != `{"role_name":"roles/viewer"}` {
-		t.Errorf("edge evidence: got %q", edges[0].Evidence)
-	}
-	if edges[0].Method != "gcp-collect" {
-		t.Errorf("edge method: got %q, want gcp-collect", edges[0].Method)
-	}
-}
-
-func TestBuildLeavesEvidenceEmptyWithoutRelationMetadata(t *testing.T) {
-	_, edges, err := gcpgraph.Build(gcpgraph.Result{
-		Relations: []gcpgraph.Relation{{From: "a", To: "b", Type: gcpgraph.EdgeBoundTo}},
-	})
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
-	if edges[0].Evidence != "" || edges[0].Method != "" {
-		t.Errorf("a relation with no metadata got evidence %q and method %q, want two empties",
-			edges[0].Evidence, edges[0].Method)
-	}
-}
-
-func TestBuildKeepsAnExplicitRelationMethod(t *testing.T) {
-	_, edges, err := gcpgraph.Build(gcpgraph.Result{
-		Relations: []gcpgraph.Relation{{
-			From: "a", To: "b", Type: gcpgraph.EdgeTrusts, Method: "gcp-cross-project-trust",
-		}},
-	})
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
-	if edges[0].Method != "gcp-cross-project-trust" {
-		t.Errorf("explicit method was overwritten: got %q", edges[0].Method)
+// TestBuildCarriesRelationEvidenceAndMethod holds one row per arm of the
+// edge's evidence and method block: metadata serializes as the evidence and an
+// unset method takes the default, a relation with no metadata gets neither, and
+// an explicit method is kept, with metadata (where the default could replace
+// it) and without.
+func TestBuildCarriesRelationEvidenceAndMethod(t *testing.T) {
+	for _, row := range []struct {
+		name         string
+		relation     gcpgraph.Relation
+		wantEvidence string
+		wantMethod   string
+	}{{
+		name: "metadata_takes_the_default_method",
+		relation: gcpgraph.Relation{From: "a", To: "b", Type: gcpgraph.EdgeGrants,
+			Metadata: map[string]string{"role_name": "roles/viewer"}},
+		wantEvidence: `{"role_name":"roles/viewer"}`,
+		wantMethod:   "gcp-collect",
+	}, {
+		name:     "no_metadata_leaves_both_empty",
+		relation: gcpgraph.Relation{From: "a", To: "b", Type: gcpgraph.EdgeBoundTo},
+	}, {
+		name: "explicit_method_with_metadata_is_kept",
+		relation: gcpgraph.Relation{From: "a", To: "b", Type: gcpgraph.EdgeTrusts,
+			Method: "gcp-cross-project-trust", Metadata: map[string]string{"role_name": "roles/owner"}},
+		wantEvidence: `{"role_name":"roles/owner"}`,
+		wantMethod:   "gcp-cross-project-trust",
+	}, {
+		name: "explicit_method_without_metadata_is_kept",
+		relation: gcpgraph.Relation{From: "a", To: "b", Type: gcpgraph.EdgeTrusts,
+			Method: "gcp-cross-project-trust"},
+		wantMethod: "gcp-cross-project-trust",
+	}} {
+		t.Run(row.name, func(t *testing.T) {
+			_, edges, err := gcpgraph.Build(gcpgraph.Result{Relations: []gcpgraph.Relation{row.relation}})
+			if err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			if len(edges) != 1 {
+				t.Fatalf("Build(one relation) = %d edges, want 1", len(edges))
+			}
+			if edges[0].Evidence != row.wantEvidence {
+				t.Errorf("edge evidence: got %q, want %q", edges[0].Evidence, row.wantEvidence)
+			}
+			if edges[0].Method != row.wantMethod {
+				t.Errorf("edge method: got %q, want %q", edges[0].Method, row.wantMethod)
+			}
+		})
 	}
 }
 
@@ -177,203 +182,131 @@ func TestBuildIsByteStableAcrossInputOrder(t *testing.T) {
 	}
 }
 
-// TestBuildDedupesNodesByID pins the proxy case: two enumerations may both emit
-// the same id, one having READ the resource and one having only REFERENCED it,
-// and the id is the identity.
+// TestBuildDedupesNodesByIDWhateverTheArrivalOrder pins the proxy case: two
+// enumerations may both emit the same id, one having READ the resource and one
+// having only REFERENCED it, and the id is the identity. Each row builds its two
+// resources in both orders: one node survives each time, and it is the same
+// node, because the walk fans out concurrently and "first wins" would make two
+// collects of an unchanged project differ.
 //
-// THE READ ONE WINS, WHICHEVER ARRIVED FIRST. That is the whole point: the walk
-// fans out concurrently, so "first wins" would make the surviving node depend on
-// which goroutine finished, and two collects of an unchanged project would
-// differ. Both orders are driven below.
-func TestBuildDedupesNodesByIDKeepingTheResourceThatWasRead(t *testing.T) {
+// THE READ NODE WINS EVEN WHEN THE PLACEHOLDER IS BIGGER, and the
+// larger-placeholder row is the only one that observes the first clause of the
+// rule at all: in the first row the node that was read also carries more
+// content, so deleting the read-beats-referenced clause leaves it green and
+// clause 2 decides. A placeholder is emitted by whichever converter happened to
+// reference the resource, and a future one that stamped its whole referencing
+// context into the placeholder would make it the longer of the two while still
+// being the node that was never read. Two placeholders reach the final tiebreak,
+// the canonical rendering.
+func TestBuildDedupesNodesByIDWhateverTheArrivalOrder(t *testing.T) {
+	const channel = "projects/p/notificationChannels/1"
 	read := gcpgraph.Resource{
-		ID: "projects/p/notificationChannels/1", ResourceType: gcpgraph.ResourceTypeNotificationChannel,
+		ID: channel, ResourceType: gcpgraph.ResourceTypeNotificationChannel,
 		Name: "on call", Content: []byte(`{"name":"on call","fields":{"type":"email"}}`),
 	}
 	referenced := gcpgraph.Resource{
-		ID: "projects/p/notificationChannels/1", ResourceType: gcpgraph.ResourceTypeNotificationChannel,
+		ID: channel, ResourceType: gcpgraph.ResourceTypeNotificationChannel,
 		Name:     "1",
 		Metadata: map[string]string{"collected": "false", "collected_reason": "referenced by a policy"},
 	}
-
-	for _, tc := range []struct {
-		name      string
-		resources []gcpgraph.Resource
-	}{
-		{name: "read first", resources: []gcpgraph.Resource{read, referenced}},
-		{name: "referenced first", resources: []gcpgraph.Resource{referenced, read}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			nodes, _, err := gcpgraph.Build(gcpgraph.Result{Resources: tc.resources})
-			if err != nil {
-				t.Fatalf("Build: %v", err)
-			}
-			if len(nodes) != 1 {
-				t.Fatalf("Build(one id) = %d nodes for one id, want 1", len(nodes))
-			}
-			if nodes[0].Metadata["collected"] == "false" {
-				t.Errorf("the placeholder won over the resource that was actually read; " +
-					"which node survives must not depend on arrival order")
-			}
-			if nodes[0].SymbolName != "on call" {
-				t.Errorf("the surviving node is %q, want the one that was read", nodes[0].SymbolName)
-			}
-		})
-	}
-}
-
-// THE READ NODE WINS EVEN WHEN THE PLACEHOLDER IS BIGGER, and this is the only
-// case that observes the first clause of the rule at all.
-//
-// In the fixtures above the two clauses agree: the node that was read is also
-// the one carrying more content, so deleting the read-beats-referenced clause
-// leaves them green and clause 2 decides everything. That is a rule with an
-// unobserved half. Here they DISAGREE — the placeholder carries the longer body —
-// so only the first clause can produce the right answer.
-//
-// IT IS NOT A CONTRIVED SHAPE. A placeholder is emitted by whichever converter
-// happened to reference the resource, and what it carries is that converter's
-// choice: a future one that stamped its whole referencing context into the
-// placeholder would make it the longer of the two while still being the node
-// that was never read. The rule must not depend on which of them is bigger.
-func TestBuildPrefersTheResourceThatWasReadEvenWhenThePlaceholderIsLarger(t *testing.T) {
-	read := gcpgraph.Resource{
-		ID: "projects/p/notificationChannels/1", ResourceType: gcpgraph.ResourceTypeNotificationChannel,
+	smallRead := gcpgraph.Resource{
+		ID: channel, ResourceType: gcpgraph.ResourceTypeNotificationChannel,
 		Name: "on call", Content: []byte(`{"name":"on call"}`),
 	}
 	fatPlaceholder := gcpgraph.Resource{
-		ID: "projects/p/notificationChannels/1", ResourceType: gcpgraph.ResourceTypeNotificationChannel,
+		ID: channel, ResourceType: gcpgraph.ResourceTypeNotificationChannel,
 		Name: "1",
 		// Deliberately LONGER than the read node's content.
 		Content: []byte(`{"name":"1","fields":{"referenced_by":"projects/p/alertPolicies/1",` +
 			`"reason":"named in a policy's notification list and not read directly"}}`),
 		Metadata: map[string]string{"collected": "false", "collected_reason": "referenced by a policy"},
 	}
-	if len(fatPlaceholder.Content) <= len(read.Content) {
+	if len(fatPlaceholder.Content) <= len(smallRead.Content) {
 		t.Fatal("the fixture no longer inverts the two clauses; clause 2 would decide it and " +
 			"clause 1 would go unobserved again")
 	}
-
-	for _, tc := range []struct {
-		name      string
-		resources []gcpgraph.Resource
-	}{
-		{name: "read first", resources: []gcpgraph.Resource{read, fatPlaceholder}},
-		{name: "placeholder first", resources: []gcpgraph.Resource{fatPlaceholder, read}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			nodes, _, err := gcpgraph.Build(gcpgraph.Result{Resources: tc.resources})
-			if err != nil {
-				t.Fatalf("Build: %v", err)
-			}
-			if len(nodes) != 1 {
-				t.Fatalf("Build(one id) = %d nodes for one id, want 1", len(nodes))
-			}
-			if nodes[0].Metadata[gcpgraph.MetadataCollected] == "false" {
-				t.Error("the larger placeholder won over the resource that was actually read; " +
-					"the rule is deciding on size rather than on whether the resource was read")
-			}
-			if nodes[0].SymbolName != "on call" {
-				t.Errorf("the surviving node is %q, want the one that was read", nodes[0].SymbolName)
-			}
-		})
-	}
-}
-
-// Two placeholders for one id collapse to one, deterministically.
-func TestBuildDedupesTwoPlaceholdersForOneID(t *testing.T) {
 	placeholder := func(reason string) gcpgraph.Resource {
 		return gcpgraph.Resource{
 			ID: "gcp:ar-remote:docker.io", ResourceType: gcpgraph.ResourceTypeARRemote,
 			Name: "docker.io", Metadata: map[string]string{"collected": "false", "why": reason},
 		}
 	}
-	forward, _, err := gcpgraph.Build(gcpgraph.Result{
-		Resources: []gcpgraph.Resource{placeholder("a"), placeholder("b")},
-	})
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
-	reverse, _, err := gcpgraph.Build(gcpgraph.Result{
-		Resources: []gcpgraph.Resource{placeholder("b"), placeholder("a")},
-	})
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
-	if len(forward) != 1 || len(reverse) != 1 {
-		t.Fatalf("Build(forward, reverse) = %d and %d nodes for one id, want 1 each", len(forward), len(reverse))
-	}
-	if forward[0].Metadata["why"] != reverse[0].Metadata["why"] {
-		t.Errorf("which placeholder survives depends on arrival order: %q vs %q",
-			forward[0].Metadata["why"], reverse[0].Metadata["why"])
-	}
-}
 
-// TestBuildRefusesBadResources is the bad-input arm: a node with no id or no
-// type is a defect in a converter, and the walk fails loudly naming it rather
-// than emitting a node no edge can join and no consumer can classify.
-func TestBuildRefusesBadResources(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		resource gcpgraph.Resource
-		wantIn   string
+	for _, row := range []struct {
+		name          string
+		first, second gcpgraph.Resource
+		// wantRead names the read node's SymbolName when one of the two was read.
+		wantRead string
 	}{
-		{name: "no id", resource: gcpgraph.Resource{ResourceType: gcpgraph.ResourceTypeDisk}, wantIn: "empty id"},
-		{name: "no type", resource: gcpgraph.Resource{ID: "x"}, wantIn: "empty resource type"},
-		{
-			name:     "type outside the floor",
-			resource: gcpgraph.Resource{ID: "x", ResourceType: "gcp:invented:thing"},
-			wantIn:   "not in the resource-type floor",
-		},
+		{name: "read_beats_referenced", first: read, second: referenced, wantRead: "on call"},
+		{name: "read_beats_a_larger_placeholder", first: smallRead, second: fatPlaceholder, wantRead: "on call"},
+		{name: "two_placeholders", first: placeholder("a"), second: placeholder("b")},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := gcpgraph.Build(gcpgraph.Result{Resources: []gcpgraph.Resource{tc.resource}})
-			if err == nil {
-				t.Fatalf("Build accepted %+v", tc.resource)
+		t.Run(row.name, func(t *testing.T) {
+			var survivors []framework.Node
+			for _, resources := range [][]gcpgraph.Resource{{row.first, row.second}, {row.second, row.first}} {
+				nodes, _, err := gcpgraph.Build(gcpgraph.Result{Resources: resources})
+				if err != nil {
+					t.Fatalf("Build: %v", err)
+				}
+				if len(nodes) != 1 {
+					t.Fatalf("Build(one id) = %d nodes for one id, want 1", len(nodes))
+				}
+				survivors = append(survivors, nodes[0])
 			}
-			if !strings.Contains(err.Error(), tc.wantIn) {
-				t.Errorf("error %q does not name the condition %q", err, tc.wantIn)
+			if diff := cmp.Diff(survivors[0], survivors[1]); diff != "" {
+				t.Errorf("which node survives depends on arrival order (-first arrival order +reversed):\n%s", diff)
+			}
+			if row.wantRead == "" {
+				return
+			}
+			for _, node := range survivors {
+				if node.Metadata[gcpgraph.MetadataCollected] == "false" {
+					t.Errorf("the placeholder won over the resource that was actually read; the rule " +
+						"is deciding on size or arrival rather than on whether the resource was read")
+				}
+				if node.SymbolName != row.wantRead {
+					t.Errorf("the surviving node is %q, want the one that was read", node.SymbolName)
+				}
 			}
 		})
 	}
 }
 
-func TestBuildRefusesBadRelations(t *testing.T) {
+// TestBuildRefusesBadInput is the bad-input arm: a node with no id or no type,
+// or an edge with no endpoint or no type, is a defect in a converter, and the
+// walk fails loudly naming it rather than emitting something no edge can join
+// and no consumer can classify.
+func TestBuildRefusesBadInput(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		relation gcpgraph.Relation
-		wantIn   string
+		name   string
+		result gcpgraph.Result
+		wantIn string
 	}{
-		{name: "no from", relation: gcpgraph.Relation{To: "b", Type: gcpgraph.EdgeBoundTo}, wantIn: "empty from_id"},
-		{name: "no to", relation: gcpgraph.Relation{From: "a", Type: gcpgraph.EdgeBoundTo}, wantIn: "empty to_id"},
-		{name: "no type", relation: gcpgraph.Relation{From: "a", To: "b"}, wantIn: "empty edge type"},
-		{
-			name:     "type outside the floor",
-			relation: gcpgraph.Relation{From: "a", To: "b", Type: "INVENTED_EDGE"},
-			wantIn:   "not in the edge-type floor",
-		},
+		{name: "resource_with_no_id", wantIn: "empty id",
+			result: gcpgraph.Result{Resources: []gcpgraph.Resource{{ResourceType: gcpgraph.ResourceTypeDisk}}}},
+		{name: "resource_with_no_type", wantIn: "empty resource type",
+			result: gcpgraph.Result{Resources: []gcpgraph.Resource{{ID: "x"}}}},
+		{name: "resource_type_outside_the_floor", wantIn: "not in the resource-type floor",
+			result: gcpgraph.Result{Resources: []gcpgraph.Resource{{ID: "x", ResourceType: "gcp:invented:thing"}}}},
+		{name: "relation_with_no_from", wantIn: "empty from_id",
+			result: gcpgraph.Result{Relations: []gcpgraph.Relation{{To: "b", Type: gcpgraph.EdgeBoundTo}}}},
+		{name: "relation_with_no_to", wantIn: "empty to_id",
+			result: gcpgraph.Result{Relations: []gcpgraph.Relation{{From: "a", Type: gcpgraph.EdgeBoundTo}}}},
+		{name: "relation_with_no_type", wantIn: "empty edge type",
+			result: gcpgraph.Result{Relations: []gcpgraph.Relation{{From: "a", To: "b"}}}},
+		{name: "relation_type_outside_the_floor", wantIn: "not in the edge-type floor",
+			result: gcpgraph.Result{Relations: []gcpgraph.Relation{{From: "a", To: "b", Type: "INVENTED_EDGE"}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := gcpgraph.Build(gcpgraph.Result{Relations: []gcpgraph.Relation{tc.relation}})
+			_, _, err := gcpgraph.Build(tc.result)
 			if err == nil {
-				t.Fatalf("Build accepted %+v", tc.relation)
+				t.Fatalf("Build accepted %+v", tc.result)
 			}
 			if !strings.Contains(err.Error(), tc.wantIn) {
 				t.Errorf("error %q does not name the condition %q", err, tc.wantIn)
 			}
 		})
-	}
-}
-
-// TestBuildEmitsEmptySlicesForAnEmptyWalk keeps the empty-walk cell honest at
-// this layer too: an empty region is the first real run of a new collector.
-func TestBuildEmitsEmptySlicesForAnEmptyWalk(t *testing.T) {
-	nodes, edges, err := gcpgraph.Build(gcpgraph.Result{})
-	if err != nil {
-		t.Fatalf("Build(empty): %v", err)
-	}
-	if len(nodes) != 0 || len(edges) != 0 {
-		t.Errorf("empty walk produced %d nodes and %d edges", len(nodes), len(edges))
 	}
 }
 

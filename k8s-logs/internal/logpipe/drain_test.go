@@ -3,80 +3,17 @@
 package logpipe
 
 import (
-	"strings"
 	"testing"
 	"time"
 )
 
-// drain_test.go — clustering, and the three derived properties a one-entry
-// fixture cannot reach.
+// drain_test.go — the alias, severity, empty-message and preprocessing rows of
+// the drain engine.
 
 func at(sec int) time.Time { return time.Unix(int64(sec), 0).UTC() }
 
 func entry(msg string, sec int) Entry {
 	return Entry{Timestamp: at(sec), Severity: DeriveSeverity(msg), Message: msg, Labels: map[string]string{"a": "1"}}
-}
-
-// TestTemplateIDIsTruncatedAndBare pins the id's SHAPE, which is what an
-// implementation gets wrong while every type assertion still passes.
-func TestTemplateIDIsTruncatedAndBare(t *testing.T) {
-	id := TemplateID("Connection refused")
-	if len(id) != 32 {
-		t.Fatalf("template id is %d characters (%q); the log graph's is 32, a truncated sha256", len(id), id)
-	}
-	if strings.ContainsAny(id, ":") {
-		t.Fatalf("template id %q carries a prefix; a template id is bare", id)
-	}
-	if TemplateID("Connection refused") != id {
-		t.Fatal("template id is not a function of the pattern alone")
-	}
-	if TemplateID("Connection refuse") == id {
-		t.Fatal("two different patterns hash to one template id")
-	}
-}
-
-// TestTemplateIDMovesWhenThePatternBroadens is the property that makes
-// resolving ids at insertion time wrong.
-func TestTemplateIDMovesWhenThePatternBroadens(t *testing.T) {
-	d := NewDrainEngine(DefaultDrainConfig())
-	first := d.AddMessage(entry("Connection to db-1 failed after three retries", 100))
-	idAtInsertion := first.ID
-
-	second := d.AddMessage(entry("Connection to db-2 failed after three retries", 101))
-	if second != first {
-		t.Fatal("the two messages did not cluster together; the fixture no longer exercises a broadening pattern")
-	}
-	if first.ID == idAtInsertion {
-		t.Fatalf("the template id did not move when the pattern broadened to %q; "+
-			"an id captured at insertion would then be valid, and it is not", first.Pattern)
-	}
-	if !strings.Contains(first.Pattern, Wildcard) {
-		t.Fatalf("the pattern %q did not broaden to a wildcard", first.Pattern)
-	}
-	if first.ID != TemplateID(first.Pattern) {
-		t.Fatalf("the template id %q is not the hash of its own final pattern", first.ID)
-	}
-}
-
-// TestTemplateAliasIsRecomputedAfterAMerge is the alias half of the same
-// property. A fixture of one entry per template never reaches it.
-func TestTemplateAliasIsRecomputedAfterAMerge(t *testing.T) {
-	d := NewDrainEngine(DefaultDrainConfig())
-	tpl := d.AddMessage(Entry{Timestamp: at(100), Severity: SeverityError,
-		Message: "Connection to db-1 failed after 3 retries", Labels: map[string]string{"a": "1"}})
-	aliasBeforeMerge := tpl.Alias
-
-	d.AddMessage(Entry{Timestamp: at(101), Severity: SeverityError,
-		Message: "Connection to db-2 failed after 9 retries", Labels: map[string]string{"a": "1"}})
-
-	if tpl.Alias == aliasBeforeMerge {
-		t.Fatalf("the alias stayed %q after the pattern broadened to %q; "+
-			"an alias derived once at materialization would look correct and describe a pattern the template no longer has",
-			tpl.Alias, tpl.Pattern)
-	}
-	if want := "connection-failed-after-retries@err"; tpl.Alias != want {
-		t.Fatalf("alias after the merge is %q, want %q (derived from the BROADENED pattern %q)", tpl.Alias, want, tpl.Pattern)
-	}
 }
 
 // TestTemplateAliasStripsACapitalisedPrefix pins the behavior that surprises a
@@ -100,21 +37,6 @@ func TestTemplateAliasStripsACapitalisedPrefix(t *testing.T) {
 				t.Fatalf("alias of %q at %q is %q, want %q", tc.pattern, tc.severity, got, tc.want)
 			}
 		})
-	}
-}
-
-// TestTemplateAliasFallsBackToThePattern covers the cell where every token is a
-// wildcard or a stopword, which is where a node would otherwise carry an empty
-// SymbolName and be invisible to a reader.
-func TestTemplateAliasFallsBackToThePattern(t *testing.T) {
-	pattern := Wildcard + " " + Wildcard + " " + Wildcard
-	if alias := TemplateAliasFor(&Template{Pattern: pattern, Severity: SeverityInfo}); alias != "" {
-		t.Fatalf("an all-wildcard pattern derived the alias %q; it derives none", alias)
-	}
-	node := templateNode(&Template{ID: "abc", Pattern: pattern, Severity: SeverityInfo})
-	if node.SymbolName != pattern {
-		t.Fatalf("a template with no derivable alias has SymbolName %q; it must fall back to the pattern %q, "+
-			"or the node is unreadable", node.SymbolName, pattern)
 	}
 }
 

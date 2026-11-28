@@ -2,7 +2,7 @@ module github.com/fulminate-io/knowledge-contrib/cloudwatch
 
 go 1.26.4
 
-toolchain go1.27.3
+toolchain go1.27.4
 
 // Dependency-purity lock: this module requires the collector framework, the
 // MCP Go SDK (transitively, through the framework) and exactly three
@@ -57,7 +57,7 @@ require (
 	go.uber.org/goleak v1.3.0 // indirect
 	golang.org/x/oauth2 v0.35.0 // indirect
 	golang.org/x/sync v0.20.0 // indirect
-	golang.org/x/sys v0.41.0 // indirect
+	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 )
 

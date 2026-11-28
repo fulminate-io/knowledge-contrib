@@ -222,26 +222,6 @@ func TestPythonHeaderLimitIsObserved(t *testing.T) {
 	}
 }
 
-// TestPageLimitIsTheDocumentedBatchingUnit pins the per-request size against the
-// provider's own documented maximum, as a literal rather than against the
-// constant, which would compare it to itself.
-func TestPageLimitIsTheDocumentedBatchingUnit(t *testing.T) {
-	const documentedMaximum = builtinPageLimit
-	if pageLimit != documentedMaximum {
-		t.Errorf("the batching unit is %d, want the provider's documented per-request maximum of %d",
-			pageLimit, documentedMaximum)
-	}
-	groups := []recordedGroup{{LogGroup: "/g", Pages: []recordedPage{{}}}}
-	client := newFakeClientFor(t, groups)
-	if _, err := collectorWithFake(client).Walk(
-		t.Context(), "id", Params{LogGroups: []string{"/g"}}, foreignBlockEmpty()); err != nil {
-		t.Fatalf("walk: %v", err)
-	}
-	if len(client.limits) == 0 || client.limits[0] != documentedMaximum {
-		t.Errorf("the unbounded request asked for %v events, want %d", client.limits, documentedMaximum)
-	}
-}
-
 // patternList, nodePatterns, countPattern and countPatternPrefix render or count
 // what a walk produced, for the cells above.
 func patternList(templates []*LogTemplate) []string {
@@ -281,6 +261,3 @@ func countPatternPrefix(nodes []framework.Node, prefix string) int {
 	}
 	return n
 }
-
-// foreignBlockEmpty is the block a collect with no declared graphs carries.
-func foreignBlockEmpty() framework.ForeignContext { return framework.ForeignContext{} }

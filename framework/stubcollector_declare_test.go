@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -53,70 +54,59 @@ func stubDescribeEnvironment(t *testing.T, bin string, env ...string) []stubDecl
 	return decl.Environment
 }
 
-// TestStubCollector_DeclareSecretIsTheDefaultEnvironment builds the stub with
-// -X main.declare=secret and asserts the environment the unflagged build
-// declares: STUB_TOKEN and each STUB_SECRETS name, all secret class.
-func TestStubCollector_DeclareSecretIsTheDefaultEnvironment(t *testing.T) {
-	bin := buildStubCollectorWith(t, "-ldflags", "-X main.declare=secret")
-	got := stubDescribeEnvironment(t, bin, "STUB_SECRETS=A_SECRET")
-	want := []stubDeclaredEnv{{Name: "STUB_TOKEN", Class: EnvClassSecret}, {Name: "A_SECRET", Class: EnvClassSecret}}
-	if len(got) != len(want) {
-		t.Fatalf("declare=secret declares %+v, want %+v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("declare=secret entry %d is %+v, want %+v", i, got[i], want[i])
-		}
-	}
-}
-
-// TestStubCollector_DeclareNoneDeclaresNoEnvironment builds the stub with
-// -X main.declare=none and asserts its describe declares no variable, even
-// with STUB_SECRETS set.
-func TestStubCollector_DeclareNoneDeclaresNoEnvironment(t *testing.T) {
-	bin := buildStubCollectorWith(t, "-ldflags", "-X main.declare=none")
-	if got := stubDescribeEnvironment(t, bin, "STUB_SECRETS=A_SECRET"); len(got) != 0 {
-		t.Errorf("declare=none declares %+v, want no environment entry", got)
-	}
-}
-
-// TestStubCollector_DeclareChromeDeclaresTheChromeUserDataDir builds the stub
-// with -X main.declare=chrome and asserts its describe declares exactly the
-// browser collectors' two entries: KNOWLEDGE_CHROME_USER_DATA_DIR (path,
-// empty-sensitive) and HOME (path).
-func TestStubCollector_DeclareChromeDeclaresTheChromeUserDataDir(t *testing.T) {
-	bin := buildStubCollectorWith(t, "-ldflags", "-X main.declare=chrome")
-	got := stubDescribeEnvironment(t, bin, "STUB_SECRETS=A_SECRET")
-	want := []stubDeclaredEnv{
-		{Name: "KNOWLEDGE_CHROME_USER_DATA_DIR", Class: EnvClassPath, EmptySensitive: true},
-		{Name: "HOME", Class: EnvClassPath},
-	}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
-		t.Errorf("declare=chrome declares %+v, want exactly %+v", got, want)
-	}
-}
-
-// TestStubCollector_DeclareUnknownValueIsRefusedAtStart builds the stub with
-// -X main.declare=bogus and asserts the binary exits non-zero before serving,
-// naming the value on stderr.
-func TestStubCollector_DeclareUnknownValueIsRefusedAtStart(t *testing.T) {
-	bin := buildStubCollectorWith(t, "-ldflags", "-X main.declare=bogus")
-	dir := t.TempDir()
-	stderrPath := filepath.Join(dir, "stderr")
-	stderr, err := os.Create(stderrPath) //nolint:gosec // a t.TempDir() path.
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(bin) //nolint:gosec // the test's own build.
-	cmd.Stdin = bytes.NewReader(nil)
-	cmd.Stdout, cmd.Stderr = stderr, stderr
-	runErr := cmd.Run()
-	_ = stderr.Close()
-	out, _ := os.ReadFile(stderrPath) //nolint:gosec // a t.TempDir() path.
-	if runErr == nil {
-		t.Fatalf("a stub built with declare=bogus exited 0; it must refuse the value at start (stderr %q)", out)
-	}
-	if !strings.Contains(string(out), `"bogus"`) {
-		t.Errorf("the refusal does not name the value \"bogus\": %q", out)
+// TestStubCollector_DeclareSelectsTheEnvironment builds the stub with each
+// declare value and asserts the environment its describe declares over stdio
+// with STUB_SECRETS=A_SECRET set. The default row uses the unflagged build, so
+// it observes the default value rather than an explicit secret: STUB_TOKEN and
+// each STUB_SECRETS name, all secret class. none declares no variable even with
+// STUB_SECRETS set; chrome declares exactly the browser collectors' two entries,
+// KNOWLEDGE_CHROME_USER_DATA_DIR (path, empty-sensitive) and HOME (path). An
+// unknown value exits non-zero before serving, naming the value on stderr.
+func TestStubCollector_DeclareSelectsTheEnvironment(t *testing.T) {
+	for _, tc := range []struct {
+		declare     string // "" builds with no flags
+		want        []stubDeclaredEnv
+		wantRefusal string
+	}{
+		{declare: "", want: []stubDeclaredEnv{{Name: "STUB_TOKEN", Class: EnvClassSecret}, {Name: "A_SECRET", Class: EnvClassSecret}}},
+		{declare: "none", want: []stubDeclaredEnv{}},
+		{declare: "chrome", want: []stubDeclaredEnv{
+			{Name: "KNOWLEDGE_CHROME_USER_DATA_DIR", Class: EnvClassPath, EmptySensitive: true},
+			{Name: "HOME", Class: EnvClassPath},
+		}},
+		{declare: "bogus", wantRefusal: `"bogus"`},
+	} {
+		t.Run("declare="+tc.declare, func(t *testing.T) {
+			var bin string
+			if tc.declare == "" {
+				bin = buildStubCollector(t)
+			} else {
+				bin = buildStubCollectorWith(t, "-ldflags", "-X main.declare="+tc.declare)
+			}
+			if tc.wantRefusal != "" {
+				stderrPath := filepath.Join(t.TempDir(), "stderr")
+				stderr, err := os.Create(stderrPath) //nolint:gosec // a t.TempDir() path.
+				if err != nil {
+					t.Fatal(err)
+				}
+				cmd := exec.Command(bin) //nolint:gosec // the test's own build.
+				cmd.Stdin = bytes.NewReader(nil)
+				cmd.Stdout, cmd.Stderr = stderr, stderr
+				runErr := cmd.Run()
+				_ = stderr.Close()
+				out, _ := os.ReadFile(stderrPath) //nolint:gosec // a t.TempDir() path.
+				if runErr == nil {
+					t.Fatalf("a stub built with declare=%s exited 0; it must refuse the value at start (stderr %q)", tc.declare, out)
+				}
+				if !strings.Contains(string(out), tc.wantRefusal) {
+					t.Errorf("the refusal does not name the value %s: %q", tc.wantRefusal, out)
+				}
+				return
+			}
+			got := stubDescribeEnvironment(t, bin, "STUB_SECRETS=A_SECRET")
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("declare=%q declares %+v, want exactly %+v", tc.declare, got, tc.want)
+			}
+		})
 	}
 }

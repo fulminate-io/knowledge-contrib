@@ -101,13 +101,11 @@ impl SampleCollector {
         );
         Declaration {
             behavior: Behavior {
-                // A directory graph is worth a summary and a vector, and it
-                // syncs; the fields named are the ones this walk actually fills.
-                summarizable: true,
+                // A directory graph is worth a vector, and it syncs; the fields
+                // named are the ones this walk actually fills.
                 embeddable: true,
                 syncable: true,
                 embed_fields: vec!["summary".to_string()],
-                summarize_fields: vec!["summary".to_string(), "file_path".to_string()],
                 bm25_fields: vec!["symbol_name".to_string(), "file_path".to_string()],
             },
             walks_the_whole_source: true,

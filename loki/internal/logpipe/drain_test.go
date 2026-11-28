@@ -27,11 +27,12 @@ func TestTemplateIDIsTheDocumentedPreimage(t *testing.T) {
 	const pattern = "disk pressure detected"
 	sum := sha256.Sum256([]byte(pattern))
 	want := fmt.Sprintf("%x", sum[:16])
-	if got := TemplateID(pattern); got != want {
-		t.Fatalf("TemplateID(%q) = %q, want %q", pattern, got, want)
+	got := TemplateID(pattern)
+	if len(got) != 32 {
+		t.Fatalf("TemplateID(%q) = %q is %d hex characters, want 32 (16 bytes)", pattern, got, len(got))
 	}
-	if len(want) != 32 {
-		t.Fatalf("the id is %d hex characters, want 32 (16 bytes)", len(want))
+	if got != want {
+		t.Fatalf("TemplateID(%q) = %q, want %q", pattern, got, want)
 	}
 }
 
@@ -46,18 +47,31 @@ func TestDrainClustersMessagesByShape(t *testing.T) {
 		}
 	})
 
-	t.Run("two entries of the same shape merge", func(t *testing.T) {
-		d := NewDrainEngine(DefaultDrainConfig())
-		a := d.AddMessage(msg("service checkout started ok", 0))
-		b := d.AddMessage(msg("service checkout started fine", time.Second))
-		if a != b {
-			t.Fatal("two messages of one shape produced two clusters")
-		}
-		if want := "service checkout started <*>"; a.Pattern != want {
-			t.Fatalf("merged pattern = %q, want %q", a.Pattern, want)
-		}
-		if a.Count != 2 {
-			t.Fatalf("count = %d, want 2", a.Count)
+	// A cluster's pattern is the product of the merges it has seen so far, so
+	// arrival order could change it. The two orders converge on one literal
+	// pattern and one id here, and both are asserted, so a change that broke
+	// the convergence is visible.
+	t.Run("same-shape-merges-in-either-arrival-order", func(t *testing.T) {
+		const want = "service checkout started <*>"
+		for _, order := range [][2]string{
+			{"service checkout started ok", "service checkout started fine"},
+			{"service checkout started fine", "service checkout started ok"},
+		} {
+			d := NewDrainEngine(DefaultDrainConfig())
+			a := d.AddMessage(msg(order[0], 0))
+			b := d.AddMessage(msg(order[1], time.Second))
+			if a != b || len(d.Templates()) != 1 {
+				t.Fatalf("%q then %q produced %d clusters, want 1", order[0], order[1], len(d.Templates()))
+			}
+			if a.Pattern != want {
+				t.Fatalf("%q then %q merged to pattern %q, want %q", order[0], order[1], a.Pattern, want)
+			}
+			if a.ID != TemplateID(want) {
+				t.Fatalf("%q then %q merged to id %q, want the id of %q", order[0], order[1], a.ID, want)
+			}
+			if a.Count != 2 {
+				t.Fatalf("count = %d, want 2", a.Count)
+			}
 		}
 	})
 
@@ -142,33 +156,6 @@ func TestTemplateIDMovesWhenTheClusterBroadens(t *testing.T) {
 	}
 	if want := TemplateID("service checkout started <*>"); tpl.ID != want {
 		t.Fatalf("the id after the merge = %q, want the id of the broadened pattern %q", tpl.ID, want)
-	}
-}
-
-// TestArrivalOrderIsAssertedNotAssumed. The same message set in a different
-// order can produce a different template set, because a cluster's pattern is
-// the product of the merges it has seen so far. This test states what the
-// engine actually does rather than assuming order-independence: the two orders
-// converge on the same PATTERN here, and the assertion is that they do, so a
-// change that broke it is visible.
-func TestArrivalOrderIsAssertedNotAssumed(t *testing.T) {
-	forward := NewDrainEngine(DefaultDrainConfig())
-	forward.AddMessage(msg("service checkout started ok", 0))
-	forward.AddMessage(msg("service checkout started fine", time.Second))
-
-	backward := NewDrainEngine(DefaultDrainConfig())
-	backward.AddMessage(msg("service checkout started fine", 0))
-	backward.AddMessage(msg("service checkout started ok", time.Second))
-
-	f, b := forward.Templates(), backward.Templates()
-	if len(f) != 1 || len(b) != 1 {
-		t.Fatalf("templates: forward=%d backward=%d, want 1 each", len(f), len(b))
-	}
-	if f[0].Pattern != b[0].Pattern {
-		t.Fatalf("the two arrival orders produced patterns %q and %q", f[0].Pattern, b[0].Pattern)
-	}
-	if f[0].ID != b[0].ID {
-		t.Fatalf("the two arrival orders produced ids %q and %q", f[0].ID, b[0].ID)
 	}
 }
 

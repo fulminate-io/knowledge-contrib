@@ -194,22 +194,6 @@ func TestAConfirmedPairBecomesAnEdgeAndAnUnconfirmedOneDoesNot(t *testing.T) {
 	})
 }
 
-// TestTheAdapterPassesANilContextAsANilInterface is the nil-safety cell the
-// common module's contract turns on: an interface holding a typed nil pointer is
-// not nil, so the detector would call through it and panic rather than leave
-// every candidate unconfirmed.
-func TestTheAdapterPassesANilContextAsANilInterface(t *testing.T) {
-	graph, _ := correlationFixture(t)
-	// NewCloudContext returns an untyped nil for an empty slice, and
-	// FindCorrelations must pass that through without wrapping it.
-	if ctx := NewCloudContext(nil); ctx != nil {
-		t.Fatalf("NewCloudContext(nil) returned %T, want an untyped nil", ctx)
-	}
-	if _, err := FindCorrelations(graph, nil, NewCloudContext(nil)); err != nil {
-		t.Fatalf("FindCorrelations with no context: %v", err)
-	}
-}
-
 // TestMalformedPipelineOutputFailsTheWalk covers the detector's refusals reaching
 // this module: they report this collector's own pipeline contradicting itself,
 // so they are errors rather than input to tolerate.

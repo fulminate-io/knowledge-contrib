@@ -9,12 +9,15 @@ Row 12a: the dependency list is EMPTY, and the version floor and the CI pin agre
          and echoing it is always true, which is why both halves are read from
          their own file here.
 Row 22:  the suite runs from a `cd` into this directory with ONE command and no
-         install step.
+         install step, and the README documents that invocation.
 Row 24:  the CI leg exists, is hosted, is gated on the collectors filter, pins the
          interpreter, and is named by no required-check list.
 
-THE WORKFLOW ROWS SKIP BY NAME outside this repository, where there is no
-workflow to read.
+These rows read the port's packaging file, its tree, its manifest and its README,
+and this repository's workflow. They run under the manifest's `policing` command, `python3 -m
+unittest discover -p 'policing_*.py'`, and not under its `test` command, whose
+discovery reads test*.py only. THE WORKFLOW ROWS SKIP BY NAME outside this
+repository, where there is no workflow to read.
 """
 
 import ast as pyast
@@ -25,7 +28,7 @@ import unittest
 from . import support
 
 _PYPROJECT = os.path.join(support.PORT_ROOT, "pyproject.toml")
-_JOB_NAME = "framework-python-tests"
+_JOB_NAME = "collector-ports"
 # The paths filter this port's CI leg is gated on. It is DERIVED the way the
 # workflow derives it — `collectors-` followed by the subject's path under
 # cmd/collectors — so this constant cannot drift from the filter name.
@@ -147,10 +150,10 @@ class PackagingFileTest(unittest.TestCase):
 
 class SuiteInvocationTest(unittest.TestCase):
     def test_row22_the_manifest_test_command_is_the_bare_interpreter_invocation(self):
-        """The manifest's own reader is test_manifest.py's, so this row reads the
+        """The manifest's own reader is policing_manifest.py's, so this row reads the
         file through the parser the format's rows are asserted with rather than
         through a second one that could disagree about it."""
-        from .test_manifest import manifest_map
+        from .policing_manifest import manifest_map
 
         command = manifest_map()["test"]
         self.assertEqual(command, "python3 -m unittest discover")
@@ -193,6 +196,12 @@ class CILegTest(unittest.TestCase):
         block = _job_block(workflow, _JOB_NAME)
         self.assertIn("needs: changes", block)
         self.assertIn("needs.changes.outputs.%s == 'true'" % _FILTER_NAME, block)
+        self.assertRegex(
+            block,
+            r"- cell: %s\n\s+changed: %s\n" % (re.escape(os.path.basename(support.PORT_ROOT)), re.escape(_FILTER_NAME)),
+            "this port's suite cell must read this port's own filter",
+        )
+        self.assertIn('changed="${{ needs.changes.outputs[matrix.changed] }}"', block)
         self.assertNotIn(
             "needs.changes.outputs.collectors == 'true'",
             block,

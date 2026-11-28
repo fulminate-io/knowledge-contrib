@@ -10,112 +10,64 @@ import (
 // alias_template_test.go — the TEMPLATE alias deriver, which is a second,
 // wholly different deriver from the stream one.
 //
-// The case cell at the foot is the one that proves they are different: this
-// deriver lowercases every token where the stream deriver preserves case, so a
-// module that reused the stream rules here emits a wrong SymbolName and a wrong
-// alias on every template node, on a graph that validates.
+// This deriver lowercases every token where the stream deriver preserves case,
+// so a module that reused the stream rules here emits a wrong SymbolName and a
+// wrong alias on every template node, on a graph that validates. The mixed-case
+// rows below pin the lowercasing; the stream table's case row pins the other
+// side.
 
-func TestTemplateAliasDerivesFromPatternAndSeverity(t *testing.T) {
+// TestTemplateAliasDerivation holds every case of the template deriver. The
+// reason-prefix rows pair the strip with its near misses: the heuristic is
+// deliberately narrow, and a prefix wrongly stripped renames a template
+// silently. The severity rows cover all six canonical severities, the empty one
+// that yields NO '@' at all, and a non-canonical one that yields its own
+// lowercased self. The derives-nothing rows are the arm the node builder's
+// raw-pattern fallback exists for.
+func TestTemplateAliasDerivation(t *testing.T) {
+	tpl := func(pattern, severity string) *Template { return &Template{Pattern: pattern, Severity: severity} }
 	cases := []struct {
-		name     string
-		pattern  string
-		severity string
-		want     string
+		name string
+		in   *Template
+		want string
 	}{
-		{name: "wildcards become word breaks", pattern: "Node <*> is not ready", severity: SeverityWarn, want: "node-not-ready@warn"},
-		{name: "a reason prefix is stripped", pattern: "NodeNotReady: Node is not ready", severity: SeverityError, want: "node-not-ready@err"},
-		{name: "more than five tokens is cut at five", pattern: "one two three four five six seven", severity: SeverityDebug, want: "one-two-three-four-five@debug"},
-		{name: "stopwords are dropped", pattern: "the disk is out of space and on fire", severity: SeverityInfo, want: "disk-out-space-fire@info"},
-		{name: "digits survive as tokens", pattern: "worker 7 restarted", severity: SeverityInfo, want: "worker-7-restarted@info"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := TemplateAliasFor(&Template{Pattern: tc.pattern, Severity: tc.severity})
-			if got != tc.want {
-				t.Fatalf("TemplateAliasFor(%q, %s) = %q, want %q", tc.pattern, tc.severity, got, tc.want)
-			}
-		})
-	}
-}
+		{name: "wildcards become word breaks", in: tpl("Node <*> is not ready", SeverityWarn), want: "node-not-ready@warn"},
+		{name: "a reason prefix is stripped", in: tpl("NodeNotReady: Node is not ready", SeverityError), want: "node-not-ready@err"},
+		{name: "more than five tokens is cut at five", in: tpl("one two three four five six seven", SeverityDebug), want: "one-two-three-four-five@debug"},
+		{name: "stopwords are dropped", in: tpl("the disk is out of space and on fire", SeverityInfo), want: "disk-out-space-fire@info"},
+		{name: "digits survive as tokens", in: tpl("worker 7 restarted", SeverityInfo), want: "worker-7-restarted@info"},
 
-// TestReasonPrefixIsStrippedOnlyWhenItIsOne pairs the strip with its near miss.
-// The heuristic is deliberately narrow, and a prefix wrongly stripped renames a
-// template silently.
-func TestReasonPrefixIsStrippedOnlyWhenItIsOne(t *testing.T) {
-	cases := []struct {
-		name    string
-		pattern string
-		want    string
-	}{
-		{name: "single uppercase all-letter token is stripped", pattern: "NodeNotReady: disk failed", want: "disk-failed"},
-		{name: "lowercase prefix is kept", pattern: "nodeNotReady: disk failed", want: "nodenotready-disk-failed"},
-		{name: "a prefix with a digit is kept", pattern: "Node2Ready: disk failed", want: "node2ready-disk-failed"},
+		{name: "single uppercase all-letter prefix is stripped", in: tpl("NodeNotReady: disk failed", ""), want: "disk-failed"},
+		{name: "lowercase prefix is kept", in: tpl("nodeNotReady: disk failed", ""), want: "nodenotready-disk-failed"},
+		{name: "a prefix with a digit is kept", in: tpl("Node2Ready: disk failed", ""), want: "node2ready-disk-failed"},
 		// Kept, so all five of its tokens survive the cap: node, not, ready,
 		// disk, failed. "not" is not in the twelve-word stopword set.
-		{name: "a multi-word prefix is kept", pattern: "Node Not Ready: disk failed", want: "node-not-ready-disk-failed"},
-		{name: "a one-character prefix is kept", pattern: "N: disk failed", want: "n-disk-failed"},
-		{name: "a colon with no space is not a prefix", pattern: "NodeNotReady:disk failed", want: "nodenotready-disk-failed"},
+		{name: "a multi-word prefix is kept", in: tpl("Node Not Ready: disk failed", ""), want: "node-not-ready-disk-failed"},
+		{name: "a one-character prefix is kept", in: tpl("N: disk failed", ""), want: "n-disk-failed"},
+		{name: "a colon with no space is not a prefix", in: tpl("NodeNotReady:disk failed", ""), want: "nodenotready-disk-failed"},
+
+		{name: "severity " + SeverityCritical, in: tpl("disk full", SeverityCritical), want: "disk-full@crit"},
+		{name: "severity " + SeverityError, in: tpl("disk full", SeverityError), want: "disk-full@err"},
+		{name: "severity " + SeverityWarn, in: tpl("disk full", SeverityWarn), want: "disk-full@warn"},
+		{name: "severity " + SeverityInfo, in: tpl("disk full", SeverityInfo), want: "disk-full@info"},
+		{name: "severity " + SeverityDebug, in: tpl("disk full", SeverityDebug), want: "disk-full@debug"},
+		{name: "severity " + SeverityTrace, in: tpl("disk full", SeverityTrace), want: "disk-full@trace"},
+		{name: "empty severity", in: tpl("disk full", ""), want: "disk-full"},
+		{name: "non-canonical severity", in: tpl("disk full", "NOTICE_FROM_SOMEWHERE"), want: "disk-full@notice_from_somewhere"},
+
+		{name: "nothing from an empty pattern", in: tpl("", SeverityInfo), want: ""},
+		{name: "nothing from a wildcard", in: tpl("<*>", SeverityInfo), want: ""},
+		{name: "nothing from two wildcards", in: tpl("<*> <*>", SeverityInfo), want: ""},
+		{name: "nothing from stopwords", in: tpl("the of on for to in is and or with", SeverityInfo), want: ""},
+		{name: "nothing from punctuation", in: tpl("!!! ???", SeverityInfo), want: ""},
+		{name: "nothing from a nil template", in: nil, want: ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := TemplateAliasFor(&Template{Pattern: tc.pattern})
-			if got != tc.want {
-				t.Fatalf("TemplateAliasFor(%q) = %q, want %q", tc.pattern, got, tc.want)
+			if got := TemplateAliasFor(tc.in); got != tc.want {
+				t.Fatalf("TemplateAliasFor(%+v) = %q, want %q; an empty want is what makes the node builder fall "+
+					"back to the raw pattern", tc.in, got, tc.want)
 			}
 		})
-	}
-}
-
-// TestTemplateAliasSeveritySuffix covers all six canonical severities, the
-// empty one that yields NO '@' at all, and a non-canonical one that yields its
-// own lowercased self.
-func TestTemplateAliasSeveritySuffix(t *testing.T) {
-	cases := []struct{ severity, want string }{
-		{SeverityCritical, "disk-full@crit"},
-		{SeverityError, "disk-full@err"},
-		{SeverityWarn, "disk-full@warn"},
-		{SeverityInfo, "disk-full@info"},
-		{SeverityDebug, "disk-full@debug"},
-		{SeverityTrace, "disk-full@trace"},
-		{"", "disk-full"},
-		{"NOTICE_FROM_SOMEWHERE", "disk-full@notice_from_somewhere"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.severity, func(t *testing.T) {
-			got := TemplateAliasFor(&Template{Pattern: "disk full", Severity: tc.severity})
-			if got != tc.want {
-				t.Fatalf("TemplateAliasFor(severity=%q) = %q, want %q", tc.severity, got, tc.want)
-			}
-		})
-	}
-}
-
-// TestTemplateAliasDerivesNothingFromNothing covers the arm the node builder's
-// raw-pattern fallback exists for.
-func TestTemplateAliasDerivesNothingFromNothing(t *testing.T) {
-	for _, pattern := range []string{"", "<*>", "<*> <*>", "the of on for to in is and or with", "!!! ???"} {
-		if got := TemplateAliasFor(&Template{Pattern: pattern, Severity: SeverityInfo}); got != "" {
-			t.Fatalf("TemplateAliasFor(%q) = %q, want the empty string so the node builder falls back to the raw pattern", pattern, got)
-		}
-	}
-	if got := TemplateAliasFor(nil); got != "" {
-		t.Fatalf("TemplateAliasFor(nil) = %q, want the empty string", got)
-	}
-}
-
-// TestTemplateAliasLowercasesWhereTheStreamAliasPreservesCase is the cell that
-// distinguishes the two derivers. Both are handed the same word.
-func TestTemplateAliasLowercasesWhereTheStreamAliasPreservesCase(t *testing.T) {
-	template := TemplateAliasFor(&Template{Pattern: "OOMKilled container", Severity: SeverityError})
-	if want := "oomkilled-container@err"; template != want {
-		t.Fatalf("the template deriver = %q, want %q; it lowercases every token", template, want)
-	}
-	stream := AliasFor(&Stream{Labels: map[string]string{"reason": "OOMKilled"}})
-	if want := "OOMKilled"; stream != want {
-		t.Fatalf("the stream deriver = %q, want %q; it preserves case", stream, want)
-	}
-	if template == stream {
-		t.Fatal("the two derivers produced the same string for the same word; they are supposed to disagree about case")
 	}
 }
 

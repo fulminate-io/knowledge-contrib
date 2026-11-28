@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/fulminate-io/knowledge-contrib/framework"
@@ -212,9 +213,7 @@ func buildNode(i int, res Resource) (framework.Node, error) {
 	}
 
 	meta := make(map[string]string, len(res.Metadata)+2)
-	for k, v := range res.Metadata {
-		meta[k] = v
-	}
+	maps.Copy(meta, res.Metadata)
 	// resource_type is written LAST of the two so a converter cannot shadow the
 	// classification a consumer queries on with a metadata key of the same name.
 	if res.Region != "" {

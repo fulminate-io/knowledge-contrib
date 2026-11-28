@@ -89,7 +89,7 @@ class _Walker(Collector):
         return {"type": "object"}
 
     def describe(self):
-        return Declaration(behavior=BehaviorDefaults(summarizable=False, embeddable=False, syncable=True), node_types=[], edge_types=[])
+        return Declaration(behavior=BehaviorDefaults(embeddable=False, syncable=True), node_types=[], edge_types=[])
 
     def walk(self, collect_id, params, foreign):
         self.blocks.append(foreign)

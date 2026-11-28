@@ -89,6 +89,9 @@ MODE_NO_DESCRIBE = "no-describe"
 MODE_BAD_DESCRIBE_SCHEMA = "bad-describe-schema"
 MODE_BAD_DECLARATION = "bad-declaration"
 MODE_DESCRIBE_ERROR = "describe-error"
+# A collector built before 0.12.0: its describe schema and declaration carry
+# behavior.summarizable, and its declaration an override's summarize_fields.
+MODE_RETIRED_BEHAVIOR_KEY = "retired-behavior-key"
 
 MODES = (
     MODE_CONFORMING,
@@ -111,6 +114,7 @@ MODES = (
     MODE_BAD_DESCRIBE_SCHEMA,
     MODE_BAD_DECLARATION,
     MODE_DESCRIBE_ERROR,
+    MODE_RETIRED_BEHAVIOR_KEY,
 )
 
 # The literal a refused collect carries, transcribed from the client stub.
@@ -312,6 +316,11 @@ def stub_describe_schema(mode):
     if mode == MODE_BAD_DESCRIBE_SCHEMA:
         document["required"] = ["behavior", "edge_types", "environment"]
         document["properties"].pop("node_types", None)
+    if mode == MODE_RETIRED_BEHAVIOR_KEY:
+        behavior = document["properties"]["behavior"]
+        behavior["properties"]["summarizable"] = {"type": "boolean"}
+        if "summarizable" not in behavior["required"]:
+            behavior["required"].append("summarizable")
     return document
 
 
@@ -320,7 +329,6 @@ def stub_declaration_document():
     returns."""
     return {
         "behavior": {
-            "summarizable": True,
             "embeddable": False,
             "syncable": True,
             "embed_fields": ["summary"],
@@ -348,6 +356,9 @@ def stub_describe_handler(mode):
         document = stub_declaration_document()
         if mode == MODE_BAD_DECLARATION:
             document.pop("behavior")
+        if mode == MODE_RETIRED_BEHAVIOR_KEY:
+            document["behavior"]["summarizable"] = True
+            document["node_type_overrides"] = {"epic": {"summarize_fields": ["content"]}}
         return {"content": [], "structuredContent": document}
 
     return handle

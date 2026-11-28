@@ -3,7 +3,6 @@
 package collect_test
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
@@ -23,14 +22,42 @@ import (
 // been paid for.
 //
 // EVERY ASSERTION BELOW IS BY LITERAL ID ON BOTH ENDS, on the same terms as the
-// BELONGS_TO fan-in row: a test that built its expectation from the id helpers
-// would agree with them however wrong both were.
+// literal-edge table in parity_test.go, which holds the three person edge classes:
+// a test that built its expectation from the id helpers would agree with them
+// however wrong both were.
 
 // TestEveryUserBearingFieldMintsItsUserNode is R1: each of the four fields that
 // names a person produces a node keyed on the login, carrying the numeric id, the
-// User/Bot kind and the provider URL.
+// User/Bot kind and the provider URL, and exactly those four detail fields.
+//
+// THE ALLOWLIST IS THE EXACT CONTENT plus the count of user nodes: the exact
+// detail document fixes each user's detail keys, and the count of three keeps any
+// other user node from carrying a field outside them. The metadata keys are an
+// allowlist written out rather than derived from the detail struct, since a field
+// added to that struct would otherwise join it silently, and the field most likely
+// to be added to a user is the one requirement 5 forbids.
 func TestEveryUserBearingFieldMintsItsUserNode(t *testing.T) {
 	nodes := builtNodesByID(t)
+
+	users := 0
+	for id, node := range nodes {
+		if node.Metadata["resource_type"] != ghgraph.ResourceTypeUser {
+			continue
+		}
+		users++
+		for key := range node.Metadata {
+			switch key {
+			case "org", "resource_type", "provider":
+			default:
+				t.Errorf("the user node %q carries the metadata key %q, which is outside the "+
+					"allowlist", id, key)
+			}
+		}
+	}
+	if users != 3 {
+		t.Errorf("the walk emitted %d user nodes, want 3 — the run's actor, its triggering actor "+
+			"and the deployment's creator, with the actor and the reviewer being one person", users)
+	}
 
 	for _, want := range []struct {
 		what   string
@@ -79,77 +106,6 @@ func TestEveryUserBearingFieldMintsItsUserNode(t *testing.T) {
 		t.Error("the team reviewer node is gone")
 	} else if node.Content != `{"kind":"Team","name":"platform"}` {
 		t.Errorf("the team node's detail changed: %s", node.Content)
-	}
-}
-
-// TestEachUserBearingFieldCarriesItsOwnEdgeClass is R2: three fields, three
-// classes, each resolving at both ends.
-//
-// WHY THE CLASSES ARE ASSERTED SEPARATELY. A single class for all three would
-// satisfy any row that only asked whether a run reaches a person, and would then
-// make a re-run — the one case where a run's two actors differ — unreadable in the
-// graph. Naming the pairs pins which field produced which edge.
-func TestEachUserBearingFieldCarriesItsOwnEdgeClass(t *testing.T) {
-	got := walkTheFixtureOrganization(t)
-	nodes := resourceIDs(got)
-
-	for _, want := range []struct {
-		what, from, to, edgeType string
-	}{
-		{
-			what:     "the run's actor",
-			from:     "github:acme/WorkflowRun/acme/api/100",
-			to:       "github:acme/User/ada",
-			edgeType: ghgraph.EdgeAttributedTo,
-		},
-		{
-			what:     "the run's triggering actor",
-			from:     "github:acme/WorkflowRun/acme/api/100",
-			to:       "github:acme/User/dependabot[bot]",
-			edgeType: ghgraph.EdgeInitiatedBy,
-		},
-		{
-			what:     "the deployment's creator",
-			from:     "github:acme/Deployment/acme/api/500",
-			to:       "github:acme/User/grace",
-			edgeType: ghgraph.EdgeCreatedBy,
-		},
-	} {
-		if !hasRelation(got, want.from, want.to, want.edgeType) {
-			t.Errorf("%s: no %s edge from %q to %q", want.what, want.edgeType, want.from, want.to)
-		}
-		// BOTH ENDPOINTS RESOLVE, which is the observable this whole class exists
-		// for: the source provider emitted approval edges naming nodes it never
-		// created, and a person edge naming nothing would be the same failure.
-		if _, ok := nodes[want.from]; !ok {
-			t.Errorf("%s: the source node %q is not in the same result", want.what, want.from)
-		}
-		if _, ok := nodes[want.to]; !ok {
-			t.Errorf("%s: the target node %q is not in the same result", want.what, want.to)
-		}
-	}
-
-	// AND NO CLASS REACHES BEYOND ITS OWN FIELD. Each is counted over the whole
-	// walk, so a class emitted from a second site nobody meant to add is a red
-	// rather than a silent addition.
-	for _, want := range []struct {
-		edgeType string
-		count    int
-	}{
-		{ghgraph.EdgeAttributedTo, 1},
-		{ghgraph.EdgeInitiatedBy, 1},
-		{ghgraph.EdgeCreatedBy, 1},
-	} {
-		emitted := 0
-		for _, rel := range got.Relations {
-			if rel.Type == want.edgeType {
-				emitted++
-			}
-		}
-		if emitted != want.count {
-			t.Errorf("the walk emitted %d %s edges, want %d — this fixture names one person per "+
-				"field and the second run names nobody", emitted, want.edgeType, want.count)
-		}
 	}
 }
 
@@ -319,49 +275,6 @@ func withPlantedDetail(nodes []framework.Node, detail string) []framework.Node {
 	planted := nodes[0]
 	planted.Content = detail
 	return append([]framework.Node{planted}, nodes...)
-}
-
-// TestAUserNodeCarriesExactlyItsFourDetailFieldsAndItsOneMetadataKey is the
-// allowlist, named field by field.
-//
-// THE LIST IS WRITTEN OUT rather than derived from the detail struct: a field
-// added to that struct would otherwise join the allowlist silently, which is
-// exactly the change this row exists to catch — and the field most likely to be
-// added to a user is the one requirement 5 forbids.
-func TestAUserNodeCarriesExactlyItsFourDetailFieldsAndItsOneMetadataKey(t *testing.T) {
-	checked := 0
-	for id, node := range builtNodesByID(t) {
-		if node.Metadata["resource_type"] != ghgraph.ResourceTypeUser {
-			continue
-		}
-		checked++
-
-		var detail map[string]any
-		if err := json.Unmarshal([]byte(node.Content), &detail); err != nil {
-			t.Fatalf("decoding the detail of %q: %v", id, err)
-		}
-		for key := range detail {
-			switch key {
-			case "kind", "name", "id", "html_url":
-			default:
-				t.Errorf("the user node %q carries the detail field %q, which is outside the "+
-					"allowlist of kind, name, id and html_url", id, key)
-			}
-		}
-		for key := range node.Metadata {
-			switch key {
-			case "org", "resource_type", "provider":
-			default:
-				t.Errorf("the user node %q carries the metadata key %q, which is outside the "+
-					"allowlist", id, key)
-			}
-		}
-	}
-	if checked != 3 {
-		t.Errorf("the walk emitted %d user nodes, want 3 — the run's actor, its triggering actor "+
-			"and the deployment's creator, with the actor and the reviewer being one person",
-			checked)
-	}
 }
 
 // TestAnObjectThatNamesNoPersonMintsNothing is the empty arm, on every one of the

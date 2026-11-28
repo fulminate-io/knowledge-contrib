@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build policing
+
 package framework
 
 import (
@@ -33,9 +35,6 @@ import (
 //     that goes stale reds here instead of misleading a reader;
 //   - the retired-claim and disclosure classes are asserted absent;
 //   - the worked config entry is decoded and its command asserted absolute.
-//
-// The one gate that is EXPECTED RED at the tree this file lands on is the
-// declaration pin at the bottom, and its own comment says why.
 
 // readmeFloor is the byte floor that separates "the file is not there" from
 // "the file does not say it". Every claim assertion below rests on it: without
@@ -185,62 +184,25 @@ func TestREADMEStatesTheContractTheClientEnforces(t *testing.T) {
 	// THE REQUIRED PROPERTY NAMES ARE READ OUT OF THE CONTRACT DOCUMENTS, not
 	// typed here: this is what makes the assertion a comparison against the
 	// contract rather than against a second copy of it that can drift with it.
+	// Each is matched backticked, as the section writes a property name: a bare
+	// "id" or "type" is a substring of from_id, provider and valid.
 	for _, name := range requiredNames(t, decode(t, InputContractJSON())) {
-		if !strings.Contains(contract, name) {
-			t.Errorf("the contract section never names the input contract's required property %q", name)
+		if !strings.Contains(contract, "`"+name+"`") {
+			t.Errorf("the contract section never names the input contract's required property `%s`", name)
 		}
 	}
 	for _, name := range requiredNames(t, decode(t, OutputContractJSON())) {
-		if !strings.Contains(contract, name) {
-			t.Errorf("the contract section never names the output contract's required property %q", name)
+		if !strings.Contains(contract, "`"+name+"`") {
+			t.Errorf("the contract section never names the output contract's required property `%s`", name)
 		}
 	}
 	for _, itemProperty := range []string{"nodes", "edges"} {
 		for _, name := range requiredItemNames(t, decode(t, OutputContractJSON()), itemProperty) {
-			if !strings.Contains(contract, name) {
-				t.Errorf("the contract section never names %q, which the output contract requires on every %s item",
+			if !strings.Contains(contract, "`"+name+"`") {
+				t.Errorf("the contract section never names `%s`, which the output contract requires on every %s item",
 					name, itemProperty)
 			}
 		}
-	}
-}
-
-// TestREADMEDeclarationSectionStatesTheRequiredTool reads the declaration
-// section on EVERY run, which is what keeps it from being an unobserved page
-// while the live pin beside it waits for the tool to exist.
-//
-// THE CLAIMS ARE THE ONES A PORT AUTHOR AND AN OPERATOR ARE WRONG WITHOUT: that
-// the tool is required rather than optional and its absence is a refusal, that
-// the declaration carries environment NAMES and CLASSES and never a value, and
-// that summarize and embed stay operator flags whatever the collector suggests.
-// The last one is the paragraph most likely to be softened into "the collector
-// declares what it wants", which would be a document that is wrong about money.
-func TestREADMEDeclarationSectionStatesTheRequiredTool(t *testing.T) {
-	section := readmeSection(t, readmeDoc(t), "## Declaring what your collector is")
-
-	if err := checkClaims(section, []claim{
-		{"required", "the tool is required rather than optional; that is the fact a port author most needs"},
-		{"refused", "a collector that does not serve it, or serves a bad declaration, is refused by name " +
-			"and nothing is written"},
-		{"secret", "one of the three environment classes the declaration carries"},
-		{"path", "the second class"},
-		{"selector", "the third class"},
-		{"vocabular", "the node and edge type vocabularies, which the server refuses a collect outside of"},
-		{"operator flags", "summarize and embed do not come from the declaration"},
-		{"default OFF", "and both default off, which is the spend ruling this paragraph carries"},
-		{"never applied", "the collector's suggestion is printed and not acted on"},
-	}); err != nil {
-		t.Error(err)
-	}
-
-	// The environment half of the credential rule, asserted as a claim rather
-	// than left to the absence gate: a section that documented declaring a
-	// secret's VALUE would be caught by nothing else, because no real value
-	// would appear in it.
-	if err := checkClaims(section, []claim{
-		{"names and never their values", "the declaration carries environment names, not values"},
-	}); err != nil {
-		t.Error(err)
 	}
 }
 

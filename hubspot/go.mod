@@ -2,7 +2,7 @@ module github.com/fulminate-io/knowledge-contrib/hubspot
 
 go 1.26.4
 
-toolchain go1.27.3
+toolchain go1.27.4
 
 require (
 	github.com/fulminate-io/knowledge-contrib/framework v0.0.0
@@ -17,7 +17,7 @@ require (
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	golang.org/x/oauth2 v0.35.0 // indirect
 	golang.org/x/sync v0.20.0 // indirect
-	golang.org/x/sys v0.41.0 // indirect
+	golang.org/x/sys v0.49.0 // indirect
 )
 
 replace github.com/fulminate-io/knowledge-contrib/framework => ../framework

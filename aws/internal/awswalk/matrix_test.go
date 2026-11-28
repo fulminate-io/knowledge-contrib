@@ -40,13 +40,21 @@ func TestMatrix_ResourcesMissingEveryOptionalFieldDoNotPanic(t *testing.T) {
 	if len(res.Nodes) == 0 {
 		t.Fatal("the minimal fixture emitted no nodes, so this test would pass on a walk that did nothing")
 	}
-	// EVERY NODE IS STILL WELL-FORMED. A walk that survived the nil fields by
-	// emitting a node with no id would produce entries the sink drops silently and
-	// a graph missing resources the account has.
-	for _, n := range res.Nodes {
-		if n.ID == "" {
-			t.Errorf("a node was emitted with an empty id from a minimal response")
+	// EVERY RESOURCE THE FIXTURE SERVES IS STILL A NODE. A walk that survived the
+	// nil fields by building a node with no id hands it to a sink that drops it
+	// silently, so a lost resource shows only as a missing node of its type. The
+	// EKS and DynamoDB describes answer no cluster and no table, so those two
+	// services serve nothing to convert.
+	for _, rt := range []string{
+		ResourceTypeVPC, ResourceTypeSubnet, ResourceTypeSecurityGroup, ResourceTypeNetworkACL,
+		ResourceTypeVPCPeeringConnection, ResourceTypeEC2Instance, ResourceTypeEBSVolume, ResourceTypeIAMRole,
+		ResourceTypeLambda, ResourceTypeS3Bucket, ResourceTypeCloudTrailTrail,
+	} {
+		if got := len(nodesOfType(res, rt)); got != 1 {
+			t.Errorf("the minimal fixture serves one %s and the walk emitted %d", rt, got)
 		}
+	}
+	for _, n := range res.Nodes {
 		if n.Metadata[MetaResourceType] == "" {
 			t.Errorf("node %s carries no resource_type", n.ID)
 		}
@@ -57,13 +65,33 @@ func TestMatrix_ResourcesMissingEveryOptionalFieldDoNotPanic(t *testing.T) {
 	}
 }
 
-// TestMatrix_EveryNodeIsWellFormed asserts the invariants across the fully
-// populated account, which is where a converter that forgot a field shows up.
-func TestMatrix_EveryNodeIsWellFormed(t *testing.T) {
+// TestMatrix_EveryNodeHoldsThePerNodeInvariants walks the fully populated
+// account, where a converter that forgot a field shows up, and checks every
+// node: it is a cloud-resource node whose kind rides in resource_type, it
+// carries the fixture's account, a name a human recognizes it by, a summary
+// search matches on, and the aws source; and its region key is present on a
+// regional resource and absent on a global one, never present and empty (an
+// empty region reads as a region named "", and stamping a global resource with
+// the collect's region is a fact about the collect, not the resource).
+func TestMatrix_EveryNodeHoldsThePerNodeInvariants(t *testing.T) {
 	res := fixtureResult(t)
+	global := map[string]bool{
+		ResourceTypeIAMRole: true, ResourceTypeIAMUser: true,
+		ResourceTypeIAMGroup: true, ResourceTypeIAMPolicy: true,
+		ResourceTypeS3Bucket: true, ResourceTypeCloudFrontDistribution: true,
+		ResourceTypeRoute53HostedZone: true,
+	}
 	for _, n := range res.Nodes {
-		if n.ID == "" || n.Type == "" {
-			t.Errorf("node %+v has an empty id or type", n)
+		if n.Type != NodeTypeCloudResource {
+			t.Errorf("node %s carries type %q; every node this collector emits is a %q and the resource kind "+
+				"rides in the resource_type metadata key", n.ID, n.Type, NodeTypeCloudResource)
+		}
+		rt := n.Metadata[MetaResourceType]
+		if rt == "" {
+			t.Errorf("node %s carries no resource_type metadata, so no consumer can tell what it is", n.ID)
+		}
+		if n.Metadata[MetaAccount] != fixtureAccount {
+			t.Errorf("node %s carries account %q, want %q", n.ID, n.Metadata[MetaAccount], fixtureAccount)
 		}
 		if n.SymbolName == "" {
 			t.Errorf("node %s carries no name; that is the field a human recognizes a resource by", n.ID)
@@ -74,29 +102,10 @@ func TestMatrix_EveryNodeIsWellFormed(t *testing.T) {
 		if n.Source != "aws" {
 			t.Errorf("node %s carries source %q, want aws", n.ID, n.Source)
 		}
-		// THE REGION IS PRESENT OR ABSENT, NEVER EMPTY. An empty-string region
-		// reads to a consumer as a region named "", which is a different claim
-		// from a global resource having none.
-		if region, ok := n.Metadata[MetaRegion]; ok && region == "" {
+		region, hasRegion := n.Metadata[MetaRegion]
+		if hasRegion && region == "" {
 			t.Errorf("node %s carries an empty region key; a global resource omits the key entirely", n.ID)
 		}
-	}
-}
-
-// TestMatrix_GlobalResourcesCarryNoRegion pins which resources are global, since
-// stamping one with the region of the collect that found it would be a fact about
-// the collect rather than about the resource.
-func TestMatrix_GlobalResourcesCarryNoRegion(t *testing.T) {
-	res := fixtureResult(t)
-	global := map[string]bool{
-		ResourceTypeIAMRole: true, ResourceTypeIAMUser: true,
-		ResourceTypeIAMGroup: true, ResourceTypeIAMPolicy: true,
-		ResourceTypeS3Bucket: true, ResourceTypeCloudFrontDistribution: true,
-		ResourceTypeRoute53HostedZone: true,
-	}
-	for _, n := range res.Nodes {
-		rt := n.Metadata[MetaResourceType]
-		_, hasRegion := n.Metadata[MetaRegion]
 		if global[rt] && hasRegion {
 			t.Errorf("node %s is a %s, which is global, and carries a region", n.ID, rt)
 		}
@@ -143,12 +152,18 @@ func TestMatrix_AnyServiceFailingIsolatesToThatService(t *testing.T) {
 				t.Errorf("the incomplete reason must name the failed service %q; got %q",
 					tc.service, res.Complete.Reason())
 			}
+			if !strings.Contains(res.Complete.Reason(), "AccessDenied") {
+				t.Errorf("the incomplete reason must carry the cause an operator can act on; got %q", res.Complete.Reason())
+			}
 			// THE SAME-RUN KNOWN POSITIVE: unrelated services still landed. Without
 			// it, a collector that aborted the whole account on any failure would
 			// pass every assertion above.
 			if len(nodesOfType(res, ResourceTypeSQSQueue)) == 0 {
 				t.Errorf("a failure in %s suppressed the sqs walk's nodes; a service failure isolates to that "+
 					"service", tc.service)
+			}
+			if tc.service != "iam-role" && len(nodesOfType(res, ResourceTypeIAMRole)) == 0 {
+				t.Errorf("a failure in %s suppressed the iam-role walk's nodes", tc.service)
 			}
 			if len(res.Nodes) < 10 {
 				t.Errorf("a failure in %s left only %d nodes; the rest of the account must still ship",

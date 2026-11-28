@@ -30,7 +30,10 @@ import (
 
 // TestADeclaredCloudContextArrivesAndProducesTheCloudLinkedEmission is the round
 // trip. Both sides are real: the child runs the shipped stdio entry point and
-// the block crosses as JSON on the wire.
+// the block crosses as JSON on the wire. Every edge it emits is IN-GRAPH: its
+// proxy is an own-graph node emitted in this same batch, so setting TargetGraph
+// would have the client materialize a second, different proxy in the linkage
+// graph and break parity with the client's own materializer.
 func TestADeclaredCloudContextArrivesAndProducesTheCloudLinkedEmission(t *testing.T) {
 	session := dialSpawnedCollector(t, spawnRecorded)
 
@@ -96,40 +99,12 @@ func TestADeclaredCloudContextArrivesAndProducesTheCloudLinkedEmission(t *testin
 	if correlations[0].Method != correlationMethod {
 		t.Errorf("correlation method = %q", correlations[0].Method)
 	}
-}
 
-// TestTheSameCollectWithNoDeclaredContextEmitsNoneOfTheThree is the control the
-// round trip needs. Without it the arms above would pass on a module that
-// emitted proxies unconditionally, and the whole point of the block is that it
-// is what makes the difference.
-func TestTheSameCollectWithNoDeclaredContextEmitsNoneOfTheThree(t *testing.T) {
-	session := dialSpawnedCollector(t, spawnRecorded)
-	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-		Name:      toolName,
-		Arguments: map[string]any{"id": "collect-1", "params": map[string]any{"project": "p"}},
-	})
-	if err != nil {
-		t.Fatalf("calling without a context block: %v", err)
-	}
-	if res.IsError {
-		t.Fatalf("the collect failed: %s", renderContent(t, res))
-	}
-	got := decodeEnvelope(t, res)
-
-	for _, nodeType := range []string{nodeTypeProxy} {
-		if n := got.nodesOfType(nodeType); len(n) != 0 {
-			t.Errorf("CallTool(collect, no context) = %d %s nodes with no declared context", len(n), nodeType)
+	for _, e := range got.Edges {
+		if e.TargetGraph != "" {
+			t.Errorf("%s edge %s->%s names the target graph %q; every edge this collector emits "+
+				"is in-graph, and its proxy is an own-graph node", e.Type, e.FromID, e.ToID, e.TargetGraph)
 		}
-	}
-	for _, edgeType := range []string{edgeTypeEmittedBy, edgeTypeCorrelatesWith} {
-		if e := got.edgesOfType(edgeType); len(e) != 0 {
-			t.Errorf("CallTool(collect, no context) = %d %s edges with no declared context", len(e), edgeType)
-		}
-	}
-	// KNOWN POSITIVE: the collect still produced the log graph proper, so the
-	// zeros above are the absent context rather than an empty walk.
-	if len(got.nodesOfType(nodeTypeLogTemplate)) == 0 || len(got.nodesOfType(nodeTypeLogStream)) == 0 {
-		t.Fatalf("the collect produced no log graph at all: %+v", got.NodeTypes())
 	}
 }
 
@@ -211,54 +186,6 @@ func TestADeclaredResourceThatMatchesNoLabelResolvesNothing(t *testing.T) {
 	got := decodeEnvelope(t, res)
 	if n := got.nodesOfType(nodeTypeProxy); len(n) != 0 {
 		t.Errorf("a block naming no matching resource produced %d proxies", len(n))
-	}
-}
-
-// TestNoEmittedEdgeSetsATargetGraph pins that this collector's edges are all
-// IN-GRAPH.
-//
-// THE FRAMEWORK OFFERS BOTH SHAPES and they are different graphs: setting
-// TargetGraph makes the client resolve the endpoint against another family,
-// materialize a proxy and link into the LINKAGE graph, while leaving it empty
-// keeps the edge in this collect's own graph. A log collector's proxy is an
-// OWN-GRAPH node — it is emitted in this same batch and its EMITTED_BY edge
-// points at it, so both endpoints are here and there is no family to name. Using
-// the field would produce a second, different proxy in the linkage graph beside
-// the one this module already emits, and would break parity with the client's
-// own materializer, which this module's golden compares against node for node.
-func TestNoEmittedEdgeSetsATargetGraph(t *testing.T) {
-	session := dialSpawnedCollector(t, spawnRecorded)
-	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-		Name: toolName,
-		Arguments: map[string]any{
-			"id":     "collect-1",
-			"params": map[string]any{"project": "p"},
-			"context": map[string]any{
-				"cloud": []any{map[string]any{
-					"graph_name": "acct",
-					"nodes": []any{
-						map[string]any{"id": "res-api", "type": "service", "symbol_name": "api"},
-						map[string]any{"id": "res-worker", "type": "service", "symbol_name": "worker"},
-					},
-					"edges": []any{map[string]any{"from_id": "res-api", "to_id": "res-worker"}},
-				}},
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("calling: %v", err)
-	}
-	got := decodeEnvelope(t, res)
-	for _, e := range got.Edges {
-		if e.TargetGraph != "" {
-			t.Errorf("%s edge %s->%s names the target graph %q; every edge this collector emits "+
-				"is in-graph, and its proxy is an own-graph node", e.Type, e.FromID, e.ToID, e.TargetGraph)
-		}
-	}
-	// KNOWN POSITIVE: the assertion ran over the cloud-linked edges, which are
-	// the only ones a target graph could plausibly have been set on.
-	if len(got.edgesOfType(edgeTypeEmittedBy)) == 0 {
-		t.Fatalf("no EMITTED_BY edge was emitted, so the assertion above covered nothing")
 	}
 }
 

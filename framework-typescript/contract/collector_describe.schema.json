@@ -1,35 +1,26 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "knowledge custom-collector describe tool output (v1)",
-  "description": "The output schema the REQUIRED `describe` tool must advertise, and the schema its structuredContent result is validated against. describe takes no arguments and returns ONE document: what this collector is, in the vocabulary the registration entry is written in. `knowledge collector add` calls it once during its dial and fills the entry from it; a provider that does not serve the tool, or whose declaration does not satisfy this schema, is REFUSED and nothing is written. The two LLM axes in `behavior` are a SUGGESTION and never a setting: summarize and embed are the operator's, taken from their flags, and this document's values are printed rather than applied.",
+  "description": "The output schema the REQUIRED `describe` tool must advertise, and the schema its structuredContent result is validated against. describe takes no arguments and returns ONE document: what this collector is, in the vocabulary the registration entry is written in. `knowledge collector add` calls it once during its dial and fills the entry from it; a provider that does not serve the tool, or whose declaration does not satisfy this schema, is REFUSED and nothing is written. `behavior.embeddable` is a SUGGESTION and never a setting: embedding is the operator's, taken from their flag, and this document's value is printed rather than applied. There is no summarizer opt-in: a collector writes its nodes' summaries itself, and a declaration carrying the retired `summarizable` or `summarize_fields` key is refused by name.",
   "type": "object",
   "required": ["behavior", "node_types", "edge_types", "environment"],
   "properties": {
     "behavior": {
       "type": "object",
-      "description": "The behavior defaults this collector SUGGESTS for its graph. summarizable and embeddable are a suggestion the add path prints and does not apply; the three field lists and syncable are written into the entry as declared.",
-      "required": ["summarizable", "embeddable", "syncable"],
+      "description": "The behavior defaults this collector SUGGESTS for its graph. embeddable is a suggestion the add path prints and does not apply; the two field lists and syncable are written into the entry as declared.",
+      "required": ["embeddable", "syncable"],
       "properties": {
-        "summarizable": {
-          "type": "boolean",
-          "description": "SUGGESTION ONLY. Whether this collector's author thinks the family's nodes are worth sending to the LLM summarizer. The written entry takes this from the operator's flag, never from here."
-        },
         "embeddable": {
           "type": "boolean",
           "description": "SUGGESTION ONLY. Whether this collector's author thinks the family's nodes are worth embedding. The written entry takes this from the operator's flag, never from here."
         },
         "syncable": {
           "type": "boolean",
-          "description": "Whether this family's graph should sync. It costs no LLM call, so it is written as declared."
+          "description": "Whether this family's graph should sync. It costs no provider call, so it is written as declared."
         },
         "embed_fields": {
           "type": "array",
           "description": "The node fields and metadata keys the embed text is composed from, in order.",
-          "items": { "type": "string" }
-        },
-        "summarize_fields": {
-          "type": "array",
-          "description": "The node fields and metadata keys the summarizer input is composed from, in order.",
           "items": { "type": "string" }
         },
         "bm25_fields": {
@@ -41,7 +32,7 @@
     },
     "node_type_overrides": {
       "type": "object",
-      "description": "OPTIONAL. Per-node-type overrides of the graph-level behavior, keyed by node type. The key set is this collector's own vocabulary, so it is an object rather than a fixed list. Each value carries the optional keys summarizable, embeddable, embed_fields, summarize_fields and bm25_fields; an absent key means inherit the graph default."
+      "description": "OPTIONAL. Per-node-type overrides of the graph-level behavior, keyed by node type. The key set is this collector's own vocabulary, so it is an object rather than a fixed list. Each value carries the optional keys embeddable, embed_fields and bm25_fields; an absent key means inherit the graph default."
     },
     "node_types": {
       "type": "array",

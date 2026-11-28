@@ -2,7 +2,7 @@ module github.com/fulminate-io/knowledge-contrib/gitlab-ci
 
 go 1.26.4
 
-toolchain go1.27.3
+toolchain go1.27.4
 
 // Dependency-purity lock: this module is a GREENFIELD MCP collector. It speaks
 // the collector contract over MCP and it does NOT speak the knowledge wire, so
@@ -41,7 +41,7 @@ require (
 	go.uber.org/goleak v1.3.0 // indirect
 	golang.org/x/oauth2 v0.35.0 // indirect
 	golang.org/x/sync v0.22.0 // indirect
-	golang.org/x/sys v0.47.0 // indirect
+	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	golang.org/x/tools v0.49.0 // indirect
 )

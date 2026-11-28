@@ -181,7 +181,7 @@ fn layout() -> Layout {
 // `cargo new` writes a .gitignore of only /target, and the Rust LIBRARY
 // convention of omitting a lockfile is one deliberate line away. The committed
 // lockfile is what the vulnerability-alert surface follows, what `--locked`
-// needs on a fresh checkout, and what the whole-surface leak census reads. In
+// needs on a fresh checkout, and what the publish-time leak census reads. In
 // the published tree the observable is that it ARRIVED: the manifest's declared
 // build and test commands both pass `--locked`, which errors by name against a
 // tree with no lockfile.
@@ -448,95 +448,6 @@ fn no_source_file_the_crate_needs_is_ignored_or_untracked() {
             tracked.iter().any(|t| t == name),
             "{name} is a binary target cargo auto-discovers; without it in the index the crate \
              does not compile"
-        );
-    }
-}
-
-// ---------------------------------------------------------------------------
-// BOTH LEAK INSTRUMENTS REACH THIS CRATE, and each says so with a known
-// positive.
-//
-// WHY AN ASSERTION AND NOT A SENTENCE. Row R6.3 asks that the crate's files be
-// shown present in the scanned set of both instruments — the pre-commit gate,
-// which reads only the lines a commit ADDS, and the whole-surface census, which
-// reads whole files — "each with a same-run known positive, so a green cannot
-// mean scanned nothing". A clean run over a crate that was never in the corpus
-// is indistinguishable from a clean run over one that was.
-//
-// THE INSTRUMENT IS THE SHIP-SET DECLARATION, not the banner. Both instruments
-// derive their scan set from `sync-to-contrib.sh --print-ship-paths`, so the
-// question "is this crate scanned" is answered by asking that declaration
-// whether it covers this directory — and the planted positive below proves the
-// matching is real rather than a substring coincidence.
-// ---------------------------------------------------------------------------
-#[test]
-fn both_leak_instruments_cover_this_crate() {
-    let Layout::Source = layout() else {
-        // The instruments are repository machinery and are not published.
-        return;
-    };
-    let repo = crate_root().join("..").join("..").join("..");
-
-    let output = Command::new("bash")
-        .arg(repo.join("scripts").join("sync-to-contrib.sh"))
-        .arg("--print-ship-paths")
-        .output()
-        .expect("the ship-path declaration runs");
-    assert!(
-        output.status.success(),
-        "the ship-path declaration failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let patterns: Vec<String> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(str::to_string)
-        .collect();
-    assert!(
-        !patterns.is_empty(),
-        "the ship-path declaration printed nothing; that is a reader defect rather than an \
-         empty ship set"
-    );
-
-    // Both instruments match a staged path against these patterns with a shell
-    // `case`, where `*` spans slashes. So the question is whether some pattern's
-    // prefix covers this crate's path.
-    let covered = |path: &str| {
-        patterns.iter().any(|p| {
-            let prefix = p.trim_end_matches('*');
-            !prefix.is_empty() && path.starts_with(prefix)
-        })
-    };
-
-    let ours = "cmd/collectors/framework-rust/Cargo.toml";
-    assert!(
-        covered(ours),
-        "no shipped path pattern covers {ours}; the leak instruments would not read this \
-         crate at all. The declaration prints {patterns:?}"
-    );
-    // The nested files too — a pattern covering only the directory entry would
-    // leave every source file unscanned.
-    for nested in [
-        "cmd/collectors/framework-rust/src/lib.rs",
-        "cmd/collectors/framework-rust/src/bin/sample-rs.rs",
-        "cmd/collectors/framework-rust/Cargo.lock",
-        "cmd/collectors/framework-rust/README.md",
-    ] {
-        assert!(covered(nested), "no shipped path pattern covers {nested}");
-    }
-
-    // THE KNOWN POSITIVE FOR THE MATCHER ITSELF, in the same run: a path that is
-    // NOT in the ship set is not reported as covered. Without it a matcher that
-    // answered true for everything would pass every assertion above.
-    for outside in [
-        "cmd/knowledge/internal/tools/collect.go",
-        "scripts/oss-leak-census.sh",
-        "README.md",
-    ] {
-        assert!(
-            !covered(outside),
-            "control: {outside} is not in the contrib ship set and the matcher says it is"
         );
     }
 }

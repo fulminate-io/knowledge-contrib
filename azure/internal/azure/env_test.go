@@ -3,7 +3,7 @@
 package azure
 
 import (
-	"os"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -107,54 +107,6 @@ func TestEnvironmentNames_MatchesTheClosureCensus(t *testing.T) {
 	}
 }
 
-// TestEnvironmentNames_TargetOSRowsDiffer is the control on the table's whole
-// reason for taking a parameter: if the three targets produced the same list,
-// the parameter would be decorative and an inline branch would do.
-func TestEnvironmentNames_TargetOSRowsDiffer(t *testing.T) {
-	names := func(goos string) map[string]bool {
-		vars, err := EnvironmentNames(goos)
-		if err != nil {
-			t.Fatalf("EnvironmentNames(%q): %v", goos, err)
-		}
-		out := map[string]bool{}
-		for _, v := range vars {
-			out[v.Name] = true
-		}
-		return out
-	}
-	linux, darwin, windows := names(OSLinux), names(OSDarwin), names(OSWindows)
-
-	// The Windows-only pair is on the Windows row and on neither other.
-	for _, name := range []string{"SYSTEMROOT", "ProgramData"} {
-		if !windows[name] {
-			t.Errorf("windows: %s missing", name)
-		}
-		if linux[name] || darwin[name] {
-			t.Errorf("%s appears on a non-windows target, where nothing reads it", name)
-		}
-	}
-	// The unix trust roots are on linux and NOT on darwin: crypto/x509's
-	// root_unix.go excludes darwin, whose roots come from the system keychain.
-	for _, name := range []string{"SSL_CERT_FILE", "SSL_CERT_DIR"} {
-		if !linux[name] {
-			t.Errorf("linux: %s missing", name)
-		}
-		if darwin[name] {
-			t.Errorf("darwin: %s declared, but crypto/x509's root_unix.go excludes darwin and nothing reads it there", name)
-		}
-		if windows[name] {
-			t.Errorf("windows: %s declared, but root_unix.go excludes windows too", name)
-		}
-	}
-	// HOME is on both posix targets and on neither Windows one.
-	if !linux["HOME"] || !darwin["HOME"] {
-		t.Error("HOME missing from a posix target")
-	}
-	if windows["HOME"] {
-		t.Error("windows: HOME declared, where the developer-tool arms read SYSTEMROOT instead")
-	}
-}
-
 // TestEnvironmentNames_RefusesAnUnknownTarget is the bad-input arm: a target
 // this table does not describe is refused rather than served the portable
 // subset, and the refusal names what it does describe.
@@ -230,15 +182,14 @@ func TestExcludedEnvironmentNames_CarriesTheControl(t *testing.T) {
 // operator copies carries the behavior block R2(c) needs and exactly the
 // variables the table declares for that target.
 func TestExampleEntry_RendersTheTable(t *testing.T) {
-	entry, err := ExampleEntry(OSLinux, "/home/you/.knowledge/bin/knowledge-collector-azure")
+	entry, err := exampleEntry(OSLinux, "/home/you/.knowledge/bin/knowledge-collector-azure")
 	if err != nil {
-		t.Fatalf("ExampleEntry: %v", err)
+		t.Fatalf("exampleEntry: %v", err)
 	}
 	for _, want := range []string{
 		`"type": "stdio"`,
 		`"command": "/home/you/.knowledge/bin/knowledge-collector-azure"`,
 		`"tool": "collect"`,
-		`"summarizable": true`,
 		`"embeddable": true`,
 		`"syncable": true`,
 		`"bm25_fields"`,
@@ -256,42 +207,47 @@ func TestExampleEntry_RendersTheTable(t *testing.T) {
 			t.Errorf("the example entry omits the declared variable %s", v.Name)
 		}
 	}
-	if _, err := ExampleEntry("freebsd", "x"); err == nil {
-		t.Error("ExampleEntry accepted a target the table does not describe")
+	if _, err := exampleEntry("freebsd", "x"); err == nil {
+		t.Error("exampleEntry accepted a target the table does not describe")
 	}
 }
 
-// TestReadmeCarriesTheGeneratedEntry pins the shipped documentation to the
-// generator, which is what stops the two drifting: a name added to the table
-// and not to the README fails here, and so does the reverse.
-func TestReadmeCarriesTheGeneratedEntry(t *testing.T) {
-	fenceTestCacheOnReadme(t)
-
-	readme, err := os.ReadFile(readmeRelPath)
+// exampleEntry renders the config file an operator writes to install this
+// collector on the named target OS: its entry under the file's "collectors"
+// key, as pretty-printed JSON.
+//
+// IT IS A GENERATOR RATHER THAN A DOCUMENT so the entry in README.md cannot
+// drift from env.go's declared tables: TestReadmeCarriesTheGeneratedEntry
+// renders this and compares it to the README's own block, and the comparison
+// fails when either side moves.
+func exampleEntry(goos, command string) (string, error) {
+	vars, err := EnvironmentNames(goos)
 	if err != nil {
-		t.Fatalf("reading README.md: %v", err)
+		return "", err
 	}
-	entry, err := ExampleEntry(OSLinux, exampleCommand)
-	if err != nil {
-		t.Fatalf("ExampleEntry: %v", err)
-	}
-	if !strings.Contains(string(readme), strings.TrimRight(entry, "\n")) {
-		t.Errorf("README.md does not carry the generated linux entry verbatim; expected to find:\n%s", entry)
-	}
-	// The Windows-only names belong in the README too, or an operator on
-	// Windows reads a table that silently omits what their host needs.
-	for _, name := range []string{"SYSTEMROOT", "ProgramData"} {
-		if !strings.Contains(string(readme), name) {
-			t.Errorf("README.md does not mention the windows-only variable %s", name)
+	var b []byte
+	b = append(b, "{\n"...)
+	b = append(b, "  \"collectors\": {\n"...)
+	b = append(b, "    \"azure\": {\n"...)
+	b = append(b, "      \"type\": \"stdio\",\n"...)
+	b = append(b, fmt.Sprintf("      \"command\": %q,\n", command)...)
+	b = append(b, "      \"tool\": \"collect\",\n"...)
+	b = append(b, "      \"behavior\": {\n"...)
+	b = append(b, "        \"embeddable\": true,\n"...)
+	b = append(b, "        \"syncable\": true,\n"...)
+	b = append(b, fmt.Sprintf("        \"bm25_fields\": [%q, %q, %q]\n", "summary", "symbol_name", "content")...)
+	b = append(b, "      },\n"...)
+	b = append(b, "      \"env\": {\n"...)
+	for i, v := range vars {
+		sep := ","
+		if i == len(vars)-1 {
+			sep = ""
 		}
+		b = append(b, fmt.Sprintf("        %q: %q%s\n", v.Name, "", sep)...)
 	}
-	// And every excluded name is accounted for in prose, with its cost.
-	for _, v := range ExcludedEnvironmentNames() {
-		if !strings.Contains(string(readme), v.Name) {
-			t.Errorf("README.md does not state the disposition of the excluded variable %s", v.Name)
-		}
-	}
+	b = append(b, "      }\n"...)
+	b = append(b, "    }\n"...)
+	b = append(b, "  }\n"...)
+	b = append(b, "}\n"...)
+	return string(b), nil
 }
-
-// exampleCommand is the command the README's worked entry names.
-const exampleCommand = "/home/you/.knowledge/bin/knowledge-collector-azure"

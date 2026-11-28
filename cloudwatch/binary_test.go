@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,11 +58,26 @@ func TestTheBuiltBinaryServesTheCollectTool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listing the built binary's tools: %v", err)
 	}
-	_ = toolByName(t, list.Tools, toolName)
-	// The advertised input is the contract's, which is what a collect is
-	// validated against before it is sent.
-	if list.Tools[0].InputSchema == nil {
-		t.Error("the built binary advertises no input schema")
+	tool := toolByName(t, list.Tools, toolName)
+	// The advertised input is the one a collect is validated against before it
+	// is sent, and its params object names this collector's log_groups key, so
+	// the binary serves this collector's parameters and not a scaffold's.
+	raw, err := json.Marshal(tool.InputSchema)
+	if err != nil {
+		t.Fatalf("marshaling the built binary's input schema: %v", err)
+	}
+	var doc struct {
+		Properties struct {
+			Params struct {
+				Properties map[string]any `json:"properties"`
+			} `json:"params"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("decoding the built binary's input schema: %v", err)
+	}
+	if _, ok := doc.Properties.Params.Properties["log_groups"]; !ok {
+		t.Errorf("the built binary's advertised params do not name log_groups: %s", raw)
 	}
 }
 

@@ -90,58 +90,58 @@ knowledge collector add --tool collect azure -- /home/you/.knowledge/bin/knowled
 
 Options come before the name and the command follows the `--`, mirroring
 `claude mcp add`. Repeat `-e KEY=VALUE` for each environment name the entry must
-declare, and add `--summarizable=true` / `--embeddable=true` to opt into LLM
-summaries and vectors.
+declare, and add `--embeddable=true` to opt into vectors.
 
 The entry below is the one this collector's own tests generate, for a Linux host:
 ```json
 {
-  "azure": {
-    "type": "stdio",
-    "command": "/home/you/.knowledge/bin/knowledge-collector-azure",
-    "tool": "collect",
-    "behavior": {
-      "summarizable": true,
-      "embeddable": true,
-      "syncable": true,
-      "bm25_fields": ["summary", "symbol_name", "content"]
-    },
-    "env": {
-      "AZURE_ADDITIONALLY_ALLOWED_TENANTS": "",
-      "AZURE_AUTHORITY_HOST": "",
-      "AZURE_CLIENT_CERTIFICATE_PASSWORD": "",
-      "AZURE_CLIENT_CERTIFICATE_PATH": "",
-      "AZURE_CLIENT_ID": "",
-      "AZURE_CLIENT_SECRET": "",
-      "AZURE_CLIENT_SEND_CERTIFICATE_CHAIN": "",
-      "AZURE_FEDERATED_TOKEN_FILE": "",
-      "AZURE_PASSWORD": "",
-      "AZURE_POD_IDENTITY_AUTHORITY_HOST": "",
-      "AZURE_REGIONAL_AUTHORITY_NAME": "",
-      "AZURE_SDK_GO_LOGGING": "",
-      "AZURE_SUBSCRIPTION_ID": "",
-      "AZURE_TENANT_ID": "",
-      "AZURE_TOKEN_CREDENTIALS": "",
-      "AZURE_USERNAME": "",
-      "DEFAULT_IDENTITY_CLIENT_ID": "",
-      "HOME": "",
-      "HTTPS_PROXY": "",
-      "HTTP_PROXY": "",
-      "IDENTITY_ENDPOINT": "",
-      "IDENTITY_HEADER": "",
-      "IDENTITY_SERVER_THUMBPRINT": "",
-      "IMDS_ENDPOINT": "",
-      "MSAL_FORCE_REGION": "",
-      "MSI_ENDPOINT": "",
-      "MSI_SECRET": "",
-      "NO_PROXY": "",
-      "PATH": "",
-      "REGION_NAME": "",
-      "SSL_CERT_DIR": "",
-      "SSL_CERT_FILE": "",
-      "http_proxy": "",
-      "https_proxy": "",
-      "no_proxy": ""
+  "collectors": {
+    "azure": {
+      "type": "stdio",
+      "command": "/home/you/.knowledge/bin/knowledge-collector-azure",
+      "tool": "collect",
+      "behavior": {
+        "embeddable": true,
+        "syncable": true,
+        "bm25_fields": ["summary", "symbol_name", "content"]
+      },
+      "env": {
+        "AZURE_ADDITIONALLY_ALLOWED_TENANTS": "",
+        "AZURE_AUTHORITY_HOST": "",
+        "AZURE_CLIENT_CERTIFICATE_PASSWORD": "",
+        "AZURE_CLIENT_CERTIFICATE_PATH": "",
+        "AZURE_CLIENT_ID": "",
+        "AZURE_CLIENT_SECRET": "",
+        "AZURE_CLIENT_SEND_CERTIFICATE_CHAIN": "",
+        "AZURE_FEDERATED_TOKEN_FILE": "",
+        "AZURE_PASSWORD": "",
+        "AZURE_POD_IDENTITY_AUTHORITY_HOST": "",
+        "AZURE_REGIONAL_AUTHORITY_NAME": "",
+        "AZURE_SDK_GO_LOGGING": "",
+        "AZURE_SUBSCRIPTION_ID": "",
+        "AZURE_TENANT_ID": "",
+        "AZURE_TOKEN_CREDENTIALS": "",
+        "AZURE_USERNAME": "",
+        "DEFAULT_IDENTITY_CLIENT_ID": "",
+        "HOME": "",
+        "HTTPS_PROXY": "",
+        "HTTP_PROXY": "",
+        "IDENTITY_ENDPOINT": "",
+        "IDENTITY_HEADER": "",
+        "IDENTITY_SERVER_THUMBPRINT": "",
+        "IMDS_ENDPOINT": "",
+        "MSAL_FORCE_REGION": "",
+        "MSI_ENDPOINT": "",
+        "MSI_SECRET": "",
+        "NO_PROXY": "",
+        "PATH": "",
+        "REGION_NAME": "",
+        "SSL_CERT_DIR": "",
+        "SSL_CERT_FILE": "",
+        "http_proxy": "",
+        "https_proxy": "",
+        "no_proxy": ""
+      }
     }
   }
 }
@@ -244,9 +244,10 @@ what you transcribe. Two consequences worth knowing:
 - **The node and edge types it declares are CLOSED once registered.** A collect
   carrying a type outside them is refused at ingest, by name, and nothing is
   written. That is what makes the vocabulary worth reading.
-- **Summarizing and embedding stay yours.** The declaration SUGGESTS them and
-  `collector add` prints the suggestion; what is written comes from your
-  `--summarize` and `--embed` flags alone.
+- **Embedding stays yours.** The declaration SUGGESTS it and `collector add`
+  prints the suggestion; what is written comes from your `--embed` flag alone.
+- **Summaries are this collector's own.** The walk writes a one-line summary on
+  every node; there is no summarizer opt-in.
 
 Its binary answers two of the same questions on argv, which is how the installer
 builds its table without speaking MCP:

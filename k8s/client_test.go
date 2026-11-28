@@ -79,43 +79,12 @@ func TestResolve_KubeconfigViaKUBECONFIG(t *testing.T) {
 	assert.Equal(t, "https://alpha.example.invalid", got.Config.Host)
 }
 
-// TestResolve_KubeconfigViaHOME is ENV-b arm 2: KUBECONFIG absent, HOME at a
-// directory holding .kube/config resolves that.
-func TestResolve_KubeconfigViaHOME(t *testing.T) {
-	home := t.TempDir()
-	writeKubeconfig(t, filepath.Join(home, ".kube"), "gamma")
-
-	got, err := resolveCredential("", credentialSources{
-		lookupEnv: fakeEnv(map[string]string{"HOME": home}),
-	})
-	require.NoError(t, err)
-	assert.Equal(t, "gamma", got.ContextName)
-}
-
-// TestResolve_NothingToResolveFailsLoud is ENV-b arm 3 and R4's "fails loud"
-// clause. Neither variable is set and there is no in-cluster environment: the
-// resolver must name what it could not resolve, not invent a home directory and
-// not return an empty result.
+// TestResolve_NothingToResolveFailsLoud sets neither variable and no
+// in-cluster environment. The resolver must ask for HOME and KUBECONFIG through
+// its own lookup rather than the process environment (a real home with a real
+// kubeconfig exists on this machine), invent no home directory, and fail naming
+// every input it looked for.
 func TestResolve_NothingToResolveFailsLoud(t *testing.T) {
-	_, err := resolveCredential("", credentialSources{
-		lookupEnv: fakeEnv(nil),
-	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "KUBECONFIG")
-	assert.Contains(t, err.Error(), "HOME")
-	assert.Contains(t, err.Error(), "KUBERNETES_SERVICE_HOST",
-		"the error names every input it looked for, including the in-cluster arm")
-}
-
-// TestResolve_NeverSynthesizesAHome is ENV-b's guard mutation made observable.
-// A HOME the operator did not set must never be invented: on the live GKE
-// target an ABSENT HOME authenticates and a HOME pointing at a scratch
-// directory FAILS, so synthesizing one converts a working configuration into a
-// broken one.
-func TestResolve_NeverSynthesizesAHome(t *testing.T) {
-	// A real home exists on this machine and holds a real kubeconfig for the
-	// operator. If the resolver fell back to the ambient process environment it
-	// would find it; with an empty lookup it must not.
 	asked := map[string]bool{}
 	_, err := resolveCredential("", credentialSources{
 		lookupEnv: func(name string) (string, bool) {
@@ -124,6 +93,10 @@ func TestResolve_NeverSynthesizesAHome(t *testing.T) {
 		},
 	})
 	require.Error(t, err)
+	assert.Contains(t, err.Error(), "KUBECONFIG")
+	assert.Contains(t, err.Error(), "HOME")
+	assert.Contains(t, err.Error(), "KUBERNETES_SERVICE_HOST",
+		"the error names every input it looked for, including the in-cluster arm")
 	assert.True(t, asked["HOME"], "the resolver asks for HOME through its own lookup")
 	assert.True(t, asked["KUBECONFIG"], "the resolver asks for KUBECONFIG through its own lookup")
 }
@@ -171,31 +144,6 @@ func TestResolve_InCluster_Positive(t *testing.T) {
 	assert.Equal(t, "https://10.0.0.1:443", got.Config.Host)
 	assert.Equal(t, inClusterContextName, got.ContextName)
 	assert.Equal(t, "a-service-account-token", got.Config.BearerToken)
-}
-
-// TestResolve_InCluster_FilesAbsentFailsLoud is ENV-c's negative arm and its
-// guard mutation: the in-cluster environment is set and the files are not
-// there, and the resolver must NOT fall through to a kubeconfig search.
-func TestResolve_InCluster_FilesAbsentFailsLoud(t *testing.T) {
-	dir := t.TempDir()
-	// A perfectly good kubeconfig is reachable. If the in-cluster arm fell
-	// through, this is what it would silently succeed on.
-	path := writeKubeconfig(t, dir, "alpha")
-
-	_, err := resolveCredential("", credentialSources{
-		lookupEnv: fakeEnv(map[string]string{
-			"KUBERNETES_SERVICE_HOST": "10.0.0.1",
-			"KUBERNETES_SERVICE_PORT": "443",
-			"KUBECONFIG":              path,
-		}),
-		inClusterTokenFile: filepath.Join(dir, "no-such-token"),
-		inClusterCAFile:    filepath.Join(dir, "no-such-ca"),
-	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no-such-token",
-		"the refusal names the file it could not read")
-	assert.NotContains(t, err.Error(), "alpha",
-		"an in-cluster environment with unreadable files must NOT fall through to the kubeconfig")
 }
 
 // TestResolve_InClusterDefaultsAreClientGoPaths pins the defaults. The

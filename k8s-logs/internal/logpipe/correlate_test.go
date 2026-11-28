@@ -184,72 +184,68 @@ func TestThisModulesSeverityVocabularyIsTheCommonDetectorsToo(t *testing.T) {
 	}
 }
 
-// TestANilTemplateIsProjectedRatherThanDropped — malformed input reaches the
-// detector, which refuses it by name and index.
+// TestANilElementIsProjectedRatherThanDropped — malformed input reaches the
+// detector, which refuses it by name and index, on each of the three
+// projections: templates, chunks and streams.
 //
 // DROPPING IT HERE WOULD SWALLOW THAT REFUSAL and hand the detector a shorter
 // slice than the pipeline produced, which is a silent degrade in the one place
-// this collector is meant to be loud. The projection is not a filter.
-func TestANilTemplateIsProjectedRatherThanDropped(t *testing.T) {
-	templates := []*Template{
-		{ID: "a", Severity: SeverityError},
-		nil,
-		{ID: "b", Severity: SeverityError},
-	}
-	projected := correlationTemplates(templates)
-	if len(projected) != len(templates) {
-		t.Fatalf("the projection returned %d of %d templates; a nil element must survive to the detector, "+
-			"which refuses it by index", len(projected), len(templates))
-	}
-	if projected[1] != nil {
-		t.Fatal("the nil template was replaced rather than carried through")
-	}
+// this collector is meant to be loud. The projection is not a filter: it keeps
+// the length and carries the nil at its index, and the detector refuses it,
+// which is what makes carrying it worth doing.
+func TestANilElementIsProjectedRatherThanDropped(t *testing.T) {
+	templates := []*Template{{ID: "a", Severity: SeverityError}, nil, {ID: "b", Severity: SeverityError}}
+	chunks := []*Chunk{{StreamID: "s", TemplateID: "a"}, nil, {StreamID: "s", TemplateID: "b"}}
+	streams := []*Stream{{ID: "s", Labels: map[string]string{"namespace": "dev"}}, nil}
+	oneTemplate := []*Template{{ID: "a", Severity: SeverityError}}
 
-	// AND THE DETECTOR REFUSES IT, which is what makes carrying it worth doing.
-	_, err := findCorrelations(templates, nil, nil, Options{})
-	if err == nil {
-		t.Fatal("a nil template reached the detector and was accepted; bad input must error")
+	for _, tc := range []struct {
+		name      string
+		in        int
+		project   func() (got int, nilCarried bool)
+		correlate func() error
+	}{
+		{name: "a nil template", in: len(templates),
+			project: func() (int, bool) {
+				p := correlationTemplates(templates)
+				return len(p), len(p) > 1 && p[1] == nil
+			},
+			correlate: func() error {
+				_, err := findCorrelations(templates, nil, nil, Options{})
+				return err
+			}},
+		{name: "a nil chunk", in: len(chunks),
+			project: func() (int, bool) {
+				p := correlationChunks(chunks)
+				return len(p), len(p) > 1 && p[1] == nil
+			},
+			correlate: func() error {
+				_, err := findCorrelations(oneTemplate, chunks,
+					[]*Stream{{ID: "s", Labels: map[string]string{"namespace": "dev"}}}, Options{})
+				return err
+			}},
+		{name: "a nil stream", in: len(streams),
+			project: func() (int, bool) {
+				p := correlationStreams(streams)
+				return len(p), len(p) > 1 && p[1] == nil
+			},
+			correlate: func() error {
+				_, err := findCorrelations(oneTemplate, []*Chunk{{StreamID: "s", TemplateID: "a"}}, streams, Options{})
+				return err
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, nilCarried := tc.project()
+			if got != tc.in {
+				t.Fatalf("the projection returned %d of %d elements; a nil element must survive to the detector, "+
+					"which refuses it by index", got, tc.in)
+			}
+			if !nilCarried {
+				t.Fatal("the nil element was replaced rather than carried through")
+			}
+			if err := tc.correlate(); err == nil {
+				t.Fatal("a nil element reached the detector and was accepted; bad input must error")
+			}
+		})
 	}
-}
-
-// TestANilChunkAndANilStreamAreProjectedRatherThanDropped — the same rule as
-// for templates, on the two projections that had no observer.
-//
-// A projection that silently shortens its slice hands the detector fewer
-// elements than the pipeline produced, and the refusal that would have named the
-// malformed one never happens.
-func TestANilChunkAndANilStreamAreProjectedRatherThanDropped(t *testing.T) {
-	t.Run("a nil chunk", func(t *testing.T) {
-		chunks := []*Chunk{{StreamID: "s", TemplateID: "a"}, nil, {StreamID: "s", TemplateID: "b"}}
-		projected := correlationChunks(chunks)
-		if len(projected) != len(chunks) {
-			t.Fatalf("the projection returned %d of %d chunks", len(projected), len(chunks))
-		}
-		if projected[1] != nil {
-			t.Fatal("the nil chunk was replaced rather than carried through")
-		}
-		_, err := findCorrelations(
-			[]*Template{{ID: "a", Severity: SeverityError}}, chunks,
-			[]*Stream{{ID: "s", Labels: map[string]string{"namespace": "dev"}}}, Options{})
-		if err == nil {
-			t.Fatal("a nil chunk reached the detector and was accepted; bad input must error")
-		}
-	})
-
-	t.Run("a nil stream", func(t *testing.T) {
-		streams := []*Stream{{ID: "s", Labels: map[string]string{"namespace": "dev"}}, nil}
-		projected := correlationStreams(streams)
-		if len(projected) != len(streams) {
-			t.Fatalf("the projection returned %d of %d streams", len(projected), len(streams))
-		}
-		if projected[1] != nil {
-			t.Fatal("the nil stream was replaced rather than carried through")
-		}
-		_, err := findCorrelations(
-			[]*Template{{ID: "a", Severity: SeverityError}},
-			[]*Chunk{{StreamID: "s", TemplateID: "a"}}, streams, Options{})
-		if err == nil {
-			t.Fatal("a nil stream reached the detector and was accepted; bad input must error")
-		}
-	})
 }

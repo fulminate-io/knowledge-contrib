@@ -5,12 +5,13 @@ package azure
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/fulminate-io/knowledge-contrib/framework"
@@ -30,10 +31,11 @@ import (
 // MCP session.
 func dialChild(t *testing.T) *mcp.ClientSession {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := childContext(t)
 	t.Cleanup(cancel)
 
 	cmd := exec.CommandContext(ctx, testBinary(t))
+	stackChild(cmd)
 	cmd.Env = []string{childModeEnv + "=" + childModeServe}
 	cmd.Stderr = os.Stderr
 	// THE CHILD RUNS OUTSIDE THE WORKSPACE. It is not isolation for its own
@@ -53,7 +55,12 @@ func dialChild(t *testing.T) *mcp.ClientSession {
 	return session
 }
 
-// TestStdio_AdvertisesOneCollectToolWithTheContractsInputShape.
+// TestStdio_AdvertisesOneCollectToolWithTheContractsInputShape lists the
+// serving child's tools and checks the collect tool's advertised input: the
+// contract's shape (a description, the collect id alone required, a params
+// object), and this module's own half of it (every key the walk reads
+// declared, none required, and no property that reads as a credential, which
+// would invite an operator to put a secret in a collect call).
 func TestStdio_AdvertisesOneCollectToolWithTheContractsInputShape(t *testing.T) {
 	session := dialChild(t)
 
@@ -82,23 +89,8 @@ func TestStdio_AdvertisesOneCollectToolWithTheContractsInputShape(t *testing.T) 
 	if params["type"] != "object" {
 		t.Errorf("params is advertised as %v rather than an object", params["type"])
 	}
-}
 
-// TestStdio_TheParamsSchemaDeclaresEveryKeyAndNoCredential. The keys are this
-// module's own half of the input; the absence of a credential property is the
-// property that matters, because a credential key here would invite an operator
-// to put a secret in a collect call.
-func TestStdio_TheParamsSchemaDeclaresEveryKeyAndNoCredential(t *testing.T) {
-	session := dialChild(t)
-	tools, err := session.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatalf("listing tools: %v", err)
-	}
-	schema := decodeSchema(t, tools.Tools[0].InputSchema)
-	props, _ := schema["properties"].(map[string]any)
-	params, _ := props["params"].(map[string]any)
 	paramProps, _ := params["properties"].(map[string]any)
-
 	for _, want := range []string{"subscription_id", "max_concurrency"} {
 		if _, ok := paramProps[want]; !ok {
 			t.Errorf("the params schema does not declare %q, which the walk reads", want)
@@ -153,67 +145,95 @@ func TestStdio_CollectAnswersOverTheProtocol(t *testing.T) {
 	}
 }
 
-// TestStdio_ACollectWithNoParamsIsAccepted. The client omits params entirely
-// when a collect names none, so a provider that required them would refuse the
-// ordinary collect before it was sent.
-func TestStdio_ACollectWithNoParamsIsAccepted(t *testing.T) {
-	session := dialChild(t)
-	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
-		Name:      framework.DefaultToolName,
-		Arguments: map[string]any{"id": "sub-1"},
-	})
-	if err != nil {
-		t.Fatalf("calling collect with no params: %v", err)
-	}
-	if res.IsError {
-		t.Fatalf("a collect carrying no params was refused: %v", res.Content)
-	}
-	// And one carrying params the schema admits reaches the walk too.
-	withParams, err := session.CallTool(context.Background(), &mcp.CallToolParams{
-		Name:      framework.DefaultToolName,
-		Arguments: map[string]any{"id": "sub-1", "params": map[string]any{"max_concurrency": 2}},
-	})
-	if err != nil {
-		t.Fatalf("calling collect with admitted params: %v", err)
-	}
-	if withParams.IsError {
-		t.Fatalf("a collect carrying admitted params was refused: %v", withParams.Content)
-	}
-}
+// refusal is the shape in which the serving child answers one call.
+type refusal int
 
-// TestStdio_AnEmptyCollectIDIsRefusedBeforeTheWalk. An empty id names no graph
-// instance; the contract's own schema cannot express non-empty, so the refusal
-// is the provider's.
-func TestStdio_AnEmptyCollectIDIsRefusedBeforeTheWalk(t *testing.T) {
-	session := dialChild(t)
-	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
-		Name:      framework.DefaultToolName,
-		Arguments: map[string]any{"id": ""},
-	})
-	if err != nil {
-		// A transport error is also a refusal; either shape is acceptable as
-		// long as the collect did not succeed.
-		return
-	}
-	if !res.IsError {
-		t.Fatalf("a collect naming no graph instance succeeded: %v", res.Content)
-	}
-}
+const (
+	// accepted is a successful result.
+	accepted refusal = iota
+	// refusedByResult is a result carrying IsError.
+	refusedByResult
+	// refusedByProtocol is a JSON-RPC invalid-params error naming the tool.
+	refusedByProtocol
+)
 
-// TestStdio_AToolTheProviderDoesNotAdvertiseIsRefused. It is the arm an
-// operator hits when their config entry's `tool` field is wrong, and the
-// refusal has to be legible rather than a hang.
-func TestStdio_AToolTheProviderDoesNotAdvertiseIsRefused(t *testing.T) {
+// TestStdio_ABadCallIsRefusedInItsOwnShape makes one call per row over one
+// serving child and requires the shape that row's refusal takes, so a child
+// that crashed, or a call that hung until the test's deadline, fails the row
+// instead of passing as a refusal. A params key the schema does not admit, a
+// params value of the wrong type and an empty collect id are refused before the
+// walk with an error result: a misspelled key would otherwise run a walk the
+// operator did not ask for, a string bound is a configuration error and not
+// something to coerce, and an empty id names no graph instance. A tool the
+// provider does not advertise, the arm an operator hits when an entry's `tool`
+// is wrong, is refused by the protocol. The correctly spelled key is the
+// known positive for the schema row: it is admitted through the same path.
+func TestStdio_ABadCallIsRefusedInItsOwnShape(t *testing.T) {
 	session := dialChild(t)
-	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
-		Name:      "collect_everything",
-		Arguments: map[string]any{"id": "sub-1"},
-	})
-	if err != nil {
-		return
-	}
-	if !res.IsError {
-		t.Fatal("a tool this provider does not advertise was served")
+	ctx, cancel := childContext(t)
+	defer cancel()
+	for _, tc := range []struct {
+		name string
+		tool string
+		args map[string]any
+		want refusal
+		why  string
+	}{
+		{
+			name: "params key the schema does not admit", tool: framework.DefaultToolName,
+			args: map[string]any{"id": "sub-1", "params": map[string]any{"subscriptionid": "typo"}},
+			want: refusedByResult, why: "a params object carrying a key the schema does not admit was accepted",
+		},
+		{
+			name: "params key the schema admits", tool: framework.DefaultToolName,
+			args: map[string]any{"id": "sub-1", "params": map[string]any{"subscription_id": "sub-2"}},
+			want: accepted, why: "the correctly spelled key was refused too, so the schema refusal proves nothing",
+		},
+		{
+			name: "params value of the wrong type", tool: framework.DefaultToolName,
+			args: map[string]any{"id": "sub-1", "params": map[string]any{"max_concurrency": "many"}},
+			want: refusedByResult, why: "a params value of the wrong type was coerced rather than refused",
+		},
+		{
+			name: "empty collect id", tool: framework.DefaultToolName,
+			args: map[string]any{"id": ""},
+			want: refusedByResult, why: "a collect naming no graph instance succeeded",
+		},
+		{
+			name: "tool the provider does not advertise", tool: "collect_everything",
+			args: map[string]any{"id": "sub-1"},
+			want: refusedByProtocol, why: "a tool this provider does not advertise was served",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+			switch tc.want {
+			case accepted:
+				if err != nil {
+					t.Fatalf("calling %s: %v", tc.tool, err)
+				}
+				if res.IsError {
+					t.Fatalf("%s: %v", tc.why, res.Content)
+				}
+			case refusedByResult:
+				if err != nil {
+					t.Fatalf("the call failed at the protocol (%v) where the collector refuses with an error result; "+
+						"a crashed or hung child fails the same way", err)
+				}
+				if !res.IsError {
+					t.Fatalf("%s: %v", tc.why, res.Content)
+				}
+			case refusedByProtocol:
+				var wire *jsonrpc.Error
+				if !errors.As(err, &wire) {
+					t.Fatalf("%s, or failed some other way: got result %v and error %v, want a JSON-RPC error",
+						tc.why, res, err)
+				}
+				if wire.Code != jsonrpc.CodeInvalidParams || !strings.Contains(wire.Message, tc.tool) {
+					t.Errorf("the refusal is code %d %q, want invalid params naming %q", wire.Code, wire.Message, tc.tool)
+				}
+			}
+		})
 	}
 }
 

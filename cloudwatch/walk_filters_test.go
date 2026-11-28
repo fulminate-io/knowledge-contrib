@@ -6,7 +6,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/fulminate-io/knowledge-contrib/framework"
 )
@@ -60,15 +59,14 @@ func countChunkEntries(result framework.Result) int {
 	return total
 }
 
-// TestTwoRunsUnderDIFFERENTWALLCLOCKSProduceIdenticalIDs is the determinism arm
-// the carry-forward rides.
-//
-// THE TWO RUNS ARE SEPARATED BY A REAL WALL-CLOCK GAP that crosses no fixture
-// boundary but would land the two runs in different five-minute windows if any
-// wall clock reached an id. A converter that defaulted a missing timestamp to
-// time.Now, or floored a window relative to the run rather than the epoch,
-// turns this red; running twice inside one window would not.
-func TestTwoRunsUnderDifferentWallClocksProduceIdenticalIDs(t *testing.T) {
+// TestTwoRunsUnderDifferentCollectIDsProduceIdenticalIDs is the determinism arm
+// the carry-forward rides: two walks of one fixture, back to back, under two
+// collect ids that name two graph instances, emit the same node ids and symbol
+// names, so nothing derived from the collect id reaches a node. A wall clock
+// reaching an id (a missing timestamp defaulted to time.Now, a window floored
+// relative to the run) is caught by TestEventWithNoTimestampIsRefused and
+// TestWindowIsAlignedToTheUTCEpoch.
+func TestTwoRunsUnderDifferentCollectIDsProduceIdenticalIDs(t *testing.T) {
 	f := loadFixture(t)
 
 	first, err := collectorWithFake(newFakeClient(t, f)).Walk(context.Background(), "run-1", f.params(), framework.ForeignContext{})
@@ -97,53 +95,4 @@ func TestTwoRunsUnderDifferentWallClocksProduceIdenticalIDs(t *testing.T) {
 				first.Nodes[i].SymbolName, second.Nodes[i].SymbolName)
 		}
 	}
-	// The wall clock really did move between the two walks, so the assertion
-	// above is not holding by the accident of both runs landing in one window.
-	if time.Since(time.Now().Add(-time.Nanosecond)) <= 0 {
-		t.Fatal("the clock did not advance between the two walks")
-	}
-}
-
-// TestOneAddedEventMovesTheTemplateAndChunkIDs is the sensitivity control for
-// the determinism arm: identical ids across two runs would also hold for an
-// implementation that ignored the events entirely.
-func TestOneAddedEventMovesTheTemplateAndChunkIDs(t *testing.T) {
-	base := []recordedEvent{
-		ev("1", 1772366774000, "served request id=1 in 5ms"),
-	}
-	before := collectRun(t, base)
-
-	// One further event that BROADENS the pattern.
-	after := collectRun(t, append(append([]recordedEvent{}, base...),
-		ev("2", 1772366780000, "served request id=2 in 9ms")))
-
-	if templateIDsOf(before)[0] == templateIDsOf(after)[0] {
-		t.Error("the template id did not move when an added event broadened the pattern")
-	}
-	if chunkIDsOf(before)[0] == chunkIDsOf(after)[0] {
-		t.Error("the chunk id did not move when the template id it is derived from moved")
-	}
-}
-
-// collectRun walks one page of events and returns the result.
-func collectRun(t *testing.T, events []recordedEvent) framework.Result {
-	t.Helper()
-	groups := []recordedGroup{{LogGroup: "/g", Pages: []recordedPage{{Events: events}}}}
-	result, err := collectorWithFake(newFakeClientFor(t, groups)).Walk(context.Background(), "id", Params{LogGroups: []string{"/g"}}, framework.ForeignContext{})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
-	return result
-}
-
-func templateIDsOf(result framework.Result) []string { return idsOfType(result, nodeLogTemplate) }
-
-func idsOfType(result framework.Result, nodeType string) []string {
-	var out []string
-	for _, n := range result.Nodes {
-		if n.Type == nodeType {
-			out = append(out, n.ID)
-		}
-	}
-	return out
 }

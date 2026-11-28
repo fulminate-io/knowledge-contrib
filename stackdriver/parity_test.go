@@ -86,49 +86,6 @@ func TestTheEmittedGraphMatchesTheComparator(t *testing.T) {
 	}
 }
 
-// TestTheGoldenCarriesItsProvenance is what keeps the row above regenerable.
-func TestTheGoldenCarriesItsProvenance(t *testing.T) {
-	g := loadGolden(t)
-	if g.GeneratedBy == "" || g.Command == "" || g.TreeSHA == "" || g.Date == "" {
-		t.Fatalf("the golden is missing provenance: %+v", struct {
-			By, Cmd, SHA, Date string
-		}{g.GeneratedBy, g.Command, g.TreeSHA, g.Date})
-	}
-	if _, err := time.Parse(time.RFC3339, g.Date); err != nil {
-		t.Errorf("the golden's date is not a timestamp: %q", g.Date)
-	}
-}
-
-// TestTheGoldenIsNotEmpty is the same-run control for the comparison: an empty
-// golden compared against an empty emission would agree perfectly and prove
-// nothing.
-func TestTheGoldenIsNotEmpty(t *testing.T) {
-	g := loadGolden(t)
-	if len(g.Nodes) == 0 || len(g.Edges) == 0 {
-		t.Fatalf("the golden holds %d nodes and %d edges", len(g.Nodes), len(g.Edges))
-	}
-	byType := make(map[string]int, len(g.Nodes))
-	for _, n := range g.Nodes {
-		byType[n.Type]++
-	}
-	for _, want := range []string{nodeTypeLogTemplate, nodeTypeLogStream, nodeTypeLogChunk,
-		nodeTypeLogLabel, nodeTypeProxy} {
-		if byType[want] == 0 {
-			t.Errorf("the golden carries no %s node, so the comparison never covers one", want)
-		}
-	}
-	byEdge := make(map[string]int, len(g.Edges))
-	for _, e := range g.Edges {
-		byEdge[e.Type]++
-	}
-	for _, want := range []string{edgeTypeHasLabel, edgeTypeBelongsTo, edgeTypeContains,
-		edgeTypeEmittedBy, edgeTypeCorrelatesWith} {
-		if byEdge[want] == 0 {
-			t.Errorf("the golden carries no %s edge, so the comparison never covers one", want)
-		}
-	}
-}
-
 // parityFixture is the five inputs, duplicated field for field from
 // testdata/parity/generate.go. The aliases and the stream ids are DERIVED here
 // by this module's own code rather than copied, which is what makes the
@@ -202,7 +159,7 @@ func parityFixture() ([]*logTemplate, []*logStream, []*logChunk, []resolvedProxy
 
 	resolutions := []resolvedProxyEntry{
 		{LabelKey: "service", LabelValue: "api", Account: "acct", ResourceID: "res-api"},
-		{LabelKey: "namespace", LabelValue: "prod", Account: "acct", ResourceID: "res-api"},
+		{LabelKey: "namespace_name", LabelValue: "prod", Account: "acct", ResourceID: "res-api"},
 		{LabelKey: "service", LabelValue: "worker", Account: "acct", ResourceID: "res-worker"},
 	}
 
@@ -385,4 +342,49 @@ func loadGolden(t *testing.T) goldenGraph {
 	}
 	sort.Slice(g.Nodes, func(i, j int) bool { return g.Nodes[i].ID < g.Nodes[j].ID })
 	return g
+}
+
+// TestTheGoldenIsNotEmptyAndCarriesItsProvenance is the same-run control for
+// the golden comparison (an empty golden compared against an empty emission would
+// agree perfectly and prove nothing) and what keeps the golden regenerable: it
+// carries its provenance.
+func TestTheGoldenIsNotEmptyAndCarriesItsProvenance(t *testing.T) {
+	t.Run("NotEmpty", func(t *testing.T) {
+		g := loadGolden(t)
+		if len(g.Nodes) == 0 || len(g.Edges) == 0 {
+			t.Fatalf("the golden holds %d nodes and %d edges", len(g.Nodes), len(g.Edges))
+		}
+		byType := make(map[string]int, len(g.Nodes))
+		for _, n := range g.Nodes {
+			byType[n.Type]++
+		}
+		for _, want := range []string{nodeTypeLogTemplate, nodeTypeLogStream, nodeTypeLogChunk,
+			nodeTypeLogLabel, nodeTypeProxy} {
+			if byType[want] == 0 {
+				t.Errorf("the golden carries no %s node, so the comparison never covers one", want)
+			}
+		}
+		byEdge := make(map[string]int, len(g.Edges))
+		for _, e := range g.Edges {
+			byEdge[e.Type]++
+		}
+		for _, want := range []string{edgeTypeHasLabel, edgeTypeBelongsTo, edgeTypeContains,
+			edgeTypeEmittedBy, edgeTypeCorrelatesWith} {
+			if byEdge[want] == 0 {
+				t.Errorf("the golden carries no %s edge, so the comparison never covers one", want)
+			}
+		}
+	})
+
+	t.Run("CarriesItsProvenance", func(t *testing.T) {
+		g := loadGolden(t)
+		if g.GeneratedBy == "" || g.Command == "" || g.TreeSHA == "" || g.Date == "" {
+			t.Fatalf("the golden is missing provenance: %+v", struct {
+				By, Cmd, SHA, Date string
+			}{g.GeneratedBy, g.Command, g.TreeSHA, g.Date})
+		}
+		if _, err := time.Parse(time.RFC3339, g.Date); err != nil {
+			t.Errorf("the golden's date is not a timestamp: %q", g.Date)
+		}
+	})
 }

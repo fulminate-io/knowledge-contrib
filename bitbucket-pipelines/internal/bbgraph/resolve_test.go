@@ -49,7 +49,14 @@ func usesSecretTargets(result bbgraph.Result) []string {
 	return out
 }
 
-// TestThePrecedenceIsEnvironmentThenRepositoryThenWorkspace, over every subset.
+// TestThePrecedenceIsEnvironmentThenRepositoryThenWorkspace, over every subset:
+// each row names the one USES_SECRET target the reference resolves to, or none.
+//
+// A step with no deployment never takes an environment-scoped variable: taking
+// it would assert that a build step reads a production credential it cannot
+// see, so with only that variable present the reference stays unresolved and
+// is recorded. The target is chosen from the walk's own variables: with no
+// variable node carrying the well-formed candidate id, no edge is emitted.
 func TestThePrecedenceIsEnvironmentThenRepositoryThenWorkspace(t *testing.T) {
 	const (
 		env       = "bitbucket:acme/Variable/env/api/production/KEY"
@@ -57,44 +64,39 @@ func TestThePrecedenceIsEnvironmentThenRepositoryThenWorkspace(t *testing.T) {
 		workspace = "bitbucket:acme/Variable/workspace/KEY"
 	)
 	for _, row := range []struct {
-		present    []string
-		deployment string
-		want       string
+		present        []string
+		deployment     string
+		want           string
+		wantUnresolved string
 	}{
 		{present: []string{env, repo, workspace}, deployment: "production", want: env},
 		{present: []string{repo, workspace}, deployment: "production", want: repo},
 		{present: []string{workspace}, deployment: "production", want: workspace},
 		{present: []string{env, repo, workspace}, deployment: "", want: repo},
 		{present: []string{env, workspace}, deployment: "", want: workspace},
+		{present: []string{env}, deployment: "", wantUnresolved: "KEY"},
+		{present: nil, deployment: "production"},
 	} {
 		result := pipelineWithRef(variables(row.present...), row.deployment, "KEY")
 		bbgraph.ResolveSecretRefs(&result, "acme")
 
 		targets := usesSecretTargets(result)
-		if len(targets) != 1 || targets[0] != row.want {
+		if row.want == "" {
+			if len(targets) != 0 {
+				t.Errorf("with %v present and deployment %q the targets are %v, want none",
+					row.present, row.deployment, targets)
+			}
+		} else if len(targets) != 1 || targets[0] != row.want {
 			t.Errorf("with %v present and deployment %q the targets are %v, want exactly [%s]",
 				row.present, row.deployment, targets, row.want)
 		}
-	}
-}
-
-// TestAStepWithNoDeploymentNeverTakesAnEnvironmentScopedVariable is the fourth
-// row above, stated on its own because it is the arm most easily lost.
-//
-// AN ENVIRONMENT-SCOPED VARIABLE IS NOT IN SCOPE FOR A STEP THAT DEPLOYS
-// NOWHERE. Taking it would assert that a build step reads a production
-// credential it cannot see.
-func TestAStepWithNoDeploymentNeverTakesAnEnvironmentScopedVariable(t *testing.T) {
-	result := pipelineWithRef(
-		variables("bitbucket:acme/Variable/env/api/production/KEY"), "", "KEY")
-	bbgraph.ResolveSecretRefs(&result, "acme")
-
-	if targets := usesSecretTargets(result); len(targets) != 0 {
-		t.Errorf("a step naming no deployment resolved to %v", targets)
-	}
-	pipeline := result.Resources[len(result.Resources)-1]
-	if pipeline.Metadata[bbgraph.UnresolvedRefsKey] != "KEY" {
-		t.Errorf("the unresolvable reference was not recorded: %v", pipeline.Metadata)
+		if row.wantUnresolved != "" {
+			pipeline := result.Resources[len(result.Resources)-1]
+			if pipeline.Metadata[bbgraph.UnresolvedRefsKey] != row.wantUnresolved {
+				t.Errorf("with %v present and deployment %q the unresolvable reference was not recorded: %v",
+					row.present, row.deployment, pipeline.Metadata)
+			}
+		}
 	}
 }
 
@@ -136,20 +138,5 @@ func TestAResultWithNoReferencesIsUntouched(t *testing.T) {
 		if _, stamped := res.Metadata[bbgraph.UnresolvedRefsKey]; stamped {
 			t.Errorf("%s carries the unresolved-references key with nothing to record", res.ID)
 		}
-	}
-}
-
-// TestTheTargetIsChosenFromTheWALKSOwnVariables, which is what makes every
-// emitted edge resolvable by construction rather than by convention.
-//
-// THE CONTROL IS A VARIABLE THAT LOOKS RIGHT AND IS NOT THERE: the candidate id
-// is well-formed, and with no node carrying it no edge is emitted.
-func TestTheTargetIsChosenFromTheWALKSOwnVariables(t *testing.T) {
-	result := pipelineWithRef(bbgraph.Result{}, "production", "KEY")
-	bbgraph.ResolveSecretRefs(&result, "acme")
-
-	if targets := usesSecretTargets(result); len(targets) != 0 {
-		t.Errorf("an edge was emitted to %v with no variable node in the result — that is the "+
-			"source provider's defect, an edge naming a node nothing ever creates", targets)
 	}
 }

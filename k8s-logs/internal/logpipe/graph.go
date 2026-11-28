@@ -137,7 +137,7 @@ func streamNode(s *Stream) framework.Node {
 
 // chunkNode renders a chunk. Content is the COMPRESSED payload carried as a
 // string, which is why the registration excludes `content` from the graph-wide
-// indexed fields: indexing it would embed and summarize compressed bytes.
+// indexed fields: indexing it would embed and keyword-index compressed bytes.
 func chunkNode(c *Chunk) framework.Node {
 	meta := map[string]string{
 		"stream_id":   c.StreamID,

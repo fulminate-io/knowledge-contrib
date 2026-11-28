@@ -4,6 +4,7 @@ package k8slogs
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -147,57 +148,29 @@ func TestSeam_TheDeclaredFamiliesAreExactlyWhatTheReadSideConsumes(t *testing.T)
 			"correlates against provider resources, not source")
 }
 
-// TestSeam_AnEmptyBlockIsConsumedWithoutClaimingACorrelation is the other
-// direction of the same seam, and it is the arm an operator meets first: they
-// install the entry, they have no provider collector registered yet, and the
-// client fills the declared families with nothing.
-//
-// THE OBSERVABLE IS "NO CORRELATION IS CLAIMED", not "no error". An empty block
-// is a legitimate answer to a legitimate declaration, so the failure to avoid is
-// a collector that invents a resolution it has no evidence for.
-func TestSeam_AnEmptyBlockIsConsumedWithoutClaimingACorrelation(t *testing.T) {
-	empty := framework.ForeignContext{}
-	for _, family := range cloudProviderFamilies() {
-		// A DECLARED FAMILY PRESENT WITH AN EMPTY SLICE, which is the contract's
-		// own shape: the client answers a declared family with an empty slice
-		// rather than a missing key, so the collector can tell "asked and got
-		// nothing" from "never asked".
-		empty[family] = []framework.ForeignGraph{}
-	}
-
-	// THE DISTINCTION SURVIVES ON THE WIRE TYPE and is LOST BY THE FLATTENING,
-	// and both halves are asserted because only the first is a contract. The
-	// framework block still reports every declared family as present; the
-	// collector's own view flattens them away, which is correct for a module that
-	// never reads a provider name.
-	assert.False(t, empty.IsEmpty(),
-		"the framework block still carries the declared families as present-with-nothing")
-	assert.Len(t, empty.Families(), len(cloudProviderFamilies()),
-		"asked-and-got-nothing stays distinguishable from never-asked on the wire type")
-
-	got := CloudContextFrom(empty)
-	assert.True(t, got.IsEmpty(),
-		"a block whose declared families hold no graphs carries nothing to resolve against")
-	assert.Empty(t, got.Cloud,
-		"and the flattened view is empty rather than carrying empty graphs")
-
-	// THE CONTROL: the same read side over a populated block is NOT empty, so the
-	// assertion above is a statement about emptiness rather than about a read
-	// that always answers nothing.
-	assert.False(t, CloudContextFrom(filledFromDeclaration(t)).IsEmpty(),
-		"control: a populated block is not reported empty")
-}
-
 // TestSeam_TheDeclarationDecidesWhetherTheCorrelationArmRunsAtAll is the arm
 // collector.go gates on, and it is the one the shipped declaration silenced.
 //
 // build() takes the resolution arm only `if !cloud.IsEmpty()`, and assigns the
-// correlation resolver only when Correlation returns non-nil. A declaration
-// naming node types no collector emits yields a block whose families are all
-// PRESENT and all EMPTY, so IsEmpty is true, the whole arm is skipped, and the
-// collect emits a log graph with no proxies and no confirmed correlations —
-// indistinguishable, from inside this module, from an operator who has no cloud
-// collectors installed.
+// correlation resolver only when Correlation returns non-nil. Each row is a block
+// the client can send, every declared family present on the wire type:
+//
+//   - filled: the block a correct declaration produces carries nodes, so the arm
+//     runs and the correlation resolver is live; without it the detector leaves
+//     every candidate unconfirmed.
+//   - empty-slices: the arm an operator meets first, with no provider collector
+//     registered yet, so the client answers each declared family with an empty
+//     slice. The observable is that NO CORRELATION IS CLAIMED: an empty block is
+//     a legitimate answer, and the flattened view is empty rather than carrying
+//     empty graphs.
+//   - empty-graphs: what the shipped declaration's exact-string filter produced,
+//     every family present with a named graph and no nodes, so IsEmpty is true
+//     and the collect emits no proxies and no confirmed correlations.
+//
+// The wire type keeps every declared family present in every row, so "asked and
+// got nothing" stays distinguishable from "never asked"; the collector's own view
+// flattens that away, which is correct for a module that never reads a provider
+// name.
 func TestSeam_TheDeclarationDecidesWhetherTheCorrelationArmRunsAtAll(t *testing.T) {
 	entries := []logpipe.Entry{{
 		Timestamp: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC),
@@ -208,24 +181,51 @@ func TestSeam_TheDeclarationDecidesWhetherTheCorrelationArmRunsAtAll(t *testing.
 	}}
 	streams, _ := logpipe.BuildStreams(entries, 0)
 
-	// THE CORRECTED DECLARATION: the block carries nodes, so the arm runs.
-	correct := CloudContextFrom(filledFromDeclaration(t))
-	require.False(t, correct.IsEmpty(),
-		"a block filled from this collector's own declaration must not be empty; if it is, "+
-			"collector.go skips the resolution arm entirely and every correlation is lost silently")
-	assert.NotNil(t, correct.Correlation(streams),
-		"and the correlation resolver must be live, or the detector leaves every candidate unconfirmed")
-
-	// THE PRE-CHANGE ARM, in the same run and through the same code: every
-	// declared family PRESENT and EMPTY, which is exactly what the shipped
-	// declaration's exact-string filter produced.
-	shipped := framework.ForeignContext{}
+	emptySlices := framework.ForeignContext{}
+	emptyGraphs := framework.ForeignContext{}
 	for _, family := range cloudProviderFamilies() {
-		shipped[family] = []framework.ForeignGraph{{GraphName: family + "-prod"}}
+		emptySlices[family] = []framework.ForeignGraph{}
+		emptyGraphs[family] = []framework.ForeignGraph{{GraphName: family + "-prod"}}
 	}
-	got := CloudContextFrom(shipped)
-	assert.True(t, got.IsEmpty(),
-		"four families present and empty is what a declaration naming unemitted types delivers")
-	assert.Nil(t, got.Correlation(streams),
-		"so there is no resolver, and collector.go's `if !cloud.IsEmpty()` skips the whole arm")
+
+	for _, tc := range []struct {
+		name         string
+		block        framework.ForeignContext
+		wantEmpty    bool
+		wantNoGraphs bool
+		wantResolver bool
+	}{
+		{name: "filled", block: filledFromDeclaration(t), wantEmpty: false, wantResolver: true},
+		{name: "empty-slices", block: emptySlices, wantEmpty: true, wantNoGraphs: true, wantResolver: false},
+		{name: "empty-graphs", block: emptyGraphs, wantEmpty: true, wantResolver: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.block.IsEmpty() {
+				t.Error("the framework block reads empty; it carries the declared families as present")
+			}
+			for _, family := range cloudProviderFamilies() {
+				if !slices.Contains(tc.block.Families(), family) {
+					t.Errorf("the declared family %q is absent from the wire type, so asked-and-got-nothing is no "+
+						"longer distinguishable from never-asked", family)
+				}
+			}
+
+			got := CloudContextFrom(tc.block)
+			if got.IsEmpty() != tc.wantEmpty {
+				t.Errorf("CloudContextFrom(%s).IsEmpty() = %v, want %v; a block filled from this collector's own "+
+					"declaration that reads empty makes collector.go skip the resolution arm and lose every "+
+					"correlation silently", tc.name, got.IsEmpty(), tc.wantEmpty)
+			}
+			if tc.wantNoGraphs && len(got.Cloud) != 0 {
+				t.Errorf("the flattened view carries %d graphs; it is empty rather than carrying empty graphs", len(got.Cloud))
+			}
+			resolver := got.Correlation(streams)
+			if tc.wantResolver && resolver == nil {
+				t.Error("the correlation resolver is nil, so the detector leaves every candidate unconfirmed")
+			}
+			if !tc.wantResolver && resolver != nil {
+				t.Errorf("a resolver %v exists, so collector.go's `if !cloud.IsEmpty()` gate is not what skips the arm", resolver)
+			}
+		})
+	}
 }

@@ -5,7 +5,6 @@ package collect_test
 import (
 	"context"
 	"encoding/json"
-	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -116,49 +115,110 @@ func TestEveryDeclaredEdgeTypeIsEmitted(t *testing.T) {
 	}
 }
 
-// TestRunsInIsEmittedByNothing is the absence half of the floor, and it needs
-// its own row because a coverage assertion that only checks presence lets a
-// seventh edge type appear unnoticed.
+// TestEveryEdgeArmIsEmittedByLiteralID pins every edge arm the fixture walk
+// produces, by LITERAL id on both ends, and the exact count of each class whose
+// every emission the table names.
 //
-// THE SAME-RUN KNOWN POSITIVE is the assertion above it: the same walk is
-// checked for six types it MUST emit, so a walk that produced no edges at all
-// cannot satisfy this one silently.
-func TestRunsInIsEmittedByNothing(t *testing.T) {
+// Every pair is written out rather than built from the id helpers: a test that
+// asked the code under test what it should have produced would agree with it
+// however wrong both were.
+//
+// BELONGS_TO: the seven sites the relationship is emitted from and the ten parent
+// arms they take.
+//
+// REQUIRES_APPROVAL: the two materialized reviewers. Each target is asserted as a
+// node of its own type, because an edge naming a node that is not there is the
+// defect the materialization exists to fix.
+//
+// DEPLOYS_TO, the one edge type with two producers: with two producers EITHER ONE
+// ALONE satisfies a type-level row, so each producer is a row of its own.
+//
+// ATTRIBUTED_TO, INITIATED_BY and CREATED_BY: three user-bearing fields, three
+// classes, each resolving at both ends. A single class for all three would make a
+// re-run, the one case where a run's two actors differ, unreadable in the graph.
+//
+// THE COUNTS make a site that started emitting a class twice, or a producer
+// nobody meant to add, a red rather than a silent addition.
+func TestEveryEdgeArmIsEmittedByLiteralID(t *testing.T) {
 	got := walkTheFixtureOrganization(t)
-	if len(got.Relations) == 0 {
-		t.Fatal("the fixture walk emitted no edges at all; the absence below would mean nothing")
-	}
-	for _, rel := range got.Relations {
-		if rel.Type == ghgraph.EdgeRunsIn {
-			t.Errorf("the walk emitted %s (%s -> %s). This provider names no runner on a run, "+
-				"so an edge asserting one was invented.", ghgraph.EdgeRunsIn, rel.FromID, rel.ToID)
+	nodes := resourceIDs(got)
+
+	for _, want := range []struct {
+		edgeType, from, to string
+		// targetType, when set, is the resource type the target node must carry.
+		targetType string
+		// resolves requires both endpoints to be nodes in the same result.
+		resolves bool
+	}{
+		{edgeType: ghgraph.EdgeBelongsTo, from: "github:acme/Repository/acme/api", to: "github:acme/Organization/acme"},
+		{edgeType: ghgraph.EdgeBelongsTo, from: "github:acme/Workflow/acme/api/.github/workflows/ci.yml", to: "github:acme/Repository/acme/api"},
+		{edgeType: ghgraph.EdgeBelongsTo, from: "github:acme/WorkflowRun/acme/api/100", to: "github:acme/Workflow/acme/api/.github/workflows/ci.yml"},
+		{edgeType: ghgraph.EdgeBelongsTo, from: "github:acme/Environment/acme/api/production", to: "github:acme/Repository/acme/api"},
+		{edgeType: ghgraph.EdgeBelongsTo, from: "github:acme/Deployment/acme/api/500", to: "github:acme/Repository/acme/api"},
+		{edgeType: ghgraph.EdgeBelongsTo, from: "github:acme/Runner/1", to: "github:acme/Organization/acme"},
+		{edgeType: ghgraph.EdgeBelongsTo, from: "github:acme/Runner/2", to: "github:acme/Repository/acme/api"},
+		{edgeType: ghgraph.EdgeBelongsTo, from: "github:acme/Secret/org/ORG_TOKEN", to: "github:acme/Organization/acme"},
+		{edgeType: ghgraph.EdgeBelongsTo, from: "github:acme/Secret/acme/api/repo/API_KEY", to: "github:acme/Repository/acme/api"},
+		{edgeType: ghgraph.EdgeBelongsTo, from: "github:acme/Secret/acme/api/env/production/PROD_DB_PASS",
+			to: "github:acme/Environment/acme/api/production"},
+
+		{edgeType: ghgraph.EdgeRequiresApproval, from: "github:acme/Environment/acme/api/production",
+			to: "github:acme/User/ada", targetType: ghgraph.ResourceTypeUser},
+		{edgeType: ghgraph.EdgeRequiresApproval, from: "github:acme/Environment/acme/api/production",
+			to: "github:acme/Team/platform", targetType: ghgraph.ResourceTypeTeam},
+
+		// The deployment's own edge. Its target is an environment the environments
+		// enumeration returned for the same repository, so it resolves.
+		{edgeType: ghgraph.EdgeDeploysTo, from: "github:acme/Deployment/acme/api/500",
+			to: "github:acme/Environment/acme/api/production"},
+		// The workflow's parsed edge, from the text of its definition: a different
+		// producer of the same type.
+		{edgeType: ghgraph.EdgeDeploysTo, from: "github:acme/Workflow/acme/api/.github/workflows/ci.yml",
+			to: "github:acme/Environment/acme/api/production"},
+		// The second workflow, whose environment nothing returns. It is emitted all
+		// the same, which is the carried-forward behavior, and its target is
+		// asserted as dangling by the resolution row.
+		{edgeType: ghgraph.EdgeDeploysTo, from: "github:acme/Workflow/acme/web/.github/workflows/release.yml",
+			to: "github:acme/Environment/acme/web/canary"},
+
+		{edgeType: ghgraph.EdgeAttributedTo, from: "github:acme/WorkflowRun/acme/api/100",
+			to: "github:acme/User/ada", resolves: true},
+		{edgeType: ghgraph.EdgeInitiatedBy, from: "github:acme/WorkflowRun/acme/api/100",
+			to: "github:acme/User/dependabot[bot]", resolves: true},
+		{edgeType: ghgraph.EdgeCreatedBy, from: "github:acme/Deployment/acme/api/500",
+			to: "github:acme/User/grace", resolves: true},
+	} {
+		if !hasRelation(got, want.from, want.to, want.edgeType) {
+			t.Errorf("no %s edge from %q to %q", want.edgeType, want.from, want.to)
+		}
+		if want.targetType != "" && nodes[want.to] != want.targetType {
+			t.Errorf("%q is a %q node, want %q — the %s edge names a node that is not there",
+				want.to, nodes[want.to], want.targetType, want.edgeType)
+		}
+		if want.resolves {
+			for _, end := range []string{want.from, want.to} {
+				if _, ok := nodes[end]; !ok {
+					t.Errorf("the %s edge names %q, which is not in the same result", want.edgeType, end)
+				}
+			}
 		}
 	}
-}
 
-// TestTheBelongsToFanInReachesEveryParent pins the seven sites the relationship
-// is emitted from and the ten parent arms they take, by LITERAL id on both ends.
-func TestTheBelongsToFanInReachesEveryParent(t *testing.T) {
-	got := walkTheFixtureOrganization(t)
-
-	// Every pair is written out rather than built from the id helpers: a test
-	// that asked the code under test what it should have produced would agree
-	// with it however wrong both were.
-	for _, want := range [][2]string{
-		{"github:acme/Repository/acme/api", "github:acme/Organization/acme"},
-		{"github:acme/Workflow/acme/api/.github/workflows/ci.yml", "github:acme/Repository/acme/api"},
-		{"github:acme/WorkflowRun/acme/api/100", "github:acme/Workflow/acme/api/.github/workflows/ci.yml"},
-		{"github:acme/Environment/acme/api/production", "github:acme/Repository/acme/api"},
-		{"github:acme/Deployment/acme/api/500", "github:acme/Repository/acme/api"},
-		{"github:acme/Runner/1", "github:acme/Organization/acme"},
-		{"github:acme/Runner/2", "github:acme/Repository/acme/api"},
-		{"github:acme/Secret/org/ORG_TOKEN", "github:acme/Organization/acme"},
-		{"github:acme/Secret/acme/api/repo/API_KEY", "github:acme/Repository/acme/api"},
-		{"github:acme/Secret/acme/api/env/production/PROD_DB_PASS",
-			"github:acme/Environment/acme/api/production"},
+	for edgeType, count := range map[string]int{
+		ghgraph.EdgeDeploysTo:        3,
+		ghgraph.EdgeRequiresApproval: 2,
+		ghgraph.EdgeAttributedTo:     1,
+		ghgraph.EdgeInitiatedBy:      1,
+		ghgraph.EdgeCreatedBy:        1,
 	} {
-		if !hasRelation(got, want[0], want[1], ghgraph.EdgeBelongsTo) {
-			t.Errorf("no BELONGS_TO edge from %q to %q", want[0], want[1])
+		emitted := 0
+		for _, rel := range got.Relations {
+			if rel.Type == edgeType {
+				emitted++
+			}
+		}
+		if emitted != count {
+			t.Errorf("the walk emitted %d %s edges over this fixture, want %d", emitted, edgeType, count)
 		}
 	}
 }
@@ -166,9 +226,10 @@ func TestTheBelongsToFanInReachesEveryParent(t *testing.T) {
 // TestTwoCollectsOfAnUnchangedOrganizationAreIdentical is the carry-forward row.
 func TestTwoCollectsOfAnUnchangedOrganizationAreIdentical(t *testing.T) {
 	first := walkTheFixtureOrganization(t)
-	second := walkTheFixtureOrganizationInOrder(t, func(subs []collect.Subcollector) {
-		rand.Shuffle(len(subs), func(i, j int) { subs[i], subs[j] = subs[j], subs[i] })
-	})
+	// THE SECOND COLLECT RUNS THE ENUMERATIONS IN REVERSE, which reverses every
+	// pair's arrival order on every run, including the pair whose order decides
+	// which copy of a person minted twice survives.
+	second := walkTheFixtureOrganizationInOrder(t, slices.Reverse[[]collect.Subcollector])
 
 	firstNodes, firstEdges, err := ghgraph.Build(first)
 	if err != nil {

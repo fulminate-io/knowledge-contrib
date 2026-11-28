@@ -458,9 +458,9 @@ test("R2b.13 a PRESENT optional property of the wrong type is refused", () => {
 // COVERED, no mirror written. It asserts that the client builds an EMPTY child
 // environment rather than a nil one, which in Go means inheritance. That is a
 // rule of the PARENT side of the spawn; its collector-side consequence is proven
-// by the four environment arms among the eleven provider-dialing tests, run
-// against this package's conformance stub through the contract harness's external
-// seam. A mirror here would assert this package's own fixture.
+// by the env-report rows of TestRunMCP_StdioChildEnvironmentComesFromTheBlockAlone,
+// one of the provider-dialing tests, run against this package's conformance stub
+// through the contract harness's external seam. A mirror here would assert this package's own fixture.
 //
 // Property 14, TestContractSummary_StatesTheContextBlock: EXCLUDED BY NAME. It
 // asserts over a one-line operator-facing string the client splices into its own

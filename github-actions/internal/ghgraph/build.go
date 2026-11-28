@@ -5,6 +5,7 @@ package ghgraph
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -196,9 +197,7 @@ func metadataOrder(metadata map[string]string) string {
 
 func node(res Resource) framework.Node {
 	meta := make(map[string]string, len(res.Metadata)+2)
-	for k, v := range res.Metadata {
-		meta[k] = v
-	}
+	maps.Copy(meta, res.Metadata)
 	meta["resource_type"] = res.ResourceType
 	meta["provider"] = Provider
 	return framework.Node{

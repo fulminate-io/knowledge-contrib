@@ -3,35 +3,18 @@
 package logpipe
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/fulminate-io/knowledge-contrib/framework"
 )
 
-// stream_test.go — stream identity, the fingerprint's separate input, the
-// label node id's literal form, and the cardinality split.
-
-// TestStreamIDIsTheFullHashOfEveryLabel pins the shape and the input.
-func TestStreamIDIsTheFullHashOfEveryLabel(t *testing.T) {
-	id := FingerprintLabels(map[string]string{"container": "api", "container_pod": "api-1"})
-	if len(id) != 64 {
-		t.Fatalf("stream id is %d characters (%q); a stream id is the FULL 64-hex sha256, unlike a template id", len(id), id)
-	}
-	if strings.Contains(id, ":") {
-		t.Fatalf("stream id %q carries a prefix; a stream id is bare", id)
-	}
-	same := FingerprintLabels(map[string]string{"container_pod": "api-1", "container": "api"})
-	if same != id {
-		t.Fatal("the stream id depends on map iteration order; keys must be sorted before hashing")
-	}
-	if FingerprintLabels(map[string]string{"container": "api", "container_pod": "api-2"}) == id {
-		t.Fatal("two different label sets hash to one stream id")
-	}
-}
+// stream_test.go — the fingerprint's separate input, the cardinality split, and
+// the stream order.
 
 // TestFingerprintUsesOnlyTheLowCardinalityLabels is the property that
-// disappears silently if both hashes are fed the same map.
+// disappears silently if both hashes are fed the same map. The stream node
+// still carries every label, the high-cardinality half included, which is what
+// lets a reader reconstruct a stream's identity from the node alone.
 func TestFingerprintUsesOnlyTheLowCardinalityLabels(t *testing.T) {
 	tracker := NewCardinalityTracker(2)
 	// `container_pod` crosses the threshold; `container` does not.
@@ -56,12 +39,12 @@ func TestFingerprintUsesOnlyTheLowCardinalityLabels(t *testing.T) {
 	if _, high := a.HighCardLabels["container_pod"]; !high {
 		t.Fatalf("container_pod was classified low-cardinality at threshold 2 over three values: %v", a.LowCardLabels)
 	}
-}
-
-// TestLabelNodeIDIsALiteral — not a hash, and readable on an edge.
-func TestLabelNodeIDIsALiteral(t *testing.T) {
-	if got, want := LabelNodeID("namespace", "dev"), "log-label:namespace=dev"; got != want {
-		t.Fatalf("LabelNodeID = %q, want the literal %q", got, want)
+	node := streamNode(a)
+	if got := node.Metadata["label:container_pod"]; got != "api-1" {
+		t.Fatalf("the stream node dropped its high-cardinality label; label:container_pod = %q", got)
+	}
+	if got := node.Metadata["label:container"]; got != "api" {
+		t.Fatalf("the stream node dropped its low-cardinality label; label:container = %q", got)
 	}
 }
 

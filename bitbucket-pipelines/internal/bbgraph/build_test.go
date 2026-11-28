@@ -36,62 +36,54 @@ func oneOfEach() bbgraph.Result {
 	}
 }
 
-// TestBuildRefusesAnUndeclaredResourceType. This is what closes the coverage
-// assertion from a one-way superset check into an equality: a type nothing
-// declared is a node no consumer queries for.
-func TestBuildRefusesAnUndeclaredResourceType(t *testing.T) {
-	result := oneOfEach()
-	result.Resources[0].ResourceType = "deployment"
-
-	_, _, err := bbgraph.Build(result)
-	if err == nil {
-		t.Fatal("a resource type outside the declared vocabulary was passed through")
-	}
-	if !strings.Contains(err.Error(), "deployment") {
-		t.Errorf("the refusal does not name the offending type: %v", err)
-	}
-
-	// The known positive: the unmutated result builds, so the refusal is about
-	// the type rather than about the shape of the input.
-	if _, _, err := bbgraph.Build(oneOfEach()); err != nil {
-		t.Fatalf("the unmutated result did not build: %v", err)
-	}
-}
-
-// TestBuildRefusesAnUndeclaredEdgeType, on the same terms.
-func TestBuildRefusesAnUndeclaredEdgeType(t *testing.T) {
-	result := oneOfEach()
-	result.Relations[0].Type = bbgraph.EdgeTriggeredBy
-
-	_, _, err := bbgraph.Build(result)
-	if err == nil {
-		t.Fatal("an edge type outside the declared vocabulary was passed through. TRIGGERED_BY is " +
-			"declared so its ABSENCE can be asserted; it is not in the emitted set")
-	}
-	if !strings.Contains(err.Error(), bbgraph.EdgeTriggeredBy) {
-		t.Errorf("the refusal does not name the offending type: %v", err)
-	}
-}
-
-// TestBuildRefusesAnEmptyIDOrEndpoint. A node with no id is a node nothing can
-// reference, and an edge with an empty endpoint is a relationship naming nothing
-// at all.
-func TestBuildRefusesAnEmptyIDOrEndpoint(t *testing.T) {
-	missingID := oneOfEach()
-	missingID.Resources[0].ID = ""
-	if _, _, err := bbgraph.Build(missingID); err == nil {
-		t.Error("a resource with no id was built into a node")
-	}
-
-	for _, mutate := range []func(*bbgraph.Relation){
-		func(rel *bbgraph.Relation) { rel.FromID = "" },
-		func(rel *bbgraph.Relation) { rel.ToID = "" },
+// TestBuildRefusesAnUndeclaredTypeOrAnEmptyID: each row is one mutation of
+// oneOfEach, and Build refuses it with an error naming what it refused. A type
+// nothing declared is a node or edge no consumer queries for, a node with no id
+// is a node nothing can reference, and an edge with an empty endpoint is a
+// relationship naming nothing. The unmutated row is the known positive: it
+// builds, so each refusal is about its mutation rather than the input's shape.
+func TestBuildRefusesAnUndeclaredTypeOrAnEmptyID(t *testing.T) {
+	for _, row := range []struct {
+		name    string
+		mutate  func(*bbgraph.Result)
+		mention string
+	}{
+		{name: "unmutated", mutate: func(*bbgraph.Result) {}},
+		{name: "an undeclared resource type",
+			mutate:  func(r *bbgraph.Result) { r.Resources[0].ResourceType = "deployment" },
+			mention: "deployment"},
+		// TRIGGERED_BY is declared so its ABSENCE can be asserted; it is not in
+		// the emitted set.
+		{name: "an undeclared edge type",
+			mutate:  func(r *bbgraph.Result) { r.Relations[0].Type = bbgraph.EdgeTriggeredBy },
+			mention: bbgraph.EdgeTriggeredBy},
+		{name: "a resource with no id",
+			mutate:  func(r *bbgraph.Result) { r.Resources[0].ID = "" },
+			mention: "carries no id"},
+		{name: "a relation with an empty from endpoint",
+			mutate:  func(r *bbgraph.Result) { r.Relations[0].FromID = "" },
+			mention: "names an empty endpoint"},
+		{name: "a relation with an empty to endpoint",
+			mutate:  func(r *bbgraph.Result) { r.Relations[0].ToID = "" },
+			mention: "names an empty endpoint"},
 	} {
-		result := oneOfEach()
-		mutate(&result.Relations[0])
-		if _, _, err := bbgraph.Build(result); err == nil {
-			t.Error("a relation with an empty endpoint was built into an edge")
-		}
+		t.Run(row.name, func(t *testing.T) {
+			result := oneOfEach()
+			row.mutate(&result)
+			_, _, err := bbgraph.Build(result)
+			if row.mention == "" {
+				if err != nil {
+					t.Fatalf("the unmutated result did not build: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("%s was built", row.name)
+			}
+			if !strings.Contains(err.Error(), row.mention) {
+				t.Errorf("the refusal does not name %q: %v", row.mention, err)
+			}
+		})
 	}
 }
 

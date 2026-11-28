@@ -54,58 +54,56 @@ func walkTheFixtureOrganization(t *testing.T) framework.Result {
 	return got
 }
 
-func TestEveryEmittedNodeTypeIsDeclaredAndEveryDeclaredOneIsEmitted(t *testing.T) {
+// TestTheEmittedTypesAreTheDeclaredOnes runs one walk and checks its nodes and
+// its edges against the shipped Describe: every emitted node type and edge type
+// is declared, and every declared node type is emitted.
+func TestTheEmittedTypesAreTheDeclaredOnes(t *testing.T) {
 	got := walkTheFixtureOrganization(t)
+	decl := walk.Collector{}.Describe()
 
-	// THE KNOWN POSITIVE. Every assertion below passes vacuously over a walk that
-	// emitted nothing, and a fake that stopped answering would produce exactly
-	// that, so the emitted set is required to be non-empty first.
-	if len(got.Nodes) == 0 {
-		t.Fatal("the fixture walk emitted no nodes at all; the vocabulary assertions below " +
-			"would hold over an empty set and say nothing")
-	}
-
-	declared := walk.Collector{}.Describe().NodeTypes
-	emitted := map[string]int{}
-	for _, node := range got.Nodes {
-		emitted[node.Type]++
-	}
-
-	for _, node := range got.Nodes {
-		if !slices.Contains(declared, node.Type) {
-			t.Errorf(`the walk emitted the node %q with the node type %q, which the describe declaration does not name; it declares %v.
+	t.Run("node_types", func(t *testing.T) {
+		// THE KNOWN POSITIVE. Every assertion below passes vacuously over a walk
+		// that emitted nothing, and a fake that stopped answering would produce
+		// exactly that, so the emitted set is required to be non-empty first.
+		if len(got.Nodes) == 0 {
+			t.Fatal("the fixture walk emitted no nodes at all; the vocabulary assertions below " +
+				"would hold over an empty set and say nothing")
+		}
+		emitted := map[string]int{}
+		for _, node := range got.Nodes {
+			emitted[node.Type]++
+		}
+		for _, node := range got.Nodes {
+			if !slices.Contains(decl.NodeTypes, node.Type) {
+				t.Errorf(`the walk emitted the node %q with the node type %q, which the describe declaration does not name; it declares %v.
 The server refuses an undeclared node type by name on the first chunk, so this is every collect of this collector failing at ingest.`,
-				node.ID, node.Type, declared)
-			break
+					node.ID, node.Type, decl.NodeTypes)
+				break
+			}
 		}
-	}
-
-	for _, want := range declared {
-		if emitted[want] == 0 {
-			t.Errorf(`the describe declaration names the node type %q, which this walk emits on no node; the emitted types are %v.
+		for _, want := range decl.NodeTypes {
+			if emitted[want] == 0 {
+				t.Errorf(`the describe declaration names the node type %q, which this walk emits on no node; the emitted types are %v.
 A declared type nothing produces is a promise to a consumer that this collector does not keep.`, want, sortedKeys(emitted))
+			}
 		}
-	}
-}
+	})
 
-func TestEveryEmittedEdgeTypeIsDeclared(t *testing.T) {
-	got := walkTheFixtureOrganization(t)
-
-	// The known positive, on the same terms as the node row above.
-	if len(got.Edges) == 0 {
-		t.Fatal("the fixture walk emitted no edges at all; the assertion below would hold " +
-			"over an empty set")
-	}
-
-	declared := walk.Collector{}.Describe().EdgeTypes
-	for _, edge := range got.Edges {
-		if !slices.Contains(declared, edge.Type) {
-			t.Errorf("the walk emitted the edge %s -> %s with the edge type %q, which the "+
-				"describe declaration does not name; it declares %v.",
-				edge.FromID, edge.ToID, edge.Type, declared)
-			break
+	t.Run("edge_types", func(t *testing.T) {
+		// The known positive, on the same terms as the node half.
+		if len(got.Edges) == 0 {
+			t.Fatal("the fixture walk emitted no edges at all; the assertion below would hold " +
+				"over an empty set")
 		}
-	}
+		for _, edge := range got.Edges {
+			if !slices.Contains(decl.EdgeTypes, edge.Type) {
+				t.Errorf("the walk emitted the edge %s -> %s with the edge type %q, which the "+
+					"describe declaration does not name; it declares %v.",
+					edge.FromID, edge.ToID, edge.Type, decl.EdgeTypes)
+				break
+			}
+		}
+	})
 }
 
 // sortedKeys renders an emitted-type histogram's keys in a fixed order so a

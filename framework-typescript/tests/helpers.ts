@@ -6,8 +6,9 @@
 // layout and wrong in the other; the walk is right in both, and in the published
 // layout too.
 
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -169,4 +170,72 @@ export function runChild(
 /** The compiled path of a source file under this package, after the build. */
 export function compiled(relative: string): string {
   return join(packageRoot(), "dist", relative.replace(/\.ts$/, ".js"));
+}
+
+/** Parses key<TAB>value pairs the way all four readers do. First occurrence wins. */
+export function tabPairs(text: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const line of text.split("\n")) {
+    if (line.trim() === "" || line.startsWith("#")) continue;
+    const tab = line.indexOf("\t");
+    if (tab <= 0) continue;
+    // FIRST WINS, exactly as every reader's `awk ... | head -1` does, so a
+    // duplicated key cannot mean one thing here and another there.
+    if (!out.has(line.slice(0, tab))) out.set(line.slice(0, tab), line.slice(tab + 1));
+  }
+  return out;
+}
+
+/**
+ * Every top-level file in this package that IS a port manifest by shape: a
+ * key<TAB>value document declaring a `language`. Discovery rather than a name,
+ * so a rename on either side of the contract is visible instead of assumed.
+ */
+export function portManifestCandidates(): string[] {
+  const out: string[] = [];
+  const root = packageRoot();
+  for (const entry of readdirSync(root).sort()) {
+    const path = join(root, entry);
+    if (statSync(path).isDirectory()) continue;
+    let text: string;
+    try {
+      text = readText(path);
+    } catch {
+      continue; // a file this process cannot decode is not a manifest
+    }
+    if (tabPairs(text).has("language")) out.push(entry);
+  }
+  return out;
+}
+
+/** The name of the manifest this package actually carries, discovered by shape. */
+export function manifestName(): string {
+  const found = portManifestCandidates();
+  assert.equal(
+    found.length,
+    1,
+    `this package must carry exactly one port manifest at its root; found [${found.join(", ")}]`,
+  );
+  return found[0]!;
+}
+
+/** The manifest, parsed as its four readers parse it. */
+export function manifest(): Map<string, string> {
+  return tabPairs(readText(join(packageRoot(), manifestName())));
+}
+
+/** Every file this package ships or commits, except the build output and node_modules. */
+export function packageFiles(): string[] {
+  const out: string[] = [];
+  const skip = new Set(["node_modules", "dist", ".git"]);
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir).sort()) {
+      if (skip.has(entry)) continue;
+      const path = join(dir, entry);
+      if (statSync(path).isDirectory()) walk(path);
+      else out.push(path);
+    }
+  };
+  walk(packageRoot());
+  return out;
 }

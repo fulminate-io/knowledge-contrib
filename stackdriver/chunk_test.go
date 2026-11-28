@@ -3,6 +3,7 @@
 package main
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -10,16 +11,38 @@ import (
 // chunk_test.go — the window boundary, the chunk id's reproducibility, and the
 // payload round trip.
 
-// TestChunkWindowIsFlooredToTheEpochNotToTheCollect is the cell that catches a
-// first-entry-relative floor, and it is the reason a re-collect over a different
-// range still reconciles: the same entries under a DIFFERENT collect window must
-// produce the same chunk ids.
+// TestChunkWindowIsFlooredToTheEpochNotToTheCollect counts the chunks entries
+// make by where they fall against the five-minute buckets (baseTime, 12:00:00Z,
+// is a bucket edge), and is the cell that catches a first-entry-relative floor,
+// the reason a re-collect over a different range still reconciles: the same
+// entries under a DIFFERENT collect window must produce the same chunk ids.
 func TestChunkWindowIsFlooredToTheEpochNotToTheCollect(t *testing.T) {
-	// Two entries four minutes apart inside one five-minute bucket.
-	inside := []logEntry{
-		testEntry(0, severityInfo, "same shape here", labels("service", "api")),
-		testEntry(4*time.Minute, severityInfo, "same shape here", labels("service", "api")),
+	entryAt := func(offset time.Duration) logEntry {
+		return testEntry(offset, severityInfo, "same shape here", labels("service", "api"))
 	}
+	for _, tc := range []struct {
+		name    string
+		offsets []time.Duration
+		want    int
+	}{
+		{name: "two entries four minutes apart inside one bucket", offsets: []time.Duration{0, 4 * time.Minute}, want: 1},
+		{name: "two entries straddling a bucket edge",
+			offsets: []time.Duration{5*time.Minute - 5*time.Second, 5*time.Minute + 5*time.Second}, want: 2},
+		{name: "three entries in three buckets", offsets: []time.Duration{0, 6 * time.Minute, 12 * time.Minute}, want: 3},
+		{name: "two entries at one instant", offsets: []time.Duration{0, 0}, want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var entries []logEntry
+			for _, offset := range tc.offsets {
+				entries = append(entries, entryAt(offset))
+			}
+			if ids := chunkIDsFor(t, entries); len(ids) != tc.want {
+				t.Fatalf("%s made %d chunks, want %d", tc.name, len(ids), tc.want)
+			}
+		})
+	}
+
+	inside := []logEntry{entryAt(0), entryAt(4 * time.Minute)}
 	first := chunkIDsFor(t, inside)
 	if len(first) != 1 {
 		t.Fatalf("two entries inside one bucket made %d chunks, want 1", len(first))
@@ -43,47 +66,8 @@ func TestChunkWindowIsFlooredToTheEpochNotToTheCollect(t *testing.T) {
 	}
 }
 
-// TestEntriesStraddlingABucketEdgeLandInTwoChunks is the boundary arm, and its
-// same-run control is the single-bucket case above.
-func TestEntriesStraddlingABucketEdgeLandInTwoChunks(t *testing.T) {
-	// baseTime is 12:00:00Z exactly, which is a bucket edge for a five-minute
-	// window, so five seconds either side of 12:05:00Z straddles the next one.
-	straddling := []logEntry{
-		testEntry(5*time.Minute-5*time.Second, severityInfo, "same shape here", labels("service", "api")),
-		testEntry(5*time.Minute+5*time.Second, severityInfo, "same shape here", labels("service", "api")),
-	}
-	if ids := chunkIDsFor(t, straddling); len(ids) != 2 {
-		t.Fatalf("two entries straddling a bucket edge made %d chunks, want 2", len(ids))
-	}
-}
-
-// TestEntriesSpanningSeveralBucketsMakeOneChunkEach covers the many-bucket cell.
-func TestEntriesSpanningSeveralBucketsMakeOneChunkEach(t *testing.T) {
-	var entries []logEntry
-	for i := range 3 {
-		entries = append(entries, testEntry(time.Duration(i)*6*time.Minute, severityInfo,
-			"same shape here", labels("service", "api")))
-	}
-	if ids := chunkIDsFor(t, entries); len(ids) != 3 {
-		t.Fatalf("three entries in three buckets made %d chunks, want 3", len(ids))
-	}
-}
-
-// TestIdenticalTimestampsMakeOneChunk covers the degenerate cell.
-func TestIdenticalTimestampsMakeOneChunk(t *testing.T) {
-	entries := []logEntry{
-		testEntry(0, severityInfo, "same shape here", labels("service", "api")),
-		testEntry(0, severityInfo, "same shape here", labels("service", "api")),
-	}
-	ids := chunkIDsFor(t, entries)
-	if len(ids) != 1 {
-		t.Fatalf("two entries at one instant made %d chunks, want 1", len(ids))
-	}
-}
-
-// TestWindowStartAlignsToTheEpoch asserts the flooring directly, including the
-// negative side of the epoch, where an integer division truncates toward zero
-// rather than downward.
+// TestWindowStartAlignsToTheEpoch asserts the flooring directly for a timestamp
+// after the epoch, and that a zero window leaves the timestamp where it is.
 func TestWindowStartAlignsToTheEpoch(t *testing.T) {
 	ts := time.Date(2026, 9, 7, 12, 7, 30, 0, time.UTC)
 	if got := windowStart(ts, 5*time.Minute); !got.Equal(time.Date(2026, 9, 7, 12, 5, 0, 0, time.UTC)) {
@@ -141,8 +125,8 @@ func TestChunkPayloadRoundTrips(t *testing.T) {
 		if !got[i].Timestamp.Equal(want[i].Timestamp) {
 			t.Errorf("entry %d timestamp = %v, want %v", i, got[i].Timestamp, want[i].Timestamp)
 		}
-		if len(got[i].Vars) != len(want[i].Vars) {
-			t.Errorf("entry %d vars = %v, want %v", i, got[i].Vars, want[i].Vars)
+		if !slices.Equal(got[i].Vars, want[i].Vars) {
+			t.Errorf("entry %d vars = %q, want %q", i, got[i].Vars, want[i].Vars)
 		}
 	}
 }
@@ -177,19 +161,21 @@ func TestAssembleChunksRefusesMismatchedParallelSlices(t *testing.T) {
 }
 
 // TestChunkAssemblySkipsEntriesWithNoStreamOrTemplate is where the dangling-edge
-// defect is refused: an entry with no template must not produce a chunk, because
-// the CONTAINS edge from that chunk would name a template that does not exist.
+// defect is refused: an entry with no stream or no template must not produce a
+// chunk, because the edge from that chunk would name a node that does not exist.
 func TestChunkAssemblySkipsEntriesWithNoStreamOrTemplate(t *testing.T) {
 	entries := []logEntry{
 		testEntry(0, severityInfo, "m", nil),
 		testEntry(time.Second, severityInfo, "m", nil),
+		testEntry(2*time.Second, severityInfo, "m", nil),
 	}
-	chunks, err := assembleChunks(entries, []string{"s", "s"}, []string{"t", ""}, nil, defaultChunkWindow)
+	chunks, err := assembleChunks(entries, []string{"s", "", "s"}, []string{"t", "t", ""}, nil, defaultChunkWindow)
 	if err != nil {
 		t.Fatalf("assembling: %v", err)
 	}
 	if len(chunks) != 1 {
-		t.Fatalf("assembleChunks(entry with no template) = %d chunks, want 1: the entry with no template must be skipped", len(chunks))
+		t.Fatalf("assembleChunks(an entry with no stream, one with no template) = %d chunks, want 1: both "+
+			"entries must be skipped", len(chunks))
 	}
 	if chunks[0].EntryCount != 1 {
 		t.Errorf("the chunk holds %d entries, want 1", chunks[0].EntryCount)

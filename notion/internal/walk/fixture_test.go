@@ -242,7 +242,15 @@ type fixture struct {
 	// onRequest, when set, runs after each request is recorded with the
 	// number of requests recorded so far.
 	onRequest func(n int)
+	// cancelWalk ends the walk walkWith is running; overCap records that the
+	// fixture ended it for passing walkRequestCap.
+	cancelWalk context.CancelFunc
+	overCap    bool
 }
+
+// walkRequestCap is how many requests one fixture walk may make before the
+// fixture ends it and walkWith fails the test naming the most requested key.
+const walkRequestCap = 400
 
 func newFixture(t *testing.T, routes map[string][]answer) *fixture {
 	t.Helper()
@@ -290,9 +298,17 @@ func (f *fixture) serve(w http.ResponseWriter, r *http.Request) {
 	n := f.served[k]
 	f.served[k] = n + 1
 	hook, recordedCount := f.onRequest, len(f.requests)
+	var endWalk context.CancelFunc
+	if recordedCount > walkRequestCap && f.cancelWalk != nil {
+		f.overCap = true
+		endWalk = f.cancelWalk
+	}
 	f.mu.Unlock()
 	if hook != nil {
 		hook(recordedCount)
+	}
+	if endWalk != nil {
+		endWalk()
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if !found {
@@ -344,10 +360,34 @@ func (f *fixture) collector() walk.Collector {
 	}}
 }
 
+// walkWith runs the walk against the fixture. A walk that passes
+// walkRequestCap requests is ended and fails the test naming the most
+// requested key, so a paging cursor that never reaches the fixture, which
+// re-reads one page forever, fails here instead of at go test's timeout.
 func (f *fixture) walkWith(ctx context.Context, t *testing.T, p walk.Params) (framework.Result, error) {
 	t.Helper()
 	t.Setenv(walk.TokenVariable, fixtureToken)
-	return f.collector().Walk(ctx, "acme", p, framework.ForeignContext{})
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	f.mu.Lock()
+	f.cancelWalk = cancel
+	f.mu.Unlock()
+	res, err := f.collector().Walk(ctx, "acme", p, framework.ForeignContext{})
+	f.mu.Lock()
+	f.cancelWalk = nil
+	over := f.overCap
+	most, mostCount := "", 0
+	for k, n := range f.served {
+		if n > mostCount || (n == mostCount && k < most) {
+			most, mostCount = k, n
+		}
+	}
+	f.mu.Unlock()
+	if over {
+		t.Fatalf("the walk made more than %d requests and was ended; %s was requested %d times",
+			walkRequestCap, most, mostCount)
+	}
+	return res, err
 }
 
 func (f *fixture) mustWalk(t *testing.T, p walk.Params) framework.Result {

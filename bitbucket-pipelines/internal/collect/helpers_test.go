@@ -101,17 +101,6 @@ func runOne(
 	return bbgraph.Result{}, nil
 }
 
-// enumerationNames is every enumeration the walk runs, the repository listing
-// first.
-func enumerationNames(t *testing.T, fixture *fixtureServer) []string {
-	t.Helper()
-	names := []string{"bitbucket-repos"}
-	for _, sub := range collect.AfterRepos(fixture.client(), nil, fixtureHistoryDepth) {
-		names = append(names, sub.Name)
-	}
-	return names
-}
-
 // resourceIDs maps every emitted node id to its resource type.
 func resourceIDs(got bbgraph.Result) map[string]string {
 	out := make(map[string]string, len(got.Resources))

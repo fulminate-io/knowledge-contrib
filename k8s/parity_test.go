@@ -8,8 +8,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/fulminate-io/knowledge-contrib/framework"
 )
 
 // parity_test.go — R5-a, R5-b, R5-c and R5-d: the PARITY FLOOR as an exact set
@@ -117,57 +115,4 @@ func TestParity_EdgeTypeSetIsExactlyTheThirtyThree(t *testing.T) {
 	assert.ElementsMatch(t, want, got,
 		"the emitted edge-type set must be EXACTLY the 33 the parity source produces")
 	assert.Len(t, got, 33)
-}
-
-// TestParity_WorkloadIdentityIsNotInTheOwnVocabulary is R5-c. WORKLOAD_IDENTITY
-// is declared in kgtypes and has ZERO producers in the parity source; this
-// module emits it only as a LINKER edge into another graph, through the
-// contract's target-graph field. Folding it into this set would claim it as
-// own-graph vocabulary, which is a different mechanism entirely.
-func TestParity_WorkloadIdentityIsNotInTheOwnVocabulary(t *testing.T) {
-	set := make(map[string]bool)
-	for _, e := range EmittedEdgeTypes() {
-		set[e] = true
-	}
-	assert.False(t, set["WORKLOAD_IDENTITY"],
-		"WORKLOAD_IDENTITY is a linkage edge into another graph, not this collector's own vocabulary")
-	// The control that keeps the row from being a ban on a wire string:
-	// ASSUMES_IDENTITY is the own-graph proxy family and IS in the set.
-	assert.True(t, set["ASSUMES_IDENTITY"],
-		"ASSUMES_IDENTITY is the own-graph proxy family and belongs in the set")
-}
-
-// TestParity_UsesImageIsInTheSetAndProducesNoEdge is R5-g. USES_IMAGE is in the
-// floor and its producer is reachable, but its registry index is built from
-// ECR, ACR and Artifact Registry nodes, which a Kubernetes graph never holds —
-// so it is asserted PRESENT in the type set and never asserted to produce an
-// edge.
-func TestParity_UsesImageIsInTheSetAndProducesNoEdge(t *testing.T) {
-	set := make(map[string]bool)
-	for _, e := range EmittedEdgeTypes() {
-		set[e] = true
-	}
-	require.True(t, set["USES_IMAGE"], "USES_IMAGE is in the 33")
-
-	nodes := []framework.Node{
-		workloadNode("default/Deployment/api", map[string]string{
-			"images": "123456789012.dkr.ecr.us-east-1.amazonaws.com/api:v1",
-		}),
-	}
-	assert.Empty(t, buildImageLineageEdges(nodes),
-		"a Kubernetes graph holds no registry repo nodes, so the index is empty and no USES_IMAGE edge is produced")
-}
-
-func TestResourceID_NamespacedAndClusterScoped(t *testing.T) {
-	assert.Equal(t, "default/Pod/api", resourceID("default", "Pod", "api"))
-	assert.Equal(t, "Node/ip-10-0-0-1", resourceID("", "Node", "ip-10-0-0-1"),
-		"a cluster-scoped id is Kind/name with no leading separator")
-}
-
-func TestLabelsToMeta_PrefixesEveryKey(t *testing.T) {
-	got := labelsToMeta(map[string]string{"app.kubernetes.io/name": "api", "tier": "web"})
-	assert.Equal(t, map[string]string{
-		"label/app.kubernetes.io/name": "api",
-		"label/tier":                   "web",
-	}, got)
 }

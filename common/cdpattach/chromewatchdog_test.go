@@ -3,6 +3,7 @@
 package cdpattach
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -48,9 +49,10 @@ func TestHelperProcessStartsChromeAndHangs(t *testing.T) {
 
 // TestAScratchChromeDiesWithTheTestProcess runs this test binary as a child
 // that starts a scratch Chrome, waits until the child has recorded Chrome's
-// pid, kills the child with SIGKILL, and asserts that Chrome is gone within
-// waitFence, so no row leaves a browser behind. A child that exits before it
-// records the pid fails the row with the child's log.
+// pid, kills the child with SIGKILL, and waits until Chrome is gone, so no row
+// leaves a browser behind. When the context childContext returns ends first, the
+// row kills Chrome and fails. A child that exits before it records the pid
+// fails the row with the child's log.
 func TestAScratchChromeDiesWithTheTestProcess(t *testing.T) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "chrome.pid")
@@ -80,13 +82,14 @@ func TestAScratchChromeDiesWithTheTestProcess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the child recorded %q, not a pid", raw)
 	}
-	deadline := time.Now().Add(waitFence)
-	for syscall.Kill(pid, 0) == nil && time.Now().Before(deadline) {
+	ctx, cancel := childContext(t)
+	defer cancel()
+	for syscall.Kill(pid, 0) == nil && ctx.Err() == nil {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if syscall.Kill(pid, 0) == nil {
 		_ = syscall.Kill(pid, syscall.SIGKILL)
-		t.Fatalf("the scratch Chrome (pid %d) was still running %s after its test process died", pid, waitFence)
+		t.Fatalf("the scratch Chrome (pid %d) was still running when its wait ended (%v) after its test process died", pid, ctx.Err())
 	}
 }
 
@@ -149,17 +152,19 @@ func TestStopReturnsOnceEveryProcessOfTheScratchChromeHasExited(t *testing.T) {
 // TestAwaitGroupGoneEndsOnAnEmptyGroupAndKillsOneThatOutlivesTheGuard starts
 // two process groups whose leaders exit at once and leave one member running:
 // a member that exits after 0.3 s, for which awaitGroupGone returns nil, and a
-// member that outlives the guard, for which it returns an error and leaves the
-// group with no member.
+// member still running when the wait's context has ended, for which it returns an
+// error and leaves the group with no member.
 func TestAwaitGroupGoneEndsOnAnEmptyGroupAndKillsOneThatOutlivesTheGuard(t *testing.T) {
 	short := orphanGroup(t, "sleep 0.3")
-	if err := awaitGroupGone(short, waitFence); err != nil {
+	if err := awaitGroupGone(t.Context(), short); err != nil {
 		t.Errorf("awaitGroupGone on a group whose member exits after 0.3 s = %v, want nil", err)
 	}
 	stuck := orphanGroup(t, "sleep 30")
-	err := awaitGroupGone(stuck, 200*time.Millisecond)
+	ended, cancel := context.WithDeadline(t.Context(), time.Unix(0, 0))
+	defer cancel()
+	err := awaitGroupGone(ended, stuck)
 	if err == nil {
-		t.Errorf("awaitGroupGone on a group whose member runs for 30 s with a 200ms guard = nil, want an error")
+		t.Errorf("awaitGroupGone on a group whose member runs for 30 s under an ended context = nil, want an error")
 	}
 	if !errors.Is(syscall.Kill(-stuck, 0), syscall.ESRCH) {
 		t.Errorf("process group %d still has a member after awaitGroupGone returned %v", stuck, err)

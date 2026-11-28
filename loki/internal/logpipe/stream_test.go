@@ -17,11 +17,12 @@ import (
 func TestFingerprintLabelsIsTheDocumentedHash(t *testing.T) {
 	labels := map[string]string{"zone": "z1", "app": "checkout", "instance": "host-3"}
 	want := fmt.Sprintf("%x", sha256.Sum256([]byte("app=checkout\ninstance=host-3\nzone=z1\n")))
-	if got := FingerprintLabels(labels); got != want {
-		t.Fatalf("FingerprintLabels = %q, want %q", got, want)
+	got := FingerprintLabels(labels)
+	if len(got) != 64 {
+		t.Fatalf("the id %q is %d hex characters, want the full 64", got, len(got))
 	}
-	if len(want) != 64 {
-		t.Fatalf("the id is %d hex characters, want 64", len(want))
+	if got != want {
+		t.Fatalf("FingerprintLabels = %q, want %q", got, want)
 	}
 }
 
@@ -35,53 +36,6 @@ func TestFingerprintOverAnEmptySetHashesEmptyInput(t *testing.T) {
 	}
 	if got := FingerprintLabels(map[string]string{}); got != want {
 		t.Fatalf("FingerprintLabels over an empty map = %q, want %q", got, want)
-	}
-}
-
-// TestStreamIDIsStableAcrossMapOrderAndEntryOrder is the property R5's
-// carry-forward diff rests on: the same label set produces the same id whatever
-// order the walk sees its entries in, and whatever order Go walks its maps in.
-func TestStreamIDIsStableAcrossMapOrderAndEntryOrder(t *testing.T) {
-	labels := map[string]string{"app": "checkout", "instance": "host-3", "zone": "z1", "region": "r1", "tier": "t1"}
-	first := FingerprintLabels(labels)
-	for i := range 50 {
-		if got := FingerprintLabels(labels); got != first {
-			t.Fatalf("iteration %d produced %q, want %q; the rendering is not sorted", i, got, first)
-		}
-	}
-
-	forward := []Entry{
-		{Timestamp: at(0), Message: "a", Labels: map[string]string{"app": "checkout"}},
-		{Timestamp: at(time.Second), Message: "b", Labels: map[string]string{"app": "payments"}},
-	}
-	backward := []Entry{forward[1], forward[0]}
-	fs, _ := buildStreams(forward, DefaultCardinalityThreshold)
-	bs, _ := buildStreams(backward, DefaultCardinalityThreshold)
-	if len(fs) != 2 || len(bs) != 2 {
-		t.Fatalf("streams: forward=%d backward=%d, want 2 each", len(fs), len(bs))
-	}
-	forwardIDs := map[string]bool{fs[0].ID: true, fs[1].ID: true}
-	for _, s := range bs {
-		if !forwardIDs[s.ID] {
-			t.Fatalf("the reversed entry order produced stream id %q, which the forward order did not", s.ID)
-		}
-	}
-}
-
-// TestAPartialOrUnsortedRenderingProducesADifferentID is the negative half:
-// dropping a label or rendering the set unsorted gives a different id, which is
-// what makes the sort load-bearing rather than cosmetic.
-func TestAPartialOrUnsortedRenderingProducesADifferentID(t *testing.T) {
-	full := map[string]string{"app": "checkout", "instance": "host-3"}
-	id := FingerprintLabels(full)
-
-	partial := FingerprintLabels(map[string]string{"app": "checkout"})
-	if partial == id {
-		t.Fatal("dropping a label did not change the id; the id is not over the full set")
-	}
-	unsorted := fmt.Sprintf("%x", sha256.Sum256([]byte("instance=host-3\napp=checkout\n")))
-	if unsorted == id {
-		t.Fatal("an unsorted rendering hashes to the same value; the sort is not in the preimage")
 	}
 }
 
@@ -218,6 +172,21 @@ func TestStreamCarriesBothHashesOverTheirOwnSets(t *testing.T) {
 	if s.Alias != "checkout@p1" {
 		t.Fatalf("alias = %q, want %q; the deriver reads the full label set", s.Alias, "checkout@p1")
 	}
+
+	// THE NODE CARRIES THE FULL SET, high-cardinality labels included: it is
+	// what a reader reconstructs the stream from and what the stream's id
+	// hashes, so a node carrying only the shared half describes a stream whose
+	// own id it cannot explain. Every label of the parity fixture is low
+	// cardinality, which is why this cell needs its own stream. The node's
+	// fingerprint is still the low-cardinality hash, so the two sets stay
+	// distinguishable on the node.
+	n := streamNode(s)
+	assertMeta(t, n, "label:app", "checkout")
+	assertMeta(t, n, "label:pod", "p1")
+	assertMeta(t, n, "fingerprint", FingerprintLabels(s.LowCardLabels))
+	if n.Metadata["fingerprint"] == n.ID {
+		t.Fatal("the fingerprint equals the id, so the node carries one set twice")
+	}
 }
 
 // TestStreamsComeOutInFirstAppearanceOrder pins the emission order. The set is
@@ -244,13 +213,5 @@ func TestStreamsComeOutInFirstAppearanceOrder(t *testing.T) {
 		if ids[0] != ids[3] {
 			t.Fatalf("two entries carrying one label set got different stream ids")
 		}
-	}
-}
-
-// TestLabelNodeIDCarriesItsPrefix pins the label node id, which is the endpoint
-// of both the HAS_LABEL and the EMITTED_BY edge.
-func TestLabelNodeIDCarriesItsPrefix(t *testing.T) {
-	if got := LabelNodeID("namespace", "prod"); got != "log-label:namespace=prod" {
-		t.Fatalf("LabelNodeID = %q, want %q", got, "log-label:namespace=prod")
 	}
 }

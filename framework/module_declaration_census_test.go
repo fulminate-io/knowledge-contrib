@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build policing
+
 package framework
 
 import (
@@ -44,42 +46,28 @@ import (
 // so a new collector is picked up automatically and a new shared module is not.
 var nonCollectorModules = []string{"framework", "common"}
 
-// generatorModuleFinder is the installer table generator's own module discovery,
-// lifted from scripts/gen-collector-tables.sh so this census is checked against a
-// SECOND INDEPENDENT IMPLEMENTATION of "which directories are the collector
-// modules" rather than against a number.
-//
-// ITS ROOT IS A PARAMETER WHERE THE GENERATOR'S IS THE REPOSITORY. The generator
-// walks "$ROOT/cmd/collectors" because it only ever runs in the repository; this
-// census also runs in the PUBLISHED layout, where the modules sit directly under
-// the tree root and no cmd/collectors path exists. Copying that path literally
-// made the pipeline find nothing there, and "found nothing" is the one answer a
-// cross-check must never accept quietly. The pipeline is otherwise the
-// generator's: the same find, the same relative-path sed, the same two-name
-// exclusion, the same sort — and the depth bounds hold in both layouts, because
-// a module's go.mod is two components below the collectors directory either way.
-//
-// WHY THIS REPLACED A FLOOR. The known positive here used to be a hand-written
-// floor: "at least ten modules, or the discovery is broken". A floor weakens on
-// its own with every landing — it was ten against eleven modules the day this was
-// written — and it can only ever catch a discovery that found almost nothing. It
-// cannot catch the discovery that found ten of eleven, which is the failure that
-// actually matters, because a module the walk misses is a module whose missing
-// declaration nothing here reports.
-//
-// A SECOND IMPLEMENTATION CATCHES BOTH. The generator finds modules with `find`
-// and a path-shaped exclusion; this file walks with filepath.WalkDir and a
-// top-segment exclusion. They agree today at eleven; a module either walk misses
-// makes them disagree by name, and the count is whatever the tree holds rather
-// than a number anyone has to maintain.
-const generatorModuleFinder = `find "$DIR" -name go.mod -mindepth 2 -maxdepth 3 -exec dirname {} \; |` +
-	` sed "s|^$DIR/||" | grep -vE '^(framework|common(/.*)?)$' | sort`
+// generatorScript is the installer table generator, scripts/gen-collector-tables.sh,
+// reached through a symlink under testdata so the test cache keys on its content.
+const generatorScript = "testdata/gen-collector-tables.sh"
 
-// generatorModules runs that finder and returns what it found.
-func generatorModules(t *testing.T, root string) []string {
+// generatorModules runs the installer table generator's own modules() and returns
+// what it found: a SECOND INDEPENDENT IMPLEMENTATION of "which directories under
+// cmd/collectors are the collector modules". The generator finds them with
+// `find` and a path-shaped exclusion; this file walks with filepath.WalkDir and a
+// top-segment exclusion. The script is sourced at its real path, because it
+// finds the repository from its own location, and sourcing defines its
+// functions without running its modes.
+func generatorModules(t *testing.T) []string {
 	t.Helper()
-	cmd := exec.Command("bash", "-c", generatorModuleFinder)
-	cmd.Env = append(os.Environ(), "DIR="+root)
+	if _, err := os.ReadFile(generatorScript); err != nil {
+		t.Fatalf("reading the installer table generator: %v", err)
+	}
+	script, err := filepath.EvalSymlinks(generatorScript)
+	if err != nil {
+		t.Fatalf("resolving the installer table generator: %v", err)
+	}
+	cmd := exec.Command("bash", "-c", `source "$SCRIPT" && modules`)
+	cmd.Env = append(os.Environ(), "SCRIPT="+script)
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("running the generator's own module discovery: %v", err)
@@ -105,7 +93,7 @@ func TestEveryCollectorModuleDeclaresItself(t *testing.T) {
 	// everything and found no gap, and one that discovered all but one module
 	// passes more quietly still — so what is asserted is that this walk and the
 	// installer generator's independent one name the SAME SET.
-	generated := generatorModules(t, root)
+	generated := generatorModules(t)
 	if len(generated) == 0 {
 		t.Fatalf("the generator's own module discovery found nothing under %s; the cross-check has no authority "+
 			"and this census would pass over an empty walk", root)

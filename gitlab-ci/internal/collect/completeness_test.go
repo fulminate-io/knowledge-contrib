@@ -26,196 +26,227 @@ import (
 // gone, so a token that lost a membership between two collects would silently
 // delete what it could no longer read, and the collect would report success.
 //
-// Six outcomes, and each row asserts BOTH the verdict and the reason text.
+// Every row asserts BOTH the verdict and the reason text, and what the
+// enumeration kept as well as what it lost.
 
 // providerRefusalMessage is the message the recorded refusal carries. It is a
 // distinctive string so an assertion that it reached the reason cannot pass on
 // some other part of the text.
 const providerRefusalMessage = "insufficient_scope"
 
-// TestARefusedVariablesReadIsIncompleteAndNamesWhatItMissed is the row the
-// completeness fix rests on: the exact input class where the source provider is
-// wrong.
-func TestARefusedVariablesReadIsIncompleteAndNamesWhatItMissed(t *testing.T) {
-	api := fixtureAPI()
-	api.projectVarErr = map[int64]error{
-		apiID: refusal(http.StatusForbidden, providerRefusalMessage),
-	}
-
-	got, err := runOneAllowingError(t, api, "gitlab-variables")
-	if err == nil {
-		t.Fatal("a 403 on one project's variables produced a clean read. That is the source " +
-			"provider's defect: a walk that could not look asserts it saw everything")
-	}
-	if !errors.Is(err, collect.ErrDenied) {
-		t.Errorf("a 403 was not classified as a refusal: %v", err)
-	}
-	for _, want := range []string{"gitlab-variables", apiPath} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("the reason does not name %q: %v", want, err)
-		}
-	}
-
-	// THE PROVIDER'S OWN MESSAGE REACHES THE REASON, and this is the assertion
-	// that keeps the whole suite honest about reason TEXT rather than only about
-	// verdicts. The SDK's error renders the request and its own message; an error
-	// fixture whose request is incomplete makes that rendering PANIC, fmt recovers,
-	// and every reason a test reads carries a marker where the message belongs —
-	// so a regression in how this module wraps the provider's error would be
-	// invisible behind it.
-	if !strings.Contains(err.Error(), providerRefusalMessage) {
-		t.Errorf("the reason does not carry the provider's own message %q: %v",
-			providerRefusalMessage, err)
-	}
-	if strings.Contains(err.Error(), "PANIC=") {
-		t.Errorf("the reason carries a panic marker where the provider's message belongs, so no "+
-			"test here has seen what an operator will read: %v", err)
-	}
-
-	// THE GROUP'S OWN VARIABLES ARE STILL EMITTED. A refusal on one scope may not
-	// cost the operator the scopes that answered.
-	if _, ok := resourceIDs(got)["gitlab:acme/Variable/acme/GROUP_DEPLOY_TOKEN"]; !ok {
-		t.Error("the refusal on one project dropped the group's own variables, which were readable")
-	}
-}
-
-// TestTheSameFixtureWithNoRefusalIsComplete is the previous row's SAME-RUN KNOWN
-// POSITIVE, and the baseline every other row here is read against. Without it, a
-// collector that reported itself incomplete on every input would satisfy the
-// assertions above while proving nothing.
-func TestTheSameFixtureWithNoRefusalIsComplete(t *testing.T) {
-	got, errs, listerPartial := runAll(fixtureAPI())
-
-	for name, err := range errs {
-		if err != nil {
-			t.Errorf("the unmodified fixture made %s report %v; every refusal row is then "+
-				"asserting something true of every input", name, err)
-		}
-	}
-	if len(listerPartial) != 0 {
-		t.Errorf("the unmodified fixture's project discovery reported %v", listerPartial)
-	}
-	if len(got.Resources) == 0 {
-		t.Fatal("the clean read produced nothing, so its completeness says nothing")
-	}
-}
-
-// TestAnEnvironmentsReadTheProviderDoesNotAnswerIsAPartialRead is the 404 arm.
-func TestAnEnvironmentsReadTheProviderDoesNotAnswerIsAPartialRead(t *testing.T) {
-	api := fixtureAPI()
-	api.environmentsErr = map[int64]error{apiID: refusal(http.StatusNotFound, "404 Not Found")}
-
-	got, err := runOneAllowingError(t, api, "gitlab-environments")
-	if err == nil {
-		t.Fatal("a 404 on the environments read produced a clean result")
-	}
-	if !errors.Is(err, collect.ErrPartial) {
-		t.Errorf("a 404 was not classified as a partial read: %v", err)
-	}
-	if !strings.Contains(err.Error(), apiPath) {
-		t.Errorf("the reason does not name the project: %v", err)
-	}
-	// The protection rules of the same project were a SEPARATE call and still
-	// answered, so they are still emitted.
-	if _, ok := resourceIDs(got)["gitlab:acme/ProtectionRule/acme/api/production"]; !ok {
-		t.Error("the environments failure took the protection rules with it; the two are " +
-			"different calls and only one of them failed")
-	}
-}
-
-// TestAPartialPaginationKeepsThePageItAlreadyRead is the partial arm: a read
-// whose FIRST page succeeded and whose second failed keeps the first.
+// TestAFailedReadIsReportedAndKeepsWhatItRead injects one read failure per row,
+// runs the one enumeration that makes the read, and asserts the error's classes,
+// the reason text, the nodes that must survive and, per row, what is lost.
 //
-// DISCARDING IT WOULD BE THE LARGER LOSS. A group commonly answers one page and
-// then rate-limits or drops a connection; throwing away what it did answer turns
-// a small gap into a whole missing project.
-func TestAPartialPaginationKeepsThePageItAlreadyRead(t *testing.T) {
-	api := fixtureAPI()
-	api.environments[apiID] = pages[gl.Environment]{
-		{{ID: 10, Name: "production", State: "available"}},
-		{{ID: 12, Name: "review", State: "available"}},
-	}
-	api.failAfterPage = map[string]int64{fmt.Sprintf("environments:%d", apiID): 1}
-
-	got, err := runOneAllowingError(t, api, "gitlab-environments")
-	if err == nil {
-		t.Fatal("a failure mid-pagination produced a clean read")
-	}
-	ids := resourceIDs(got)
-	if _, ok := ids["gitlab:acme/Environment/acme/api/production"]; !ok {
-		t.Error("the page that was already read was discarded when the next one failed")
-	}
-	if _, ok := ids["gitlab:acme/Environment/acme/api/review"]; ok {
-		t.Error("the page that failed was returned anyway; this row is not measuring a partial read")
-	}
-}
-
-// TestAPipelineDefinitionThatDoesNotParseKeepsItsNodeAndLosesItsEdges is the
-// decision this collector makes about the one read whose failure costs edges
-// rather than nodes.
-//
-// THE SOURCE PROVIDER DROPS THE NODE TOO, so a project with a broken definition
-// looks there like a project with none. Here the node is kept — the file was read
-// and it exists — its two derived metadata keys are OMITTED rather than written
-// as zero, and the walk says what it could not understand.
-func TestAPipelineDefinitionThatDoesNotParseKeepsItsNodeAndLosesItsEdges(t *testing.T) {
-	api := fixtureAPI()
-	api.files["1/.gitlab-ci.yml"] = encodedFile("build:\n  script:\n   - echo\n\t- tab is not YAML\n")
-
-	got, err := runOneAllowingError(t, api, "gitlab-pipelines")
-	if err == nil {
-		t.Fatal("a definition that does not parse produced a clean result; the edges its text " +
-			"declares are then missing with nothing saying so")
-	}
-	if !errors.Is(err, collect.ErrPartial) {
-		t.Errorf("an unparseable definition was not classified as a partial read: %v", err)
-	}
-	if !strings.Contains(err.Error(), apiPath) {
-		t.Errorf("the reason does not name the project whose definition was lost: %v", err)
-	}
-
+// THE FIRST ROW IS THE ONE THE COMPLETENESS FIX RESTS ON: the exact input class
+// where the source provider is wrong. The baseline every row here is read against,
+// an unmodified fixture that reads clean, is the first row of the shared
+// discovery's table in discovery_completeness_test.go.
+func TestAFailedReadIsReportedAndKeepsWhatItRead(t *testing.T) {
 	const pipeline = "gitlab:acme/Pipeline/acme/api/main"
-	res, ok := resourceByID(got, pipeline)
-	if !ok {
-		t.Fatalf("the pipeline node %q was dropped along with its parse", pipeline)
-	}
-	if res.Content == "" {
-		t.Error("the pipeline node carries no content; the document was read and it is what the " +
-			"node is for")
-	}
-	for _, key := range []string{"job_count", "has_stages"} {
-		if _, present := res.Metadata[key]; present {
-			t.Errorf("the pipeline node declares %q from a document that did not parse; this "+
-				"collector did not learn it and a zero would read as a fact", key)
-		}
-	}
-	for _, rel := range got.Relations {
-		if rel.FromID == pipeline && rel.Type != glgraph.EdgeBelongsTo {
-			t.Errorf("a %s edge survived a definition that did not parse: %s -> %s",
-				rel.Type, rel.FromID, rel.ToID)
-		}
-	}
-}
+	const runner = "gitlab:acme/Runner/1"
 
-// TestAProjectWithNoPipelineDefinitionIsNotAnIncompleteness is the arm that must
-// NOT count against the walk. The provider answered, and the answer is that the
-// file is not there.
-func TestAProjectWithNoPipelineDefinitionIsNotAnIncompleteness(t *testing.T) {
-	got, err := runOneAllowingError(t, fixtureAPI(), "gitlab-pipelines")
-	if err != nil {
-		t.Fatalf("the fixture has three projects with no .gitlab-ci.yml and the enumeration "+
-			"reported %v; a file that is not there is not a read that failed", err)
-	}
-	// The known positive: the two projects that DO have one produced their nodes,
-	// so this is an enumeration that read something rather than one that read
-	// nothing and reported no error.
-	ids := resourceIDs(got)
-	for _, want := range []string{
-		"gitlab:acme/Pipeline/acme/api/main",
-		"gitlab:acme/Pipeline/acme/legacy/master",
+	for _, arm := range []struct {
+		name        string
+		inject      func(api *fakeAPI)
+		enumeration string
+		sentinels   []error
+		reason      []string
+		survive     []string
+		check       func(t *testing.T, got glgraph.Result, err error)
+	}{
+		{
+			name: "variables-refused",
+			inject: func(api *fakeAPI) {
+				api.projectVarErr = map[int64]error{apiID: refusal(http.StatusForbidden, providerRefusalMessage)}
+			},
+			enumeration: "gitlab-variables",
+			sentinels:   []error{collect.ErrDenied},
+			// THE PROVIDER'S OWN MESSAGE REACHES THE REASON, and this is the
+			// assertion that keeps the whole suite honest about reason TEXT rather
+			// than only about verdicts.
+			reason: []string{"gitlab-variables", apiPath, providerRefusalMessage},
+			// THE GROUP'S OWN VARIABLES ARE STILL EMITTED. A refusal on one scope
+			// may not cost the operator the scopes that answered.
+			survive: []string{"gitlab:acme/Variable/acme/GROUP_DEPLOY_TOKEN"},
+			check: func(t *testing.T, _ glgraph.Result, err error) {
+				// The SDK's error renders the request and its own message; an error
+				// fixture whose request is incomplete makes that rendering PANIC, fmt
+				// recovers, and every reason a test reads carries a marker where the
+				// message belongs, so a regression in how this module wraps the
+				// provider's error would be invisible behind it.
+				if strings.Contains(err.Error(), "PANIC=") {
+					t.Errorf("the reason carries a panic marker where the provider's message belongs, so no "+
+						"test here has seen what an operator will read: %v", err)
+				}
+			},
+		},
+		{
+			name: "environments-not-answered",
+			inject: func(api *fakeAPI) {
+				api.environmentsErr = map[int64]error{apiID: refusal(http.StatusNotFound, "404 Not Found")}
+			},
+			enumeration: "gitlab-environments",
+			sentinels:   []error{collect.ErrPartial},
+			reason:      []string{apiPath},
+			// The protection rules of the same project were a SEPARATE call and
+			// still answered, so they are still emitted.
+			survive: []string{"gitlab:acme/ProtectionRule/acme/api/production"},
+		},
+		{
+			// A read whose FIRST page succeeded and whose second failed keeps the
+			// first. DISCARDING IT WOULD BE THE LARGER LOSS: a group commonly
+			// answers one page and then rate-limits or drops a connection.
+			name: "partial-pagination",
+			inject: func(api *fakeAPI) {
+				api.environments[apiID] = pages[gl.Environment]{
+					{{ID: 10, Name: "production", State: "available"}},
+					{{ID: 12, Name: "review", State: "available"}},
+				}
+				api.failAfterPage = map[string]int64{fmt.Sprintf("environments:%d", apiID): 1}
+			},
+			enumeration: "gitlab-environments",
+			survive:     []string{"gitlab:acme/Environment/acme/api/production"},
+			check: func(t *testing.T, got glgraph.Result, _ error) {
+				if _, ok := resourceIDs(got)["gitlab:acme/Environment/acme/api/review"]; ok {
+					t.Error("the page that failed was returned anyway; this row is not measuring a partial read")
+				}
+			},
+		},
+		{
+			// THE SOURCE PROVIDER DROPS THE NODE TOO, so a project with a broken
+			// definition looks there like a project with none. Here the node is kept,
+			// its two derived metadata keys are OMITTED rather than written as zero,
+			// and the walk says what it could not understand.
+			name: "definition-does-not-parse",
+			inject: func(api *fakeAPI) {
+				api.files["1/.gitlab-ci.yml"] = encodedFile("build:\n  script:\n   - echo\n\t- tab is not YAML\n")
+			},
+			enumeration: "gitlab-pipelines",
+			sentinels:   []error{collect.ErrPartial},
+			reason:      []string{apiPath},
+			survive:     []string{pipeline},
+			check: func(t *testing.T, got glgraph.Result, _ error) {
+				res, _ := resourceByID(got, pipeline)
+				if res.Content == "" {
+					t.Error("the pipeline node carries no content; the document was read and it is what the " +
+						"node is for")
+				}
+				for _, key := range []string{"job_count", "has_stages"} {
+					if _, present := res.Metadata[key]; present {
+						t.Errorf("the pipeline node declares %q from a document that did not parse; this "+
+							"collector did not learn it and a zero would read as a fact", key)
+					}
+				}
+				for _, rel := range got.Relations {
+					if rel.FromID == pipeline && rel.Type != glgraph.EdgeBelongsTo {
+						t.Errorf("a %s edge survived a definition that did not parse: %s -> %s",
+							rel.Type, rel.FromID, rel.ToID)
+					}
+				}
+			},
+		},
+		{
+			// The source provider reports this one at DEBUG and returns, so at
+			// default verbosity a runner's whole tag set disappears with no signal.
+			name: "runner-detail-refused",
+			inject: func(api *fakeAPI) {
+				api.runnerDetailsErr = map[int64]error{1: refusal(http.StatusForbidden, "403 Forbidden")}
+			},
+			enumeration: "gitlab-runners",
+			reason:      []string{"runner 1"},
+			survive:     []string{runner},
+			check: func(t *testing.T, got glgraph.Result, _ error) {
+				if !hasRelation(got, runner, "gitlab:acme/Group/acme", glgraph.EdgeBelongsTo) {
+					t.Error("the runner lost its parent edge too; the node and the edge are emitted before " +
+						"the detail read, so a detail failure costs the tags and nothing else")
+				}
+				for _, rel := range got.Relations {
+					if rel.FromID == runner && rel.Type == glgraph.EdgeHasLabel {
+						t.Errorf("a HAS_LABEL edge survived a detail read that failed: %s -> %s",
+							rel.FromID, rel.ToID)
+					}
+				}
+				// The known positive: the OTHER runners still have their tags, so
+				// this is one runner's loss rather than the enumeration's.
+				if !hasRelation(got, "gitlab:acme/Runner/2", "gitlab:acme/RunnerTag/docker", glgraph.EdgeHasLabel) {
+					t.Error("the other runners lost their tags too")
+				}
+			},
+		},
+		{
+			// The second DEBUG-level swallow in the source provider.
+			name: "protected-environments-refused",
+			inject: func(api *fakeAPI) {
+				api.protectedEnvsErr = map[int64]error{apiID: refusal(http.StatusForbidden, "403 Forbidden")}
+			},
+			enumeration: "gitlab-environments",
+			reason:      []string{"protected environments"},
+			survive:     []string{"gitlab:acme/Environment/acme/api/production"},
+			check: func(t *testing.T, got glgraph.Result, _ error) {
+				if countByType(got, glgraph.ResourceTypeProtectionRule) != 0 {
+					t.Error("a protection rule survived a read that failed")
+				}
+			},
+		},
+		{
+			// The run was enumerated and only its contents were unreadable.
+			name: "job-listing-failed",
+			inject: func(api *fakeAPI) {
+				api.jobsErr = map[string]error{"1/100": refusal(http.StatusInternalServerError, "500")}
+			},
+			enumeration: "gitlab-pipeline-runs",
+			reason:      []string{"pipeline run 100"},
+			survive:     []string{"gitlab:acme/PipelineRun/acme/api/100"},
+			check: func(t *testing.T, got glgraph.Result, _ error) {
+				if countByType(got, glgraph.ResourceTypeJob) != 0 {
+					t.Error("a job survived a listing that failed")
+				}
+			},
+		},
+		{
+			// An enumeration refused one project and unable to reach another has two
+			// different things wrong with it, and an operator fixes them differently.
+			name: "both-classes",
+			inject: func(api *fakeAPI) {
+				api.projectVarErr = map[int64]error{
+					apiID: refusal(http.StatusForbidden, "403 Forbidden"),
+					webID: refusal(http.StatusInternalServerError, "500 Server Error"),
+				}
+			},
+			enumeration: "gitlab-variables",
+			sentinels:   []error{collect.ErrDenied, collect.ErrPartial},
+			reason:      []string{apiPath, webPath},
+		},
 	} {
-		if _, ok := ids[want]; !ok {
-			t.Errorf("the pipeline node %q is missing, so the clean verdict above says nothing", want)
-		}
+		t.Run(arm.name, func(t *testing.T) {
+			api := fixtureAPI()
+			arm.inject(api)
+
+			got, err := runOneAllowingError(t, api, arm.enumeration)
+			if err == nil {
+				t.Fatalf("the failed read produced a clean result from %s. That is the source provider's "+
+					"defect: a walk that could not look asserts it saw everything", arm.enumeration)
+			}
+			for _, sentinel := range arm.sentinels {
+				if !errors.Is(err, sentinel) {
+					t.Errorf("the error is not classified as %v: %v", sentinel, err)
+				}
+			}
+			for _, want := range arm.reason {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the reason does not name %q: %v", want, err)
+				}
+			}
+			ids := resourceIDs(got)
+			for _, want := range arm.survive {
+				if _, ok := ids[want]; !ok {
+					t.Fatalf("%q was dropped along with the read that failed", want)
+				}
+			}
+			if arm.check != nil {
+				arm.check(t, got, err)
+			}
+		})
 	}
 }

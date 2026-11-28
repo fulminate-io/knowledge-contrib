@@ -51,7 +51,7 @@ rather than as the message that was printed. Diagnostics go to stderr.
 
 ### Three checked-in JSON Schema files are the contract
 
-The contract is three documents, 21, 50 and 88 lines, all in this module's
+The contract is three documents, 21, 50 and 79 lines, all in this module's
 `contract/` directory and byte-identical to the copies the client checks in.
 They are checked in, rather than generated from a Go type, because the reader
 they exist for is writing a collector in another language.
@@ -64,7 +64,7 @@ Between them they require **eight properties**:
 | out | `nodes` | an array; every item requires `id` and `type` |
 | out | `edges` | an array; every item requires `from_id`, `to_id` and `type` |
 | out | `walk_complete` | a boolean, the completeness assertion |
-| describe | `behavior` | the suggested `summarize`, `embed` and `sync` defaults with the three field lists |
+| describe | `behavior` | the suggested `embed` and `sync` defaults with the two field lists |
 | describe | `node_types` | the node type vocabulary this collector emits |
 | describe | `edge_types` | the edge type vocabulary this collector emits |
 | describe | `environment` | the environment variable names, each with its class |
@@ -189,8 +189,8 @@ is written.
 
 The declaration carries:
 
-- `behavior`: the suggested `summarize`, `embed` and `sync` defaults, and the
-  embed, summary and BM25 field lists;
+- `behavior`: the suggested `embed` and `sync` defaults, and the embed and BM25
+  field lists;
 - `node_type_overrides`: per-node-type overrides of those lists, keyed by node
   type;
 - `node_types` and `edge_types`: the vocabularies this collector emits;
@@ -203,11 +203,15 @@ writes the entry from it: the field lists, the overrides, the environment names
 and classes, the foreign context and the vocabulary all come from the
 declaration rather than from the operator's typing.
 
-**Summarize and embed are the exception, and the asymmetry is deliberate.** Both
-remain operator flags, both default OFF, and the collector's suggestion is
-printed in the add output and never applied. An operator flag overrides a
-declared value. Everything else in the entry comes from the collector; these two
-never do, because they spend money.
+**Embed is the exception, and the asymmetry is deliberate.** It remains an
+operator flag, it defaults OFF, and the collector's suggestion is printed in the
+add output and never applied. An operator flag overrides a declared value.
+Everything else in the entry comes from the collector; this one never does,
+because it spends money.
+
+There is no summarizer opt-in. A collector that wants its nodes summarized
+writes the summary on each node it emits (`Node.Summary`), and that summary is
+stored, embedded and indexed as the family's field lists declare.
 
 The declaration carries environment variable names and never their values. A
 variable
@@ -222,7 +226,7 @@ and says so once in the collect output.
 
 ## What this module adds
 
-Everything above is the contract. This module is 1499 lines of Go across ten
+Everything above is the contract. This module is 1497 lines of Go across ten
 files that implement it once, so that none of it is visible to a collector:
 
 | Symbol | What it is |

@@ -111,20 +111,20 @@ the instance — conventionally the AWS account id.
 ```
 
 **No `behavior` block is needed to search the graph.** An entry that declares
-none is keyword-searchable from its first collect, and it is neither summarized
-nor embedded: both of those are LLM calls, so they are opt-in per collector.
+none is keyword-searchable from its first collect, and it is not embedded:
+embedding is a provider call, so it is opt-in per collector.
 
-Add them if you want semantic search over this graph, either on the command line
+Add it if you want semantic search over this graph, either on the command line
 or by editing the entry:
 
 ```
 knowledge collector add --tool collect_aws --embeddable=true aws -- /home/knowledge/.knowledge/bin/knowledge-collector-aws
 ```
 
-`--summarizable=true` opts into LLM summaries the same way. Nodes this collector
-already summarized are never re-summarized, so opting in fills only the gaps.
+There is no summarizer opt-in: the one-line summary on each node is this
+collector's own, written by the walk.
 
-The field lists (`--embed-fields`, `--summarize-fields`, `--bm25-fields`, each
+The field lists (`--embed-fields`, `--bm25-fields`, each
 repeatable) choose which node fields the text is composed from. Leave them out
 and the default is `symbol_name`, `summary`, `keywords`, `description` and
 `content`. The two this collector fills are `summary`, the one-line description
@@ -314,9 +314,10 @@ what you transcribe. Two consequences worth knowing:
 - **The node and edge types it declares are CLOSED once registered.** A collect
   carrying a type outside them is refused at ingest, by name, and nothing is
   written. That is what makes the vocabulary worth reading.
-- **Summarizing and embedding stay yours.** The declaration SUGGESTS them and
-  `collector add` prints the suggestion; what is written comes from your
-  `--summarize` and `--embed` flags alone.
+- **Embedding stays yours.** The declaration SUGGESTS it and `collector add`
+  prints the suggestion; what is written comes from your `--embed` flag alone.
+- **Summaries are this collector's own.** The walk writes a one-line summary on
+  every node; there is no summarizer opt-in.
 
 Its binary answers two of the same questions on argv, which is how the installer
 builds its table without speaking MCP:

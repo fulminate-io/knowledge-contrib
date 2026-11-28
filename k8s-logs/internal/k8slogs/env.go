@@ -183,12 +183,10 @@ func ExampleEntry(targetOS string, inCluster bool, command string) (string, erro
 				"tool":    ToolName,
 				"env":     env,
 				"behavior": map[string]any{
-					"syncable":         true,
-					"summarizable":     true,
-					"embeddable":       true,
-					"bm25_fields":      GraphBM25Fields,
-					"embed_fields":     GraphEmbedFields,
-					"summarize_fields": GraphSummarizeFields,
+					"syncable":     true,
+					"embeddable":   true,
+					"bm25_fields":  GraphBM25Fields,
+					"embed_fields": GraphEmbedFields,
 				},
 				"node_types": nodeTypeOverrides(),
 				// THE FOREIGN-GRAPH CONTEXT THIS COLLECTOR DECLARES, carried into
@@ -210,15 +208,13 @@ func ExampleEntry(targetOS string, inCluster bool, command string) (string, erro
 
 // The graph-wide indexed field lists this collector declares.
 //
-// `content` IS ABSENT FROM ALL THREE, and that is the field choice that matters
-// most. A chunk node's Content is the COMPRESSED payload carried as a string,
-// so naming content graph-wide would embed, summarize and index compressed
-// bytes for every chunk in the graph — the largest node type by far, and the
-// one whose text is not text.
+// `content` IS ABSENT FROM BOTH, and that is the field choice that matters most.
+// A chunk node's Content is the COMPRESSED payload carried as a string, so naming
+// content graph-wide would embed and index compressed bytes for every chunk in
+// the graph — the largest node type by far, and the one whose text is not text.
 var (
-	GraphBM25Fields      = []string{"symbol_name", "description", "summary"}
-	GraphEmbedFields     = []string{"symbol_name", "description", "summary"}
-	GraphSummarizeFields = []string{"symbol_name", "description"}
+	GraphBM25Fields  = []string{"symbol_name", "description"}
+	GraphEmbedFields = []string{"symbol_name", "description"}
 )
 
 // nodeTypeOverrides narrows the cascade per node type. The chunk is the one

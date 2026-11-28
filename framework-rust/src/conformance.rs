@@ -122,11 +122,15 @@ pub enum Mode {
     BadDeclaration,
     /// Serves a describe tool that reports an error result.
     DescribeError,
+    /// Serves the describe tool of a collector built before 0.12.0: its schema
+    /// and declaration carry behavior.summarizable, and its declaration an
+    /// override's summarize_fields.
+    RetiredBehaviorKey,
 }
 
 /// STUB_MODES is the whole mode vocabulary, in the order the client's own stub
 /// declares it.
-pub const STUB_MODES: [Mode; 20] = [
+pub const STUB_MODES: [Mode; 21] = [
     Mode::Conforming,
     Mode::EnvReport,
     Mode::NoOutputSchema,
@@ -147,6 +151,7 @@ pub const STUB_MODES: [Mode; 20] = [
     Mode::BadDescribeSchema,
     Mode::BadDeclaration,
     Mode::DescribeError,
+    Mode::RetiredBehaviorKey,
 ];
 
 impl Mode {
@@ -173,6 +178,7 @@ impl Mode {
             Mode::BadDescribeSchema => "bad-describe-schema",
             Mode::BadDeclaration => "bad-declaration",
             Mode::DescribeError => "describe-error",
+            Mode::RetiredBehaviorKey => "retired-behavior-key",
         }
     }
 
@@ -200,6 +206,28 @@ impl Mode {
             }
             return Some(out);
         }
+        if *self == Mode::RetiredBehaviorKey {
+            let mut out = contract_schema_map(DESCRIBE_CONTRACT_JSON);
+            if let Some(behavior) = out
+                .get_mut("properties")
+                .and_then(Value::as_object_mut)
+                .and_then(|props| props.get_mut("behavior"))
+                .and_then(Value::as_object_mut)
+            {
+                if let Some(props) = behavior
+                    .get_mut("properties")
+                    .and_then(Value::as_object_mut)
+                {
+                    props.insert("summarizable".into(), json!({"type": "boolean"}));
+                }
+                if let Some(required) = behavior.get_mut("required").and_then(Value::as_array_mut) {
+                    if !required.iter().any(|v| v == "summarizable") {
+                        required.push(json!("summarizable"));
+                    }
+                }
+            }
+            return Some(out);
+        }
         Some(contract_schema_map(DESCRIBE_CONTRACT_JSON))
     }
 
@@ -214,6 +242,19 @@ impl Mode {
                     unreachable!("the declaration is an object")
                 };
                 doc.remove("behavior");
+                Some(Value::Object(doc))
+            }
+            Mode::RetiredBehaviorKey => {
+                let Value::Object(mut doc) = conforming_declaration() else {
+                    unreachable!("the declaration is an object")
+                };
+                if let Some(behavior) = doc.get_mut("behavior").and_then(Value::as_object_mut) {
+                    behavior.insert("summarizable".into(), Value::Bool(true));
+                }
+                doc.insert(
+                    "node_type_overrides".into(),
+                    json!({"epic": {"summarize_fields": ["content"]}}),
+                );
                 Some(Value::Object(doc))
             }
             _ => Some(conforming_declaration()),
@@ -394,7 +435,7 @@ pub const DESCRIBE_ERROR_TEXT: &str = "the collector cannot describe itself righ
 pub fn conforming_declaration() -> Value {
     json!({
         "behavior": {
-            "summarizable": true, "embeddable": false, "syncable": true,
+            "embeddable": false, "syncable": true,
             "embed_fields": ["summary"]
         },
         "node_types": ["issue", "epic"],
@@ -604,7 +645,7 @@ impl ServerHandler for StubServer {
 ///
 /// ARGV IS THE ONE CHANNEL THAT SURVIVES, and that is the whole reason for the
 /// flag. A collector's environment is the registration entry's block and nothing
-/// else — that is the property four of the eleven dialing tests exist to prove —
+/// else — that is the property the env-report rows of the dialing tests exist to prove —
 /// so a variable the CI leg exports does not reach this child. The seam takes a
 /// COMMAND WITH ARGUMENTS, and arguments are delivered verbatim.
 ///

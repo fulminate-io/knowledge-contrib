@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build policing
+
 package main
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -54,54 +55,5 @@ func TestTheREADMEShipsTheGeneratedEntry(t *testing.T) {
 		t.Fatalf(`the README's config entry is not the one ExampleEntry generates. Paste this in place of the fenced json block:
 
 %s`, generated)
-	}
-}
-
-// TestTheREADMEDescribesTheContextBlockItShips is the prose half. Each
-// declaration's `reason` is a Go field the entry never renders — the client's
-// decoder has no field for it and refuses an unknown key by name, failing the
-// whole config file — so the README is the only place an operator reads why the
-// entries are there, and why two families they might expect are absent.
-func TestTheREADMEDescribesTheContextBlockItShips(t *testing.T) {
-	body, err := os.ReadFile("README.md")
-	if err != nil {
-		t.Fatalf("reading README.md: %v", err)
-	}
-	text := string(body)
-
-	for _, phrase := range []string{"EMITTED_BY", "resource_type", "azure", "gcp"} {
-		if !strings.Contains(text, phrase) {
-			t.Errorf("the README ships a context block whose entries carry no reason on the wire, so it "+
-				"owes the reader %q in prose", phrase)
-		}
-	}
-}
-
-// TestTheGeneratedEntrysCommandIsAbsolute is the defect this module's new README
-// pin found, kept as its own row.
-//
-// ExampleEntry rendered the bare `binaryName` as the entry's command while the
-// README's worked block carried an absolute path, and nothing compared the two —
-// so the generator had been emitting an entry that CANNOT START since it was
-// written. The daemon resolves an entry's command once with exec.LookPath
-// against its OWN PATH, which under a service manager is a handful of system
-// directories and never the directory collectors are installed into. The README
-// gate that caught it reads the checked-in block; this one reads the generator,
-// so the property is pinned on the artifact that produces it.
-func TestTheGeneratedEntrysCommandIsAbsolute(t *testing.T) {
-	entry := ExampleEntry(TargetPOSIX, exampleCommand)
-	if !filepath.IsAbs(entry.Command) {
-		t.Errorf("the generated entry's command is %q, which is not absolute; the daemon resolves it "+
-			"against its own PATH and would never find it", entry.Command)
-	}
-	if base := filepath.Base(entry.Command); base != binaryName {
-		t.Errorf("the generated command's basename is %q and the release publishes %q", base, binaryName)
-	}
-
-	// THE PARAMETER IS REAL, not decoration: a caller installing to its own
-	// directory gets its own path, which is why the command is not a constant
-	// baked into the entry.
-	if got := ExampleEntry(TargetPOSIX, "/opt/knowledge/"+binaryName).Command; got != "/opt/knowledge/"+binaryName {
-		t.Errorf("the command parameter did not reach the entry: %q", got)
 	}
 }

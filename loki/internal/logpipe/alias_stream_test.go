@@ -2,7 +2,10 @@
 
 package logpipe
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // alias_stream_test.go — the stream alias deriver, on three axes.
 //
@@ -22,176 +25,97 @@ import "testing"
 
 func aliasOf(labels map[string]string) string { return AliasFor(&Stream{Labels: labels}) }
 
-// TestStreamAliasDispatchesOnLabelKeysInOrder is axis 1.
-func TestStreamAliasDispatchesOnLabelKeysInOrder(t *testing.T) {
+// TestStreamAliasDerivation holds every case of the three axes, each through
+// AliasFor. Every non-empty alias is first checked for a leading or trailing
+// reserved separator: an arm written as an unconditional sanitize(a) +
+// separator + sanitize(b) emits ".OOMKilled", ".rt", ".lg" and "ls." on the
+// collapse cases, and a collapsed alias carries no separator at all.
+func TestStreamAliasDerivation(t *testing.T) {
 	cases := []struct {
+		axis   string
 		name   string
 		labels map[string]string
 		want   string
 	}{
-		{name: "k8s wins on reason", labels: map[string]string{"reason": "OOMKilled", "pod_name": "api-7b6"}, want: "api-7b6.OOMKilled"},
-		{name: "cloudwatch on log_stream", labels: map[string]string{"log_stream": "ecs-task", "service": "api-server"}, want: "ecs-task.api-server"},
+		// AXIS 1, the dispatch: every arm of inferProvider in its order.
+		{axis: "dispatch", name: "k8s wins on reason", labels: map[string]string{"reason": "OOMKilled", "pod_name": "api-7b6"}, want: "api-7b6.OOMKilled"},
+		{axis: "dispatch", name: "cloudwatch on log_stream", labels: map[string]string{"log_stream": "ecs-task", "service": "api-server"}, want: "ecs-task.api-server"},
 		// The leading slash of a log group name is unsafe, so it would open the
 		// component with a dash; sanitize TRIMS it, which is why this reads
 		// "aws-lambda-fn" and not "-aws-lambda-fn".
-		{name: "cloudwatch on log_group", labels: map[string]string{"log_group": "/aws/lambda/fn", "log_stream": "s1"}, want: "s1.aws-lambda-fn"},
-		{name: "stackdriver on resource_type", labels: map[string]string{"resource_type": "k8s_container", "host": "api-7b6"}, want: "api-7b6.k8s_container"},
-		{name: "loki on app", labels: map[string]string{"app": "checkout", "instance": "host-3"}, want: "checkout@host-3"},
-		{name: "generic when no discriminator", labels: map[string]string{"job": "j1", "namespace": "prod"}, want: "job=j1.namespace=prod"},
-
+		{axis: "dispatch", name: "cloudwatch on log_group", labels: map[string]string{"log_group": "/aws/lambda/fn", "log_stream": "s1"}, want: "s1.aws-lambda-fn"},
+		{axis: "dispatch", name: "stackdriver on resource_type", labels: map[string]string{"resource_type": "k8s_container", "host": "api-7b6"}, want: "api-7b6.k8s_container"},
+		{axis: "dispatch", name: "loki on app", labels: map[string]string{"app": "checkout", "instance": "host-3"}, want: "checkout@host-3"},
+		{axis: "dispatch", name: "generic when no discriminator", labels: map[string]string{"job": "j1", "namespace": "prod"}, want: "job=j1.namespace=prod"},
 		// THE ORDER IS WHAT THESE ASSERT. Each set carries two discriminators,
 		// and the earlier check has to win; reordering inferProvider re-aliases
 		// every stream that carries both.
-		{name: "reason beats resource_type", labels: map[string]string{"reason": "Evicted", "resource_type": "k8s_container", "pod_name": "p1"}, want: "p1.Evicted"},
-		{name: "reason beats log_group", labels: map[string]string{"reason": "Evicted", "log_group": "g", "log_stream": "s"}, want: "Evicted"},
-		{name: "log_group beats resource_type", labels: map[string]string{"log_group": "g1", "resource_type": "gce_instance"}, want: "g1"},
-		{name: "resource_type beats app", labels: map[string]string{"resource_type": "gce_instance", "app": "checkout"}, want: "gce_instance"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := aliasOf(tc.labels); got != tc.want {
-				t.Fatalf("AliasFor(%v) = %q, want %q", tc.labels, got, tc.want)
-			}
-		})
-	}
-}
+		{axis: "dispatch", name: "reason beats resource_type", labels: map[string]string{"reason": "Evicted", "resource_type": "k8s_container", "pod_name": "p1"}, want: "p1.Evicted"},
+		{axis: "dispatch", name: "reason beats log_group", labels: map[string]string{"reason": "Evicted", "log_group": "g", "log_stream": "s"}, want: "Evicted"},
+		{axis: "dispatch", name: "log_group beats resource_type", labels: map[string]string{"log_group": "g1", "resource_type": "gce_instance"}, want: "g1"},
+		{axis: "dispatch", name: "resource_type beats app", labels: map[string]string{"resource_type": "gce_instance", "app": "checkout"}, want: "gce_instance"},
 
-// TestStreamAliasWalksEachArmsComponentChain is axis 2's first half: every link
-// of every arm's firstNonEmpty chain, reached by dropping the link before it.
-func TestStreamAliasWalksEachArmsComponentChain(t *testing.T) {
-	cases := []struct {
-		name   string
-		labels map[string]string
-		want   string
-	}{
-		// K8s object = pod_name, service, related_name, kind.
-		{"k8s pod_name", map[string]string{"reason": "OOMKilled", "pod_name": "p1", "service": "s1", "related_name": "r1", "kind": "k1"}, "p1.OOMKilled"},
-		{"k8s service", map[string]string{"reason": "OOMKilled", "service": "s1", "related_name": "r1", "kind": "k1"}, "s1.OOMKilled"},
-		{"k8s related_name", map[string]string{"reason": "OOMKilled", "related_name": "r1", "kind": "k1"}, "r1.OOMKilled"},
-		{"k8s kind", map[string]string{"reason": "OOMKilled", "kind": "k1"}, "k1.OOMKilled"},
-
+		// AXIS 2, the component chain: every link of every arm's firstNonEmpty
+		// chain, reached by dropping the link before it. K8s object = pod_name,
+		// service, related_name, kind.
+		{axis: "chain", name: "k8s pod_name", labels: map[string]string{"reason": "OOMKilled", "pod_name": "p1", "service": "s1", "related_name": "r1", "kind": "k1"}, want: "p1.OOMKilled"},
+		{axis: "chain", name: "k8s service", labels: map[string]string{"reason": "OOMKilled", "service": "s1", "related_name": "r1", "kind": "k1"}, want: "s1.OOMKilled"},
+		{axis: "chain", name: "k8s related_name", labels: map[string]string{"reason": "OOMKilled", "related_name": "r1", "kind": "k1"}, want: "r1.OOMKilled"},
+		{axis: "chain", name: "k8s kind", labels: map[string]string{"reason": "OOMKilled", "kind": "k1"}, want: "k1.OOMKilled"},
 		// Stackdriver host = host, pod_name, instance_id, service.
-		{"stackdriver host", map[string]string{"resource_type": "rt", "host": "h", "pod_name": "p", "instance_id": "i", "service": "s"}, "h.rt"},
-		{"stackdriver pod_name", map[string]string{"resource_type": "rt", "pod_name": "p", "instance_id": "i", "service": "s"}, "p.rt"},
-		{"stackdriver instance_id", map[string]string{"resource_type": "rt", "instance_id": "i", "service": "s"}, "i.rt"},
-		{"stackdriver service", map[string]string{"resource_type": "rt", "service": "s"}, "s.rt"},
-
+		{axis: "chain", name: "stackdriver host", labels: map[string]string{"resource_type": "rt", "host": "h", "pod_name": "p", "instance_id": "i", "service": "s"}, want: "h.rt"},
+		{axis: "chain", name: "stackdriver pod_name", labels: map[string]string{"resource_type": "rt", "pod_name": "p", "instance_id": "i", "service": "s"}, want: "p.rt"},
+		{axis: "chain", name: "stackdriver instance_id", labels: map[string]string{"resource_type": "rt", "instance_id": "i", "service": "s"}, want: "i.rt"},
+		{axis: "chain", name: "stackdriver service", labels: map[string]string{"resource_type": "rt", "service": "s"}, want: "s.rt"},
 		// CloudWatch svc = service, log_group.
-		{"cloudwatch service", map[string]string{"log_stream": "ls", "service": "s", "log_group": "lg"}, "ls.s"},
-		{"cloudwatch log_group", map[string]string{"log_stream": "ls", "log_group": "lg"}, "ls.lg"},
+		{axis: "chain", name: "cloudwatch service", labels: map[string]string{"log_stream": "ls", "service": "s", "log_group": "lg"}, want: "ls.s"},
+		{axis: "chain", name: "cloudwatch log_group", labels: map[string]string{"log_stream": "ls", "log_group": "lg"}, want: "ls.lg"},
+		// Loki instance = instance, host, pod, pod_name. The instance link is
+		// the dispatch row "loki on app".
+		{axis: "chain", name: "loki host", labels: map[string]string{"app": "checkout", "host": "h-9"}, want: "checkout@h-9"},
+		{axis: "chain", name: "loki pod", labels: map[string]string{"app": "checkout", "pod": "p-1"}, want: "checkout@p-1"},
+		{axis: "chain", name: "loki pod_name", labels: map[string]string{"app": "checkout", "pod_name": "pn-2"}, want: "checkout@pn-2"},
+		// A key present with an EMPTY value falls through to the next link, the
+		// cell that separates a chain walking values from one checking presence.
+		{axis: "chain", name: "loki empty instance falls to host", labels: map[string]string{"app": "checkout", "instance": "", "host": "h-9"}, want: "checkout@h-9"},
+		{axis: "chain", name: "k8s empty pod_name falls to service", labels: map[string]string{"reason": "OOMKilled", "pod_name": "", "service": "s1"}, want: "s1.OOMKilled"},
+		{axis: "chain", name: "stackdriver empty host falls to pod_name", labels: map[string]string{"resource_type": "rt", "host": "", "pod_name": "p"}, want: "p.rt"},
+		{axis: "chain", name: "cloudwatch empty service falls to log_group", labels: map[string]string{"log_stream": "ls", "service": "", "log_group": "lg"}, want: "ls.lg"},
+		// Each arm collapses to its single present component.
+		{axis: "collapse", name: "k8s reason alone", labels: map[string]string{"reason": "OOMKilled"}, want: "OOMKilled"},
+		{axis: "collapse", name: "stackdriver resource_type alone", labels: map[string]string{"resource_type": "rt"}, want: "rt"},
+		{axis: "collapse", name: "cloudwatch log_group alone", labels: map[string]string{"log_group": "lg"}, want: "lg"},
+		{axis: "collapse", name: "cloudwatch log_stream alone", labels: map[string]string{"log_stream": "ls"}, want: "ls"},
+		{axis: "collapse", name: "loki app alone", labels: map[string]string{"app": "checkout"}, want: "checkout"},
+		// The generic arm's own value-not-key rule: "aaa" and "bbb" sort first but
+		// carry nothing, so they take neither slot.
+		{axis: "collapse", name: "generic drops empty-valued labels", labels: map[string]string{"aaa": "", "bbb": "", "job": "j1", "zone": "z1"}, want: "job=j1.zone=z1"},
+		{axis: "collapse", name: "generic over only empty values derives nothing", labels: map[string]string{"aaa": "", "bbb": ""}, want: ""},
 
-		// Loki instance = instance, host, pod, pod_name.
-		{"loki instance", map[string]string{"app": "checkout", "instance": "host-3"}, "checkout@host-3"},
-		{"loki host", map[string]string{"app": "checkout", "host": "h-9"}, "checkout@h-9"},
-		{"loki pod", map[string]string{"app": "checkout", "pod": "p-1"}, "checkout@p-1"},
-		{"loki pod_name", map[string]string{"app": "checkout", "pod_name": "pn-2"}, "checkout@pn-2"},
+		// AXIS 3, the character rules.
+		{axis: "characters", name: "unsafe runs collapse to one dash and are trimmed", labels: map[string]string{"app": "  my  weird//name  ", "instance": "h"}, want: "my-weird-name@h"},
+		// OOMKilled is itself a Kubernetes reason, so this case is also the
+		// dispatch discriminator arriving in its real spelling.
+		{axis: "characters", name: "case is preserved", labels: map[string]string{"reason": "OOMKilled", "pod_name": "API-7b6"}, want: "API-7b6.OOMKilled"},
+		// A '.' or '@' inside a value would otherwise read as a component
+		// boundary, so both collapse to a dash.
+		{axis: "characters", name: "the reserved separators are unsafe inside a component", labels: map[string]string{"app": "a.b@c", "instance": "h"}, want: "a-b-c@h"},
+		{axis: "characters", name: "underscore colon and digits survive", labels: map[string]string{"resource_type": "k8s_container:v2"}, want: "k8s_container:v2"},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := aliasOf(tc.labels); got != tc.want {
-				t.Fatalf("AliasFor(%v) = %q, want %q", tc.labels, got, tc.want)
-			}
-		})
-	}
-}
-
-// TestStreamAliasChainTestsTheValueNotTheKey is the cell that separates a chain
-// walking VALUES from one checking PRESENCE. A key present with an empty value
-// must fall through to the next link.
-func TestStreamAliasChainTestsTheValueNotTheKey(t *testing.T) {
-	cases := []struct {
-		name   string
-		labels map[string]string
-		want   string
-	}{
-		{name: "loki empty instance falls to host", labels: map[string]string{"app": "checkout", "instance": "", "host": "h-9"}, want: "checkout@h-9"},
-		{name: "k8s empty pod_name falls to service", labels: map[string]string{"reason": "OOMKilled", "pod_name": "", "service": "s1"}, want: "s1.OOMKilled"},
-		{name: "stackdriver empty host falls to pod_name", labels: map[string]string{"resource_type": "rt", "host": "", "pod_name": "p"}, want: "p.rt"},
-		{name: "cloudwatch empty service falls to log_group", labels: map[string]string{"log_stream": "ls", "service": "", "log_group": "lg"}, want: "ls.lg"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := aliasOf(tc.labels); got != tc.want {
-				t.Fatalf("AliasFor(%v) = %q, want %q", tc.labels, got, tc.want)
-			}
-		})
-	}
-}
-
-// TestStreamAliasCollapsesToItsSinglePresentComponent is axis 2's second half
-// and the counter-implementation this whole axis exists to catch. An arm
-// written as an unconditional sanitize(a) + separator + sanitize(b) emits
-// ".OOMKilled", ".rt", ".lg" and "ls." on exactly these cases, and passes every
-// case in the two tests above while doing it.
-func TestStreamAliasCollapsesToItsSinglePresentComponent(t *testing.T) {
-	cases := []struct {
-		name   string
-		labels map[string]string
-		want   string
-	}{
-		{name: "k8s reason alone", labels: map[string]string{"reason": "OOMKilled"}, want: "OOMKilled"},
-		{name: "stackdriver resource_type alone", labels: map[string]string{"resource_type": "rt"}, want: "rt"},
-		{name: "cloudwatch log_group alone", labels: map[string]string{"log_group": "lg"}, want: "lg"},
-		{name: "cloudwatch log_stream alone", labels: map[string]string{"log_stream": "ls"}, want: "ls"},
-		{name: "loki app alone", labels: map[string]string{"app": "checkout"}, want: "checkout"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.axis+"/"+tc.name, func(t *testing.T) {
 			got := aliasOf(tc.labels)
-			if got != tc.want {
-				t.Fatalf("AliasFor(%v) = %q, want %q", tc.labels, got, tc.want)
-			}
 			for _, sep := range []string{".", "@"} {
-				if len(got) > 0 && (got[:1] == sep || got[len(got)-1:] == sep) {
+				if strings.HasPrefix(got, sep) || strings.HasSuffix(got, sep) {
 					t.Fatalf("AliasFor(%v) = %q, which begins or ends with the reserved separator %q; "+
 						"a collapsed alias carries no separator at all", tc.labels, got, sep)
 				}
 			}
+			if got != tc.want {
+				t.Fatalf("AliasFor(%v) = %q, want %q", tc.labels, got, tc.want)
+			}
 		})
 	}
-}
-
-// TestGenericAliasDropsEmptyValuedLabelsBeforeSorting is the generic arm's own
-// value-not-key rule: an empty-valued label must not take one of the two slots.
-func TestGenericAliasDropsEmptyValuedLabelsBeforeSorting(t *testing.T) {
-	// "aaa" and "bbb" sort first but carry nothing, so the alias is built from
-	// "job" and "zone".
-	got := aliasOf(map[string]string{"aaa": "", "bbb": "", "job": "j1", "zone": "z1"})
-	if want := "job=j1.zone=z1"; got != want {
-		t.Fatalf("generic alias = %q, want %q", got, want)
-	}
-	if got := aliasOf(map[string]string{"aaa": "", "bbb": ""}); got != "" {
-		t.Fatalf("a label set whose every value is empty must derive no alias, got %q", got)
-	}
-}
-
-// TestStreamAliasCharacterRules is axis 3.
-func TestStreamAliasCharacterRules(t *testing.T) {
-	t.Run("unsafe runs collapse to one dash and are trimmed", func(t *testing.T) {
-		got := aliasOf(map[string]string{"app": "  my  weird//name  ", "instance": "h"})
-		if want := "my-weird-name@h"; got != want {
-			t.Fatalf("alias = %q, want %q", got, want)
-		}
-	})
-	t.Run("case is preserved", func(t *testing.T) {
-		// OOMKilled is itself a Kubernetes reason, so this case is also the
-		// dispatch discriminator arriving in its real spelling.
-		if got := aliasOf(map[string]string{"reason": "OOMKilled", "pod_name": "API-7b6"}); got != "API-7b6.OOMKilled" {
-			t.Fatalf("alias = %q, want %q; the stream deriver preserves case", got, "API-7b6.OOMKilled")
-		}
-	})
-	t.Run("the reserved separators are unsafe inside a component", func(t *testing.T) {
-		// A '.' or '@' inside a value would otherwise read as a component
-		// boundary, so both collapse to a dash.
-		if got := aliasOf(map[string]string{"app": "a.b@c", "instance": "h"}); got != "a-b-c@h" {
-			t.Fatalf("alias = %q, want %q", got, "a-b-c@h")
-		}
-	})
-	t.Run("underscore colon and digits survive", func(t *testing.T) {
-		if got := aliasOf(map[string]string{"resource_type": "k8s_container:v2"}); got != "k8s_container:v2" {
-			t.Fatalf("alias = %q, want %q", got, "k8s_container:v2")
-		}
-	})
 }
 
 // TestShortHashIsTheFirstEightHex covers the collision suffix the reading layer

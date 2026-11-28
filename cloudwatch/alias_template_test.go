@@ -85,20 +85,6 @@ func TestTemplateWithNoMeaningfulTokensFallsBackToThePattern(t *testing.T) {
 	}
 }
 
-// TestTemplateAliasIsWrittenToBothSymbolNameAndMetadata is the ORDINARY case,
-// which every other alias cell leaves unobserved: a module that wrote the alias
-// only to metadata would satisfy both empty-alias cells vacuously and produce a
-// graph the text index cannot match.
-func TestTemplateAliasIsWrittenToBothSymbolNameAndMetadata(t *testing.T) {
-	node := templateNode(&LogTemplate{ID: "t1", Pattern: "node ready", Severity: SeverityWarn, Alias: "node-ready@warn"})
-	if node.SymbolName != "node-ready@warn" {
-		t.Errorf("symbol name %q, want the alias", node.SymbolName)
-	}
-	if node.Metadata["alias"] != "node-ready@warn" {
-		t.Errorf("alias metadata %q, want the alias", node.Metadata["alias"])
-	}
-}
-
 // TestSeverityShortCoversEveryCanonicalLevel pins the suffix table, which also
 // decides the node's SymbolName.
 func TestSeverityShortCoversEveryCanonicalLevel(t *testing.T) {

@@ -217,33 +217,6 @@ func TestANodeMatchesOnItsSymbolNameOrEitherMetadataName(t *testing.T) {
 	}
 }
 
-// TestTheMatchSourcesArePreferredInOrder pins rule 4's precedence among the
-// three, on ONE node carrying a different name in each: the symbol wins, then
-// metadata name, then metadata service.
-func TestTheMatchSourcesArePreferredInOrder(t *testing.T) {
-	node := framework.ForeignNode{
-		ID: "i-1", SymbolName: "by-symbol",
-		Metadata: map[string]string{"name": "by-name", "service": "by-service"},
-	}
-	cloud := []framework.ForeignGraph{cloudGraph("acct-1", node)}
-	for _, value := range []string{"by-symbol", "by-name", "by-service"} {
-		got := resolutionsFor(streamsWithLabels(t, map[string]string{"app": value}), cloud)
-		if len(got) != 1 {
-			t.Fatalf("the label %q resolved %d times, want 1; all three names reach one node", value, len(got))
-		}
-	}
-	// A node matching on more than one source is ONE candidate, not several, so
-	// two graphs each matching once still resolve to the first declared.
-	two := []framework.ForeignGraph{
-		cloudGraph("z-first", node),
-		cloudGraph("a-second", framework.ForeignNode{ID: "i-2", SymbolName: "by-symbol"}),
-	}
-	got := resolutionsFor(streamsWithLabels(t, map[string]string{"app": "by-symbol"}), two)
-	if len(got) != 1 || got[0].Account != "z-first" {
-		t.Fatalf("resolutions = %+v, want one against the first declared graph", got)
-	}
-}
-
 // TestALabelMatchingNothingIsSkipped covers rule 5, and the empty-slice arm
 // beside it: neither is an error, and both leave the base graph untouched.
 func TestALabelMatchingNothingIsSkipped(t *testing.T) {

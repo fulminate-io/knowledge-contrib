@@ -325,26 +325,6 @@ func TestSeverityComesFromTheBodyNotTheStream(t *testing.T) {
 	}
 }
 
-// TestACancelledContextStopsTheRead — the loop checks each iteration.
-func TestACancelledContextStopsTheRead(t *testing.T) {
-	api := newFakeAPI(t)
-	api.addPod("dev", "api-1", nil, nil, []string{"api"})
-	lines := make([]string, 500)
-	for i := range lines {
-		lines[i] = fmt.Sprintf("line %d of many", i)
-	}
-	api.addLog("dev", "api-1", "api", stamped(fixtureBase, lines...))
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, err := ReadContainerLog(ctx, api.client(t),
-		Source{Namespace: "dev", Pod: "api-1", Container: "api"}, nil, ReadOptions{})
-	if err == nil {
-		t.Fatal("a cancelled read returned no error; a cancelled collect that keeps reading burns the " +
-			"apiserver's time on a result nobody will receive")
-	}
-}
-
 // cancelingReader hands out a log body and cancels the context part way
 // through it, which is how a collect is actually cancelled: the stream is
 // already open and the read is under way.
@@ -368,8 +348,8 @@ func (c *cancelingReader) Read(p []byte) (int, error) {
 // TestTheScanLoopStopsOnCancellationMidRead observes the IN-LOOP check
 // specifically.
 //
-// The end-to-end arm above cannot: client-go refuses to open a stream on an
-// already-cancelled context, so that test goes red whether or not the scan loop
+// An end-to-end read on an already-cancelled context cannot: client-go refuses
+// to open a stream on it, so such a read errors whether or not the scan loop
 // checks anything. The realistic case is a context cancelled while a long log is
 // being read, and only the loop's own check stops that.
 func TestTheScanLoopStopsOnCancellationMidRead(t *testing.T) {

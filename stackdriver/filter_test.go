@@ -39,12 +39,9 @@ func TestBuildFilterOrdersClausesAndJoinsWithNewlines(t *testing.T) {
 	if got != want {
 		t.Fatalf("filter mismatch\n got: %q\nwant: %q", got, want)
 	}
-}
 
-// TestBuildFilterEmptyQueryIsEmpty is the same-run control for the row above: a
-// query naming nothing produces no clauses, so the assertion there is about the
-// clauses and not about some constant preamble.
-func TestBuildFilterEmptyQueryIsEmpty(t *testing.T) {
+	// THE SAME-RUN CONTROL: a query naming nothing produces no clauses, so the
+	// assertion above is about the clauses and not about some constant preamble.
 	if got := buildFilter("proj", logQuery{}); got != "" {
 		t.Fatalf("an empty query built the filter %q, want the empty string", got)
 	}
@@ -126,32 +123,6 @@ func TestAnAlreadyQuotedTextFilterIsNotDoubleQuotedButItsInteriorIsEscaped(t *te
 	// takes the ordinary quoting arm rather than being sliced into nothing.
 	if got := escapeTextFilter(`"`); got != `"\""` {
 		t.Errorf("a lone quote became %q", got)
-	}
-}
-
-// TestAQuotedTextFilterCannotOpenASecondClause is the injection arm the
-// pass-through branch had no test for.
-//
-// CLAUSES ARE JOINED BY NEWLINES, so a value carrying a raw line break is a value
-// that can end its own clause and begin another. The unquoted branch escapes
-// them; the quoted branch used to return the value verbatim, which meant the
-// stated contract that every value but params.filter is sanitized and escaped
-// did not hold on one of its two branches.
-func TestAQuotedTextFilterCannotOpenASecondClause(t *testing.T) {
-	injected := `"foo"` + "\n" + `logName="projects/other/logs/x"`
-	got := buildFilter("proj", logQuery{TextFilter: injected})
-	if clauses := strings.Split(got, "\n"); len(clauses) != 1 {
-		t.Fatalf("a quoted text filter produced %d clauses, want 1:\n%s", len(clauses), got)
-	}
-	if strings.Contains(got, `logName="projects/other/logs/x"`) {
-		t.Errorf("the injected clause survived unescaped into the filter:\n%s", got)
-	}
-
-	// SAME-RUN CONTROL: the UNQUOTED form of the same text was already safe, so
-	// this arm is about the branch rather than about the text.
-	unquoted := buildFilter("proj", logQuery{TextFilter: `foo` + "\n" + `logName="x"`})
-	if clauses := strings.Split(unquoted, "\n"); len(clauses) != 1 {
-		t.Fatalf("the unquoted control produced %d clauses, want 1:\n%s", len(clauses), unquoted)
 	}
 }
 

@@ -246,11 +246,12 @@ func (c CloudContext) Correlation(streams []*logpipe.Stream) *cloudResolver {
 	// before any resolution is built. A guard whose absence no test can notice
 	// reads as protection and protects nothing; the rule is held one function
 	// away, where it decides something.
+	//
+	// NO SKIP FOR AN EDGE MISSING AN ENDPOINT either, on the same ground: its key
+	// carries an empty id, HasDependency looks up only resolved resources, and
+	// Resolutions resolves no node without an id, so no lookup reaches that key.
 	for _, g := range c.Cloud {
 		for _, e := range g.Edges {
-			if e.FromID == "" || e.ToID == "" {
-				continue
-			}
 			dependsOn[dependencyKey(g.GraphName, e.FromID, e.ToID)] = struct{}{}
 			dependsOn[dependencyKey(g.GraphName, e.ToID, e.FromID)] = struct{}{}
 		}
@@ -293,8 +294,6 @@ func dependencyKey(graph, from, to string) [3]string { return [3]string{graph, f
 // the build skips an edge with an empty endpoint, so no key ever contains an
 // empty id and a lookup carrying one always misses. A guard whose absence no
 // test can notice reads as protection and protects nothing.
-// TestTheOracleRefusesAnEmptyResourceID asserts the behavior, which the lookup
-// itself produces.
 func (r *cloudResolver) HasDependency(a, b correlation.ResolvedResource) bool {
 	if a.Account != b.Account {
 		return false

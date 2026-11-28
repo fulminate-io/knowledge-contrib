@@ -3,8 +3,7 @@
 package cdpattach
 
 import (
-	"bufio"
-	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,22 +22,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gobwas/ws"
-
 	"github.com/fulminate-io/knowledge-contrib/framework/frameworktest"
 )
 
-// harness_test.go — a scratch headless Chrome on its own user data directory,
-// a TLS fixture it reaches as testHost through host-resolver rules, and a
-// recording proxy for the DevTools connection.
+// harness_test.go — a scratch headless Chrome on its own user data directory
+// and a TLS fixture it reaches as testHost through host-resolver rules. The
+// recording proxy for the DevTools connection is in harness_proxy_test.go.
 
 func TestMain(m *testing.M) { frameworktest.VerifyNoGoroutineLeaks(m) }
 
 const (
 	testHost  = "www.cdpattach.test"
 	waitFence = 20 * time.Second
-	// chromeStartGuard bounds the wait for a scratch Chrome to come up, which
-	// otherwise ends when Chrome is up or has exited.
+	// chromeStartGuard is the time a child of the chromewatchdog rows gives its
+	// scratch Chrome to come up: childHangGuard, the child's -test.timeout, is it
+	// plus waitFence.
 	chromeStartGuard = 2 * time.Minute
 )
 
@@ -225,23 +223,25 @@ func startChromeIn(t *testing.T, f *fixture, dir string, debugging bool, extra .
 }
 
 // awaitStart polls ready every 20 ms until it reports true. It fails t, with
-// Chrome's log, when the watchdog exits first, which it does when Chrome
-// exits, or when chromeStartGuard passes first.
+// Chrome's log, when the watchdog exits first, which it does when Chrome exits,
+// and when Chrome has not come up by the end of the context harnessWaitContext
+// returns.
 func (c *chrome) awaitStart(t *testing.T, ready func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(chromeStartGuard)
+	ctx, cancel := harnessWaitContext(t)
+	defer cancel()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
 	for !ready() {
 		select {
 		case <-c.exited:
 			tail, _ := os.ReadFile(c.log) //nolint:gosec // a t.TempDir() path.
 			t.Fatalf("the scratch Chrome (watchdog pid %d) exited before it came up (%v); its log:\n%s", c.cmd.Process.Pid, c.cmd.ProcessState, tail)
-		default:
-		}
-		if time.Now().After(deadline) {
+		case <-ctx.Done():
 			tail, _ := os.ReadFile(c.log) //nolint:gosec // a t.TempDir() path.
-			t.Fatalf("the scratch Chrome (watchdog pid %d) did not come up within %s; its log:\n%s", c.cmd.Process.Pid, chromeStartGuard, tail)
+			t.Fatalf("the scratch Chrome (watchdog pid %d) had not come up when its start wait ended (%v); its log:\n%s", c.cmd.Process.Pid, ctx.Err(), tail)
+		case <-tick.C:
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -256,8 +256,8 @@ const chromeWatchdog = `exec 3<&0; "$0" "$@" 3<&- & pid=$!; (read -r _ <&3; kill
 
 // stop closes the watchdog's stdin, waits until the watchdog has exited, and
 // then waits until no process is left in the watchdog's process group, which
-// holds every process Chrome started. A group still populated after waitFence
-// is killed and reported as a failure of c.t.
+// holds every process Chrome started. A group still populated when the context
+// childContext returns ends is killed and reported as a failure of c.t.
 func (c *chrome) stop() {
 	if c.stopped {
 		return
@@ -265,32 +265,56 @@ func (c *chrome) stop() {
 	c.stopped = true
 	_ = c.stdin.Close()
 	<-c.exited
-	if err := awaitGroupGone(c.cmd.Process.Pid, waitFence); err != nil {
+	ctx, cancel := childContext(c.t)
+	defer cancel()
+	if err := awaitGroupGone(ctx, c.cmd.Process.Pid); err != nil {
 		c.t.Errorf("stopping the scratch Chrome on %s: %v", c.dir, err)
 	}
 }
 
-// awaitGroupGone waits until process group pgid has no member. When members
-// remain after guard, it sends the group SIGKILL, waits up to guard again, and
-// returns an error naming the group.
-func awaitGroupGone(pgid int, guard time.Duration) error {
-	if groupGone(pgid, guard) {
+// childDeadlineMargin is how long before go test's deadline the context childContext
+// returns ends.
+const childDeadlineMargin = 6 * time.Second
+
+// childContext returns the context a wait on a child process group runs under: it
+// ends childDeadlineMargin before go test's deadline, and only when canceled under
+// -timeout 0.
+func childContext(t *testing.T) (context.Context, context.CancelFunc) {
+	if deadline, ok := t.Deadline(); ok {
+		return context.WithDeadline(context.Background(), deadline.Add(-childDeadlineMargin))
+	}
+	return context.WithCancel(context.Background())
+}
+
+// harnessWaitContext returns the context awaitStart and open wait under: it ends
+// childDeadlineMargin before the context childContext returns ends, so stop,
+// which waits under childContext, keeps that margin after either wait fails.
+// Under -timeout 0 it ends only when canceled.
+func harnessWaitContext(t *testing.T) (context.Context, context.CancelFunc) {
+	if deadline, ok := t.Deadline(); ok {
+		return context.WithDeadline(context.Background(), deadline.Add(-2*childDeadlineMargin))
+	}
+	return context.WithCancel(context.Background())
+}
+
+// awaitGroupGone waits until process group pgid has no member. When members remain
+// when ctx ends, it sends the group SIGKILL, waits until the group has no
+// member, and returns an error naming the group.
+func awaitGroupGone(ctx context.Context, pgid int) error {
+	if groupGone(ctx, pgid) {
 		return nil
 	}
 	_ = syscall.Kill(-pgid, syscall.SIGKILL)
-	if groupGone(pgid, guard) {
-		return fmt.Errorf("process group %d still had members %s after its leader exited, and was sent SIGKILL", pgid, guard)
-	}
-	return fmt.Errorf("process group %d still had members %s after its leader exited and %s after SIGKILL", pgid, guard, guard)
+	groupGone(context.WithoutCancel(ctx), pgid)
+	return fmt.Errorf("process group %d still had members when its wait ended (%v) after its leader exited, and was sent SIGKILL", pgid, context.Cause(ctx))
 }
 
 // groupGone polls every 20 ms until signal 0 to process group pgid answers
 // ESRCH, which it does once the group has no member, and reports whether that
-// happened within guard.
-func groupGone(pgid int, guard time.Duration) bool {
-	deadline := time.Now().Add(guard)
+// happened before ctx ended.
+func groupGone(ctx context.Context, pgid int) bool {
 	for !errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) {
-		if time.Now().After(deadline) {
+		if ctx.Err() != nil {
 			return false
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -325,7 +349,9 @@ func (c *chrome) tabs(t *testing.T) map[string]string {
 	return out
 }
 
-// open opens a user tab at u and waits until its title is title.
+// open opens a user tab at u and waits until its title is title. It fails t,
+// naming the title the tab last carried, when the context harnessWaitContext
+// returns ends first.
 func (c *chrome) open(t *testing.T, u, title string) string {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodPut, fmt.Sprintf("http://127.0.0.1:%d/json/new?%s", c.port, u), nil) //nolint:noctx // a test.
@@ -343,17 +369,26 @@ func (c *chrome) open(t *testing.T, u, title string) string {
 	if tab.ID == "" {
 		t.Fatalf("opening a user tab at %s answered %s with no tab id", u, resp.Status)
 	}
-	deadline := time.Now().Add(waitFence)
+	ctx, cancel := harnessWaitContext(t)
+	defer cancel()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	last := "(the tab was not listed)"
 	for {
 		for _, x := range c.list(t) {
-			if x.ID == tab.ID && x.Title == title {
+			if x.ID != tab.ID {
+				continue
+			}
+			if x.Title == title {
 				return tab.ID
 			}
+			last = fmt.Sprintf("%q", x.Title)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the user tab at %s did not reach title %q within %s", u, title, waitFence)
+		select {
+		case <-ctx.Done():
+			t.Fatalf("the user tab at %s had not reached the title %q when its wait ended (%v); its last title was %s", u, title, ctx.Err(), last)
+		case <-tick.C:
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -365,86 +400,6 @@ func (c *chrome) endpoint(t *testing.T) Endpoint {
 		t.Fatalf("Discover on a running scratch Chrome: %v", err)
 	}
 	return ep
-}
-
-// recordingProxy forwards one TCP port to another and keeps every byte the
-// client sent.
-type recordingProxy struct {
-	ln   net.Listener
-	mu   sync.Mutex
-	sent bytes.Buffer
-	wg   sync.WaitGroup
-}
-
-func newRecordingProxy(t *testing.T, to int) *recordingProxy {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := &recordingProxy{ln: ln}
-	p.wg.Go(func() {
-		for {
-			client, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			server, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", to))
-			if err != nil {
-				_ = client.Close()
-				continue
-			}
-			p.wg.Go(func() {
-				_, _ = io.Copy(io.MultiWriter(server, p), client)
-				_ = server.Close()
-			})
-			p.wg.Go(func() {
-				_, _ = io.Copy(client, server)
-				_ = client.Close()
-			})
-		}
-	})
-	t.Cleanup(func() { _ = ln.Close(); p.wg.Wait() })
-	return p
-}
-
-func (p *recordingProxy) Write(b []byte) (int, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.sent.Write(b)
-}
-
-func (p *recordingProxy) port() int { return p.ln.Addr().(*net.TCPAddr).Port }
-
-// clientText decodes the recorded client stream: the HTTP upgrade request,
-// then every masked websocket frame, unmasked, concatenated.
-func (p *recordingProxy) clientText(t *testing.T) string {
-	t.Helper()
-	p.mu.Lock()
-	raw := bytes.Clone(p.sent.Bytes())
-	p.mu.Unlock()
-	_, frames, found := bytes.Cut(raw, []byte("\r\n\r\n"))
-	if !found {
-		t.Fatalf("the recorded client stream holds no upgrade request")
-	}
-	r := bufio.NewReader(bytes.NewReader(frames))
-	var out bytes.Buffer
-	for {
-		h, err := ws.ReadHeader(r)
-		if err != nil {
-			break
-		}
-		payload := make([]byte, h.Length)
-		if _, err := io.ReadFull(r, payload); err != nil {
-			break
-		}
-		if h.Masked {
-			ws.Cipher(payload, h.Mask, 0)
-		}
-		out.Write(payload)
-		out.WriteByte('\n')
-	}
-	return out.String()
 }
 
 // approvalPort is the port Chrome's approval mode listens on.

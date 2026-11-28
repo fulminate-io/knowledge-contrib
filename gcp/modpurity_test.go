@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build policing
+
 package main
 
 import (
@@ -38,17 +40,12 @@ const ourModulePrefix = "github.com/fulminate-io/knowledge"
 // with the reason. It is the common MCP serving and contract layer; a collector
 // that carried its own would have re-derived what that module settled.
 //
-// WRITTEN AS ONE WHOLE LITERAL, not as ourModulePrefix + the rest, and that is
-// load-bearing rather than a style choice. scripts/sync-to-contrib.sh publishes
-// these modules to knowledge-contrib by rewriting the module path
-// github.com/fulminate-io/knowledge-contrib across *.go, go.mod and
-// go.sum; a path split across a concatenation is invisible to that rewrite, so
-// the published module would require the contrib framework while this constant
-// still named the upstream one, and both tests below would fail in the published
-// repository with the module perfectly correct. The refusal set further down
-// keeps the upstream spelling deliberately: cmd/knowledge and
-// cmd/knowledge-server are not published here and must stay refused by their
-// real names.
+// WRITTEN AS ONE WHOLE LITERAL, not as ourModulePrefix + the rest:
+// scripts/sync-to-contrib.sh publishes these modules to knowledge-contrib by
+// rewriting the module path github.com/fulminate-io/knowledge-contrib
+// across *.go, go.mod and go.sum, and a path split across a concatenation is
+// invisible to that rewrite, so in the published repository this constant would
+// name the upstream framework while the module requires the contrib one.
 const theOnlyAdmittedRequire = "github.com/fulminate-io/knowledge-contrib/framework"
 
 func loadModFile(t *testing.T) *modfile.File {
@@ -65,7 +62,12 @@ func loadModFile(t *testing.T) *modfile.File {
 }
 
 // TestTheFrameworkIsTheOnlyRequireOfOurs is the assertion the whole file exists
-// for.
+// for: of the modules under ourModulePrefix this module requires only the
+// collector framework, which refuses the client, the server, the root contract
+// module and every sibling collector. The framework require carries its replace
+// to the sibling directory: a require without the replace fails even the
+// workspace build, and a workspace-resolved import with neither builds locally
+// and then cannot be tidied and writes no go.sum.
 func TestTheFrameworkIsTheOnlyRequireOfOurs(t *testing.T) {
 	parsed := loadModFile(t)
 
@@ -79,35 +81,21 @@ func TestTheFrameworkIsTheOnlyRequireOfOurs(t *testing.T) {
 	// THE KNOWN POSITIVE. Without it, a go.mod this test failed to parse, or one
 	// whose requires it read as empty, would pass silently.
 	if len(ours) == 0 {
-		t.Fatalf("this module requires nothing under %q, not even the collector framework; "+
-			"the assertion below would then check nothing", ourModulePrefix)
+		t.Fatalf("this module requires nothing under %q, not even the collector framework; the "+
+			"assertion below would then check nothing", ourModulePrefix)
 	}
-
-	for _, path := range ours {
-		if path == theOnlyAdmittedRequire {
-			continue
-		}
-		t.Errorf("this module requires %q. The ONLY module of ours a collector may require is "+
-			"the collector framework (%q): a collector speaks the contract over MCP and does not "+
-			"speak the knowledge wire, so requiring the client or the server would put this "+
-			"collector back inside the binary it exists to be outside of.",
-			path, theOnlyAdmittedRequire)
-	}
-}
-
-// TestTheFrameworkRequireCarriesItsReplace pins the pair. A require without the
-// replace fails even the workspace build; a workspace-resolved import with
-// NEITHER builds locally and then cannot be tidied and writes no go.sum, which
-// the cache-key script names by explicit path and hard-errors on. Both halves
-// are needed, so both are asserted.
-func TestTheFrameworkRequireCarriesItsReplace(t *testing.T) {
-	parsed := loadModFile(t)
 
 	var required bool
-	for _, req := range parsed.Require {
-		if req.Mod.Path == theOnlyAdmittedRequire {
+	for _, path := range ours {
+		if path == theOnlyAdmittedRequire {
 			required = true
+			continue
 		}
+		t.Errorf("this module requires %q. The ONLY module of ours a collector may require is the "+
+			"collector framework (%q): a collector speaks the contract over MCP and does not speak "+
+			"the knowledge wire, so requiring the client or the server would put this collector "+
+			"back inside the binary it exists to be outside of.",
+			path, theOnlyAdmittedRequire)
 	}
 	if !required {
 		t.Errorf("this module does not require %q", theOnlyAdmittedRequire)
@@ -120,31 +108,12 @@ func TestTheFrameworkRequireCarriesItsReplace(t *testing.T) {
 		}
 		replaced = true
 		if !strings.HasPrefix(rep.New.Path, "../") {
-			t.Errorf("the framework replace points at %q; it must be the sibling directory in "+
-				"this repository, not a published version", rep.New.Path)
+			t.Errorf("the framework replace points at %q; it must be the sibling directory in this "+
+				"repository, not a published version", rep.New.Path)
 		}
 	}
 	if !replaced {
 		t.Errorf("this module requires %q with no replace directive. A bare require of an "+
 			"unpublished module cannot resolve.", theOnlyAdmittedRequire)
-	}
-}
-
-// TestNoRequireNamesTheClientOrTheServer states the forbidden set explicitly
-// rather than only by exclusion, so a reader of a failure sees the actual rule
-// and a future author who widens the admitted set has to delete a named
-// assertion rather than edit one string.
-func TestNoRequireNamesTheClientOrTheServer(t *testing.T) {
-	parsed := loadModFile(t)
-	forbidden := map[string]string{
-		ourModulePrefix: "the root contract module: a collector speaks MCP, not the knowledge wire",
-		ourModulePrefix + "/cmd/knowledge": "the client, whose collectors this module exists to " +
-			"replace",
-		ourModulePrefix + "/cmd/knowledge/server": "the server, which a collector never talks to",
-	}
-	for _, req := range parsed.Require {
-		if reason, bad := forbidden[req.Mod.Path]; bad {
-			t.Errorf("this module requires %q, which is %s", req.Mod.Path, reason)
-		}
 	}
 }

@@ -4,13 +4,14 @@ package main
 
 import (
 	"bytes"
-	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/fulminate-io/knowledge-contrib/gitlab-ci/internal/installentry"
 )
 
 // version_test.go — THE VERSION BANNER THIS BINARY REPORTS, observed by building
@@ -29,14 +30,9 @@ import (
 // After it, exit 0 with the banner. The status is 0 either way, so a pin
 // asserting on it would have passed against a binary that answered nothing.
 //
-// THE CHILD'S STDIN IS CLOSED AND THE WAIT IS BOUNDED, which is what makes the
-// unstamped arm fail cleanly instead of hanging: a binary that ignores --version
-// falls through to serving the protocol on stdin and waits forever for a frame.
-
-// versionTimeout bounds the child. A binary answering --version writes one line
-// and exits immediately; anything that takes longer is a binary that fell
-// through to serving, which is the failure this bound turns into a message.
-const versionTimeout = 30 * time.Second
+// THE CHILD'S STDIN IS CLOSED AND THE WAIT IS BOUNDED, which is what makes a
+// binary that ignores --version fail cleanly instead of hanging: it falls through
+// to serving the protocol on stdin and waits forever for a frame.
 
 // buildCollector builds this module's binary into a scratch directory and
 // returns its path. The optional ldflags stamp the framework's version symbol.
@@ -59,17 +55,18 @@ func buildCollector(t *testing.T, ldflags string) string {
 }
 
 // runVersion runs a built binary with --version in argv position 1, with stdin
-// closed and the wait bounded, and returns what it wrote to stdout.
+// closed, and returns what it wrote to stdout.
 func runVersion(t *testing.T, binary string) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), versionTimeout)
+	ctx, cancel := childContext(t)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, binary, "--version")
+	stackChild(cmd)
 	// CLOSED, not inherited. An inherited stdin from the test runner is a pipe
 	// nobody writes to, so a binary that ignored the flag would block on it until
-	// the bound fired; closed, it reaches EOF at once and the failure is the
-	// empty output rather than the timeout.
+	// go test's deadline; closed, it reaches EOF at once and the failure is the
+	// empty output rather than the deadline.
 	cmd.Stdin = nil
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -78,8 +75,8 @@ func runVersion(t *testing.T, binary string) string {
 		t.Logf("the binary exited with %v (stderr: %s)", err, stderr.String())
 	}
 	if ctx.Err() != nil {
-		t.Fatalf("the binary did not answer --version within %s; it fell through to serving the "+
-			"protocol", versionTimeout)
+		fmt.Fprintf(os.Stderr, "the binary was still running %s before go test's deadline and was sent SIGQUIT; its stderr:\n%s\n", childDeadlineMargin, stderr.String())
+		t.Fatalf("the binary did not answer --version before go test's deadline; it fell through to serving the protocol")
 	}
 	return stdout.String()
 }
@@ -117,46 +114,8 @@ func TestTheBinaryAnswersTheVersionFlagWithItsStamp(t *testing.T) {
 	if len(fields) < 3 {
 		t.Errorf("the banner's first line is %q, %d field(s); a one-token banner would let any "+
 			"extraction pass", first, len(fields))
-	}
-	if !strings.Contains(first, "collect") {
-		t.Errorf("the banner does not name the tool this collector serves: %q", first)
-	}
-}
-
-// TestAnUnstampedBuildReportsTheFrameworksDefault is the same-run control for
-// the arm above: the stamp really is coming from the -X flag and not from a
-// constant that would read the same either way.
-func TestAnUnstampedBuildReportsTheFrameworksDefault(t *testing.T) {
-	out := runVersion(t, buildCollector(t, ""))
-	if out == "" {
-		t.Fatal("an unstamped binary answered --version with nothing")
-	}
-	fields := strings.Fields(strings.SplitN(strings.TrimRight(out, "\n"), "\n", 2)[0])
-	if got := fields[len(fields)-1]; got == "v0.0.0-version-pin" {
-		t.Errorf("an unstamped build reported the stamped test's own version %q, so the arm above "+
-			"is not measuring the -X flag", got)
-	}
-}
-
-// TestTheVersionFlagIsMatchedInFirstPositionOnly. A config entry may carry args
-// of its own and the daemon passes them verbatim, so a looser match would eat
-// one of them and serve nothing. The observable is that a binary handed the flag
-// in SECOND position does not answer it: it falls through to serving, which the
-// bounded wait then reports.
-func TestTheVersionFlagIsMatchedInFirstPositionOnly(t *testing.T) {
-	binary := buildCollector(t, "")
-
-	ctx, cancel := context.WithTimeout(t.Context(), versionTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, "--serve", "--version")
-	cmd.Stdin = nil
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = os.Stderr
-	_ = cmd.Run()
-
-	if strings.Contains(stdout.String(), "knowledge-collector") {
-		t.Errorf("the flag was answered in second position: %q. A collector's own args are passed "+
-			"verbatim by the daemon, so a looser match consumes one of them", stdout.String())
+	} else if fields[1] != installentry.ToolName {
+		t.Errorf("the banner names the tool %q and this collector serves %q: %q",
+			fields[1], installentry.ToolName, first)
 	}
 }

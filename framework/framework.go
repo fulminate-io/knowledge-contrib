@@ -79,8 +79,8 @@ type Collector[P any] interface {
 	// emits, discovered at the operator's first collect rather than at the
 	// author's first build. [NewServer] refuses an invalid declaration instead.
 	//
-	// THE TWO LLM AXES ARE A SUGGESTION. Declare what the collector is worth;
-	// the operator's flags decide what is paid for.
+	// THE EMBED AXIS IS A SUGGESTION. Declare what the collector is worth; the
+	// operator's flag decides what is paid for.
 	Describe() Declaration
 	// Walk enumerates the source and returns what it found, together with the
 	// completeness assertion for this walk. An error return becomes a tool-call

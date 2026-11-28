@@ -59,7 +59,7 @@ def _declaration_with(**overrides):
     """A minimal renderable declaration with one part replaced, for the refusal
     rows that are about ONE part and would otherwise carry a whole fixture."""
     fields = {
-        "behavior": BehaviorDefaults(summarizable=False, embeddable=False, syncable=False),
+        "behavior": BehaviorDefaults(embeddable=False, syncable=False),
         "node_types": ["issue"],
         "edge_types": ["blocks"],
         "environment": [],
@@ -72,14 +72,12 @@ def _full_declaration():
     """A declaration populating all SIX parts the requirement names."""
     return Declaration(
         behavior=BehaviorDefaults(
-            summarizable=True,
             embeddable=False,
             syncable=True,
-            embed_fields=["content"],
-            summarize_fields=["content", "description"],
+            embed_fields=["content", "description"],
             bm25_fields=["symbol_name"],
         ),
-        node_type_overrides={"issue": NodeTypeBehavior(summarizable=False, bm25_fields=["summary"])},
+        node_type_overrides={"issue": NodeTypeBehavior(embeddable=True, bm25_fields=["summary"])},
         node_types=["issue"],
         edge_types=["blocks"],
         environment=[
@@ -160,19 +158,19 @@ class DeclarationFieldSetTest(unittest.TestCase):
 
     def test_part1_the_behaviour_defaults(self):
         behavior = self.document["behavior"]
-        self.assertIs(behavior["summarizable"], True)
         self.assertIs(behavior["embeddable"], False)
         self.assertIs(behavior["syncable"], True)
+        self.assertNotIn("summarizable", behavior)
 
-    def test_part2_the_embed_summary_and_bm25_field_lists(self):
+    def test_part2_the_embed_and_bm25_field_lists(self):
         behavior = self.document["behavior"]
-        self.assertEqual(behavior["embed_fields"], ["content"])
-        self.assertEqual(behavior["summarize_fields"], ["content", "description"])
+        self.assertEqual(behavior["embed_fields"], ["content", "description"])
         self.assertEqual(behavior["bm25_fields"], ["symbol_name"])
+        self.assertNotIn("summarize_fields", behavior)
 
     def test_part3_the_per_node_type_overrides(self):
         self.assertEqual(
-            self.document["node_type_overrides"], {"issue": {"summarizable": False, "bm25_fields": ["summary"]}}
+            self.document["node_type_overrides"], {"issue": {"embeddable": True, "bm25_fields": ["summary"]}}
         )
 
     def test_part4_the_environment_names_with_their_class(self):
@@ -294,7 +292,7 @@ class DeclarationRefusalTest(unittest.TestCase):
         self.assertIn("describe contract schema", result["content"][0]["text"])
 
     def test_a_declaration_carrying_no_behavior_is_refused(self):
-        """The schema REQUIRES behavior with its three axes set, so a declaration
+        """The schema REQUIRES behavior with its two axes set, so a declaration
         that leaves the block out is refused where the author can see it rather
         than by a schema message about a missing property."""
         with self.assertRaises(DeclarationError) as caught:
@@ -304,7 +302,7 @@ class DeclarationRefusalTest(unittest.TestCase):
     def test_a_behavior_leaving_one_axis_unset_is_refused_naming_the_axis(self):
         with self.assertRaises(DeclarationError) as caught:
             Declaration(
-                behavior=BehaviorDefaults(summarizable=True, embeddable=False),
+                behavior=BehaviorDefaults(embeddable=False),
                 node_types=[],
                 edge_types=[],
                 environment=[],
@@ -372,9 +370,9 @@ class DeclarationRefusalTest(unittest.TestCase):
 
 class TriStateTest(unittest.TestCase):
     def test_an_unset_boolean_is_absent_so_the_cascade_inherits_it(self):
-        rendered = BehaviorDefaults(summarizable=True).render()
-        self.assertEqual(rendered, {"summarizable": True})
-        self.assertNotIn("embeddable", rendered)
+        rendered = BehaviorDefaults(embeddable=True).render()
+        self.assertEqual(rendered, {"embeddable": True})
+        self.assertNotIn("syncable", rendered)
 
     def test_false_is_pinned_rather_than_dropped(self):
         self.assertEqual(BehaviorDefaults(embeddable=False).render(), {"embeddable": False})
@@ -382,7 +380,7 @@ class TriStateTest(unittest.TestCase):
     def test_a_behaviour_block_that_pins_nothing_is_refused_rather_than_omitted(self):
         """THIS ROW INVERTED WITH THE FROZEN SCHEMA and the inversion is the point.
         An earlier draft omitted an empty behavior block entirely; the contract
-        requires it with all three axes set, so an author who pins nothing is a
+        requires it with both axes set, so an author who pins nothing is a
         collector that never said rather than one that inherits."""
         with self.assertRaises(DeclarationError):
             Declaration(behavior=BehaviorDefaults(), node_types=[], edge_types=[], environment=[]).render()

@@ -240,7 +240,9 @@ func matchesSelector(labels map[string]string, selector string) bool {
 
 func (a *fakeAPI) client(t *testing.T) kubernetes.Interface {
 	t.Helper()
-	cs, err := kubernetes.NewForConfig(&rest.Config{Host: a.srv.URL})
+	// QPS -1 turns client-go's client-side rate limiter off, so no request
+	// through this client waits on it.
+	cs, err := kubernetes.NewForConfig(&rest.Config{Host: a.srv.URL, QPS: -1})
 	if err != nil {
 		t.Fatal(err)
 	}

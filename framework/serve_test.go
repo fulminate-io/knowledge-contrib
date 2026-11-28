@@ -225,10 +225,11 @@ func mustJSON(t *testing.T, v any) string {
 
 // -------------------------------------------------------------------- rows --
 
-// TestBothTransportsServeOneProvider is row 5: one server value, two
-// transports, and the assertion that neither the advertised schemas nor the
-// returned envelope differ between them. A drift here is a collector whose
-// behavior depends on how an operator installed it.
+// TestBothTransportsServeOneProvider is row 5 and the describe tool's
+// two-transport row: one server value, two transports, and neither the collect
+// tool's schemas and envelope nor the describe tool's schemas and declaration
+// differ between them. A drift here is a collector whose behavior depends on how
+// an operator installed it.
 func TestBothTransportsServeOneProvider(t *testing.T) {
 	stdioArm := dial(t, overStdio, fixtureConforming, "")
 	httpArm := dial(t, overHTTP, fixtureConforming, "")
@@ -240,11 +241,20 @@ func TestBothTransportsServeOneProvider(t *testing.T) {
 	if stdioTool.Name != DefaultToolName || httpTool.Name != DefaultToolName {
 		t.Fatalf("tool names differ or are not the default: stdio=%q http=%q", stdioTool.Name, httpTool.Name)
 	}
-	if got, want := mustJSON(t, httpTool.InputSchema), mustJSON(t, stdioTool.InputSchema); got != want {
-		t.Errorf("the two transports advertise different INPUT schemas:\n stdio: %s\n  http: %s", want, got)
-	}
-	if got, want := mustJSON(t, httpTool.OutputSchema), mustJSON(t, stdioTool.OutputSchema); got != want {
-		t.Errorf("the two transports advertise different OUTPUT schemas:\n stdio: %s\n  http: %s", want, got)
+	stdioDescribe := stdioArm.advertised(t, DescribeToolName)
+	httpDescribe := httpArm.advertised(t, DescribeToolName)
+	for _, schema := range []struct {
+		what        string
+		stdio, http any
+	}{
+		{what: "collect INPUT", stdio: stdioTool.InputSchema, http: httpTool.InputSchema},
+		{what: "collect OUTPUT", stdio: stdioTool.OutputSchema, http: httpTool.OutputSchema},
+		{what: "describe INPUT", stdio: stdioDescribe.InputSchema, http: httpDescribe.InputSchema},
+		{what: "describe OUTPUT", stdio: stdioDescribe.OutputSchema, http: httpDescribe.OutputSchema},
+	} {
+		if got, want := mustJSON(t, schema.http), mustJSON(t, schema.stdio); got != want {
+			t.Errorf("the two transports advertise different %s schemas:\n stdio: %s\n  http: %s", schema.what, want, got)
+		}
 	}
 
 	args := map[string]any{"id": "inst-7", "params": map[string]any{"region": "us-east-1"}}
@@ -258,6 +268,9 @@ func TestBothTransportsServeOneProvider(t *testing.T) {
 	}
 	if got, want := mustJSON(t, envelopeOf(t, httpRes)), mustJSON(t, envelopeOf(t, stdioRes)); got != want {
 		t.Errorf("the two transports returned different envelopes:\n stdio: %s\n  http: %s", want, got)
+	}
+	if got, want := mustJSON(t, describeDocument(t, httpArm)), mustJSON(t, describeDocument(t, stdioArm)); got != want {
+		t.Errorf("the two transports returned different declarations:\n stdio: %s\n  http: %s", want, got)
 	}
 }
 
@@ -284,17 +297,22 @@ func TestServedToolNameIsTheCollectors(t *testing.T) {
 // which of the two added classes each of Go's decode and the advertised schema
 // can refuse, and why only the schema can refuse those two.
 func TestCollectMatrix(t *testing.T) {
+	// wantReason is the envelope's walk_incomplete_reason, the key the client
+	// decodes the reason from; empty means the key must be absent, not empty.
 	shapes := []struct {
 		name         string
 		mode         fixtureMode
 		wantComplete bool
 		wantNodes    int
 		wantEdges    int
+		wantReason   string
 	}{
 		{name: "nonempty-complete", mode: fixtureConforming, wantComplete: true, wantNodes: 2, wantEdges: 1},
-		{name: "nonempty-incomplete", mode: fixtureIncompleteWalk, wantComplete: false, wantNodes: 2, wantEdges: 1},
+		{name: "nonempty-incomplete", mode: fixtureIncompleteWalk, wantComplete: false, wantNodes: 2, wantEdges: 1,
+			wantReason: "the source rate-limited the walk"},
 		{name: "empty-complete", mode: fixtureEmptyWalk, wantComplete: true, wantNodes: 0, wantEdges: 0},
-		{name: "empty-incomplete", mode: fixtureEmptyIncomplete, wantComplete: false, wantNodes: 0, wantEdges: 0},
+		{name: "empty-incomplete", mode: fixtureEmptyIncomplete, wantComplete: false, wantNodes: 0, wantEdges: 0,
+			wantReason: "the region listing paged out"},
 	}
 	// THE PARAM AXIS HAS FIVE CLASSES, AND THREE OF THEM ARE REFUSALS THAT
 	// DISCRIMINATE DIFFERENT THINGS. wrong-type is refused by Go's own unmarshal
@@ -361,6 +379,13 @@ func TestCollectMatrix(t *testing.T) {
 					}
 					if complete != shape.wantComplete {
 						t.Errorf("walk_complete is %v, want %v", complete, shape.wantComplete)
+					}
+					reason, present := doc["walk_incomplete_reason"]
+					switch {
+					case shape.wantReason == "" && present:
+						t.Errorf("a complete walk's envelope carries walk_incomplete_reason=%v: %s", reason, mustJSON(t, doc))
+					case shape.wantReason != "" && reason != shape.wantReason:
+						t.Errorf("walk_incomplete_reason is %v, want %q: %s", reason, shape.wantReason, mustJSON(t, doc))
 					}
 					if err := checkWalkReceived(p, param.name); err != nil {
 						t.Fatal(err)

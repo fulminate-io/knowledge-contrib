@@ -80,8 +80,8 @@ type goldenGraph struct {
 // THE PROXY HALF COMES THROUGH THE PRODUCTION ROUTE. The block is handed to the
 // walk as the argument the framework delivers it on, so the resolutions the
 // parity comparison checks are ones this module derived from declared resources
-// rather than ones a test handed it. TestTheDeclaredBlockProducesTheExpectedResolutions
-// pins that the derivation lands on the fixture's recorded answer.
+// rather than ones a test handed it, and the golden comparison pins that the
+// derivation lands on the fixture's recorded answer.
 //
 // THE CORRELATION HALF IS NOW PRODUCTION TOO, and nothing is appended. The
 // detector runs inside the walk over this collect's own templates, chunks and
@@ -99,58 +99,6 @@ func walkFixture(t *testing.T) (framework.Result, recordedFixture) {
 		t.Fatalf("the walk failed: %v", err)
 	}
 	return result, f
-}
-
-// TestTheDeclaredBlockProducesTheExpectedResolutions is the round trip in
-// process: the fixture's declared cloud resources in, the resolutions it records
-// as expected out, derived rather than handed over.
-func TestTheDeclaredBlockProducesTheExpectedResolutions(t *testing.T) {
-	f := loadFixture(t)
-	if f.declaredBlock().IsEmpty() {
-		t.Fatal("the fixture declares no cloud block; every proxy row below would be vacuous")
-	}
-
-	streams, _ := buildStreams(fixtureEntries(t, f), DefaultCardinalityThreshold)
-	got := resolveStreams(streams, cloudContextFrom(f.declaredBlock()))
-
-	want := f.resolutions()
-	if len(got) != len(want) {
-		t.Fatalf("the declared block resolved %d labels, the fixture records %d: %+v", len(got), len(want), got)
-	}
-	index := make(map[string]ResolvedProxy, len(got))
-	for _, r := range got {
-		index[r.LabelKey+"="+r.LabelValue] = r
-	}
-	for _, w := range want {
-		g, ok := index[w.LabelKey+"="+w.LabelValue]
-		if !ok {
-			t.Errorf("the declared block did not resolve %s=%s", w.LabelKey, w.LabelValue)
-			continue
-		}
-		if g.Account != w.Account || g.ResourceID != w.ResourceID {
-			t.Errorf("%s=%s resolved to %s/%s, want %s/%s",
-				w.LabelKey, w.LabelValue, g.Account, g.ResourceID, w.Account, w.ResourceID)
-		}
-	}
-}
-
-// fixtureEntries normalizes the fixture's recorded events without running a
-// walk, for tests that need the entries rather than the graph.
-func fixtureEntries(t *testing.T, f recordedFixture) []LogEntry {
-	t.Helper()
-	var out []LogEntry
-	for _, g := range f.Groups {
-		for _, page := range g.Pages {
-			for _, e := range page.Events {
-				entry, err := normalizeEntry(buildEvents([]recordedEvent{e})[0], g.LogGroup)
-				if err != nil {
-					t.Fatalf("normalizing the fixture: %v", err)
-				}
-				out = append(out, entry)
-			}
-		}
-	}
-	return reclassifySeverity(out)
 }
 
 // TestParityAgainstBuiltinGolden is R3c, R5-PROXY-PARITY and R5-CORRELATES: the

@@ -331,29 +331,12 @@ func TestEveryNodeCarriesTheTypeTheKindAndTheProvider(t *testing.T) {
 	}
 }
 
-// TestNoEdgeNamesAForeignGraph. Every relationship this collector emits joins two
-// nodes of its own graph; naming a family would send the edge into the linkage
-// graph instead, which is a different assertion entirely.
-func TestNoEdgeNamesAForeignGraph(t *testing.T) {
-	_, edges, err := ghgraph.Build(ghgraph.Result{
-		Resources: []ghgraph.Resource{
-			{ID: "a", Name: "a", ResourceType: ghgraph.ResourceTypeOrganization},
-		},
-		Relations: []ghgraph.Relation{{FromID: "a", ToID: "b", Type: ghgraph.EdgeBelongsTo}},
-	})
-	if err != nil {
-		t.Fatalf("building: %v", err)
-	}
-	if edges[0].SourceGraph != "" || edges[0].TargetGraph != "" {
-		t.Errorf("an edge names a foreign graph family (source=%q target=%q)",
-			edges[0].SourceGraph, edges[0].TargetGraph)
-	}
-}
-
-// TestOnlyAnEdgeWithEvidenceCarriesAMethod. The evidence and the method travel
-// together: a method with no evidence says how an edge was derived while
-// carrying none of it.
-func TestOnlyAnEdgeWithEvidenceCarriesAMethod(t *testing.T) {
+// TestNoEdgeNamesAForeignGraphAndOnlyAnEdgeWithEvidenceCarriesAMethod. Every
+// relationship this collector emits joins two nodes of its own graph; naming a
+// family would send the edge into the linkage graph instead. The evidence and the
+// method travel together: a method with no evidence says how an edge was derived
+// while carrying none of it.
+func TestNoEdgeNamesAForeignGraphAndOnlyAnEdgeWithEvidenceCarriesAMethod(t *testing.T) {
 	_, edges, err := ghgraph.Build(ghgraph.Result{
 		Resources: []ghgraph.Resource{
 			{ID: "a", Name: "a", ResourceType: ghgraph.ResourceTypeOrganization},
@@ -366,7 +349,14 @@ func TestOnlyAnEdgeWithEvidenceCarriesAMethod(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building: %v", err)
 	}
+	if len(edges) != 2 {
+		t.Fatalf("built %d edges from two relations, want 2", len(edges))
+	}
 	for _, edge := range edges {
+		if edge.SourceGraph != "" || edge.TargetGraph != "" {
+			t.Errorf("the edge %s -> %s names a foreign graph family (source=%q target=%q)",
+				edge.FromID, edge.ToID, edge.SourceGraph, edge.TargetGraph)
+		}
 		if edge.Evidence == "" && edge.Method != "" {
 			t.Errorf("the edge %s -> %s carries the method %q with no evidence",
 				edge.FromID, edge.ToID, edge.Method)

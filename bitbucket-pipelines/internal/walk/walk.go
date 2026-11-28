@@ -55,9 +55,6 @@ type Collector struct {
 	// the provider, with no credential and no network. Nil means [bbclient.New],
 	// which is what the shipped binary uses.
 	Client ClientBuilder
-	// Concurrency bounds the fan-out when the call names no bound. Zero means
-	// [DefaultConcurrency].
-	Concurrency int
 	// ToolName overrides the served tool's name. Empty means the framework's
 	// default, which is what the config-file entry's own example names.
 	ToolName string
@@ -157,12 +154,13 @@ func (c Collector) Walk(
 
 	// PHASE 2, FIVE IN PARALLEL over the shared list.
 	subs := collect.AfterRepos(client, collect.RepoInfos(repositories), depth)
-	// THE PHASE-ONE MARKS ARE SEEDED INTO THE FAN-OUT rather than appended after
-	// it, and that is structural rather than stylistic: a parameter cannot be
-	// silently dropped, and an append can. This path is defensive — the only
+	// THE PHASE-ONE MARKS ARE SEEDED INTO THE FAN-OUT through fanOutToVerdict
+	// rather than appended after it, and that is structural rather than
+	// stylistic: a parameter cannot be silently dropped, and an append can. This
+	// path is defensive — the only
 	// incompleteness phase one can report today is a detail it could not render —
 	// so it is exactly the wiring a later edit would remove without noticing.
-	enumerated, incomplete, failures := c.fanOut(ctx, limit, workspace, subs, repoIncomplete)
+	enumerated, complete := c.fanOutToVerdict(ctx, limit, workspace, subs, repoIncomplete)
 	enumerated.Add(repositories)
 
 	// THE THREE JOINS, each of which needs the whole walk and none of which any
@@ -180,10 +178,17 @@ func (c Collector) Walk(
 	if err != nil {
 		return framework.Result{}, err
 	}
-	return framework.Result{
-		Nodes: nodes, Edges: edges,
-		Complete: completeness(workspace, len(subs)+1, incomplete, failures),
-	}, nil
+	return framework.Result{Nodes: nodes, Edges: edges, Complete: complete}, nil
+}
+
+// fanOutToVerdict runs the second phase seeded with phase one's marks and
+// returns what it found with the walk's completeness over phase one and every
+// enumeration of subs.
+func (c Collector) fanOutToVerdict(
+	ctx context.Context, limit int, workspace string, subs []collect.Subcollector, phaseOne []string,
+) (bbgraph.Result, framework.Completeness) {
+	enumerated, incomplete, failures := c.fanOut(ctx, limit, workspace, subs, phaseOne)
+	return enumerated, completeness(workspace, len(subs)+1, incomplete, failures)
 }
 
 // phaseOneOutcome decides what the repositories enumeration's error means: a
@@ -262,9 +267,6 @@ func (c Collector) fanOut(
 ) (result bbgraph.Result, incomplete, failures []string) {
 	incomplete = append(incomplete, seed...)
 
-	if limit <= 0 {
-		limit = c.Concurrency
-	}
 	if limit <= 0 {
 		limit = DefaultConcurrency
 	}

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	gl "gitlab.com/gitlab-org/api/client-go"
+
 	"github.com/fulminate-io/knowledge-contrib/gitlab-ci/internal/collect"
 	"github.com/fulminate-io/knowledge-contrib/gitlab-ci/internal/glgraph"
 )
@@ -69,85 +71,58 @@ func walkTheFixtureGroupInOrder(
 	return out
 }
 
-func TestEveryDeclaredResourceTypeIsEmitted(t *testing.T) {
-	got := walkTheFixtureGroup(t)
-
-	emitted := map[string]bool{}
-	for _, res := range got.Resources {
-		emitted[res.ResourceType] = true
-	}
-
-	var missing []string
-	for _, want := range glgraph.ResourceTypes() {
-		if !emitted[want] {
-			missing = append(missing, want)
-		}
-	}
-	if len(missing) > 0 {
-		t.Errorf(`%d declared resource types are never emitted: %s
-A type in the declared vocabulary that nothing produces is a promise this collector does not keep.`, len(missing), strings.Join(missing, ", "))
-	}
-	if len(glgraph.ResourceTypes()) != 11 {
-		t.Errorf("the declared vocabulary carries %d resource types, and the parity floor is 11",
-			len(glgraph.ResourceTypes()))
-	}
-
-	// The control: the assertion above would pass just as well against a
-	// collector that emitted EVERY string, so the emitted set is also checked for
-	// anything outside the declared one.
-	for emittedType := range emitted {
-		if !glgraph.IsDeclaredResourceType(emittedType) {
-			t.Errorf("the walk emitted %q, which is not in the declared vocabulary", emittedType)
-		}
-	}
-}
-
-func TestEveryDeclaredEdgeTypeIsEmitted(t *testing.T) {
-	got := walkTheFixtureGroup(t)
-
-	emitted := map[string]bool{}
-	for _, rel := range got.Relations {
-		emitted[rel.Type] = true
-	}
-
-	var missing []string
-	for _, want := range glgraph.EdgeTypes() {
-		if !emitted[want] {
-			missing = append(missing, want)
-		}
-	}
-	if len(missing) > 0 {
-		t.Errorf("%d declared edge types are never emitted: %s", len(missing), strings.Join(missing, ", "))
-	}
-	if len(glgraph.EdgeTypes()) != 6 {
-		t.Errorf("the declared vocabulary carries %d edge types, and the parity floor is 6",
-			len(glgraph.EdgeTypes()))
-	}
-	for emittedType := range emitted {
-		if !glgraph.IsDeclaredEdgeType(emittedType) {
-			t.Errorf("the walk emitted the edge type %q, which is not in the declared vocabulary",
-				emittedType)
-		}
-	}
-}
-
-// TestTriggeredByIsEmittedByNothing is the absence half of the floor, and it
-// needs its own row because a coverage assertion that only checks presence lets a
-// seventh edge type appear unnoticed.
+// TestEveryDeclaredTypeIsEmittedAndEveryEmittedTypeIsDeclared holds one walk's
+// emitted resource and edge types against the declared vocabulary in both
+// directions, with the parity floor on each vocabulary's size.
 //
-// THE SAME-RUN KNOWN POSITIVE is the assertion above it: the same walk is checked
-// for six types it MUST emit, so a walk that produced no edges at all cannot
-// satisfy this one silently.
-func TestTriggeredByIsEmittedByNothing(t *testing.T) {
+// The presence direction alone would pass just as well against a collector that
+// emitted EVERY string, so the emitted set is also checked for anything outside
+// the declared one: that is what keeps a seventh edge type, TRIGGERED_BY among
+// them, from appearing unnoticed.
+func TestEveryDeclaredTypeIsEmittedAndEveryEmittedTypeIsDeclared(t *testing.T) {
 	got := walkTheFixtureGroup(t)
-	if len(got.Relations) == 0 {
-		t.Fatal("the fixture walk emitted no edges at all; the absence below would mean nothing")
+
+	resources := map[string]bool{}
+	for _, res := range got.Resources {
+		resources[res.ResourceType] = true
 	}
+	edges := map[string]bool{}
 	for _, rel := range got.Relations {
-		if rel.Type == glgraph.EdgeTriggeredBy {
-			t.Errorf("the walk emitted %s (%s -> %s). Nothing this provider returns names what "+
-				"triggered a run in a form that resolves here, so an edge asserting one was invented.",
-				glgraph.EdgeTriggeredBy, rel.FromID, rel.ToID)
+		edges[rel.Type] = true
+	}
+
+	for _, row := range []struct {
+		vocabulary string
+		declared   []string
+		emitted    map[string]bool
+		isDeclared func(string) bool
+		floor      int
+	}{
+		{vocabulary: "resource", declared: glgraph.ResourceTypes(), emitted: resources,
+			isDeclared: glgraph.IsDeclaredResourceType, floor: 11},
+		{vocabulary: "edge", declared: glgraph.EdgeTypes(), emitted: edges,
+			isDeclared: glgraph.IsDeclaredEdgeType, floor: 6},
+	} {
+		var missing []string
+		for _, want := range row.declared {
+			if !row.emitted[want] {
+				missing = append(missing, want)
+			}
+		}
+		if len(missing) > 0 {
+			t.Errorf(`%d declared %s types are never emitted: %s
+A type in the declared vocabulary that nothing produces is a promise this collector does not keep.`,
+				len(missing), row.vocabulary, strings.Join(missing, ", "))
+		}
+		if len(row.declared) != row.floor {
+			t.Errorf("the declared vocabulary carries %d %s types, and the parity floor is %d",
+				len(row.declared), row.vocabulary, row.floor)
+		}
+		for emittedType := range row.emitted {
+			if !row.isDeclared(emittedType) {
+				t.Errorf("the walk emitted the %s type %q, which is not in the declared vocabulary",
+					row.vocabulary, emittedType)
+			}
 		}
 	}
 }
@@ -166,6 +141,9 @@ func TestTheBelongsToFanInReachesEveryParent(t *testing.T) {
 	// however wrong both were.
 	for _, want := range [][2]string{
 		{"gitlab:acme/Project/acme/api", "gitlab:acme/Group/acme"},
+		// A project one subgroup down belongs to the walked group as well, which
+		// is the observable that the discovery's recursion reached it.
+		{"gitlab:acme/Project/acme/platform/infra", "gitlab:acme/Group/acme"},
 		{"gitlab:acme/Pipeline/acme/api/main", "gitlab:acme/Project/acme/api"},
 		{"gitlab:acme/PipelineRun/acme/api/100", "gitlab:acme/Project/acme/api"},
 		{"gitlab:acme/Job/acme/api/900", "gitlab:acme/PipelineRun/acme/api/100"},
@@ -190,8 +168,21 @@ func TestTheBelongsToFanInReachesEveryParent(t *testing.T) {
 // A runner visible to several projects is emitted ONCE, so it gets exactly ONE
 // parent — and WHICH one must not depend on the order the provider happened to
 // return the projects in, or two collects of an unchanged group would disagree.
+//
+// THIS ROW'S PROVIDER LISTS acme/web BEFORE acme/api, the two projects whose
+// runner listings carry the shared runner, so the discovery's path sort is the
+// only thing that makes acme/api the first project to reach it.
 func TestASharedRunnerIsEmittedOnceWithOneDeterministicParent(t *testing.T) {
-	got := runOne(t, fixtureAPI(), "gitlab-runners")
+	api := fixtureAPI()
+	projects := fixtureTopLevelProjects()
+	projects[0], projects[1] = projects[1], projects[0]
+	if projects[0].PathWithNamespace != webPath || projects[1].PathWithNamespace != apiPath {
+		t.Fatalf("the provider order is %s, %s; this row needs acme/web listed before acme/api",
+			projects[0].PathWithNamespace, projects[1].PathWithNamespace)
+	}
+	api.groupProjects[fixtureGroup] = pages[gl.Project]{projects}
+
+	got := runOne(t, api, "gitlab-runners")
 
 	const shared = "gitlab:acme/Runner/3"
 	nodes := 0
@@ -214,8 +205,8 @@ func TestASharedRunnerIsEmittedOnceWithOneDeterministicParent(t *testing.T) {
 	if len(parents) != 1 {
 		t.Fatalf("the shared runner has %d parent edges (%v), want exactly 1", len(parents), parents)
 	}
-	// THE LOWEST-SORTING PROJECT THAT CAN SEE IT. The provider returns acme/api
-	// and acme/web, and the shared discovery hands them over sorted by path.
+	// THE LOWEST-SORTING PROJECT THAT CAN SEE IT. The provider returns acme/web
+	// and acme/api, and the shared discovery hands them over sorted by path.
 	if want := "gitlab:acme/Project/acme/api"; parents[0] != want {
 		t.Errorf("the shared runner belongs to %q, want %q — the parent must not depend on the "+
 			"order the provider returned the projects in", parents[0], want)

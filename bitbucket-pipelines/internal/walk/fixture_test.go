@@ -121,7 +121,7 @@ func newFixture(t *testing.T) *fixture {
 // collector is a walk pointed at this fixture.
 func (f *fixture) collector() walk.Collector {
 	return walk.Collector{Client: func(username, appPassword string) *bbclient.Client {
-		return bbclient.NewAt(f.server.URL, f.server.Client(), username, appPassword)
+		return bbclient.NewAt(f.server.URL, f.server.Client(), username, appPassword, bbclient.ParseRetryAfter)
 	}}
 }
 
@@ -147,7 +147,7 @@ func offline(t *testing.T) walk.Collector {
 	}))
 	t.Cleanup(server.Close)
 	return walk.Collector{Client: func(username, appPassword string) *bbclient.Client {
-		return bbclient.NewAt(server.URL, server.Client(), username, appPassword)
+		return bbclient.NewAt(server.URL, server.Client(), username, appPassword, bbclient.ParseRetryAfter)
 	}}
 }
 

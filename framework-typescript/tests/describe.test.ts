@@ -50,7 +50,7 @@ type Msg = Record<string, any>;
 /** A declaration that renders, which every case below starts from. */
 function base(): Declaration {
   return {
-    behavior: { summarizable: true, embeddable: false, syncable: true, embedFields: ["summary"] },
+    behavior: { embeddable: false, syncable: true, embedFields: ["summary"] },
     nodeTypeOverrides: { issue: { embeddable: false, bm25Fields: ["summary"] } },
     nodeTypes: ["issue", "epic"],
     edgeTypes: ["blocks"],
@@ -178,29 +178,29 @@ test("R1.13 a declaration carrying no behavior at all is refused", () => {
     }),
     "behavior",
   );
-  // THE CONTROL: the block present with its three axes renders.
+  // THE CONTROL: the block present with its two axes renders.
   assert.ok("behavior" in renders(base()));
 });
 
-for (const axis of ["summarizable", "embeddable", "syncable"] as const) {
+for (const axis of ["embeddable", "syncable"] as const) {
   test(`R1.13 a behavior leaving ${axis} unset is refused, naming that axis`, () => {
     // ONE ROW PER AXIS AND NOT ONE FOR THE LOOP. A single row over one axis
     // passes against a renderer that checks only that axis, which is the shape a
-    // hand-written check drifts into; three rows say the loop covers three.
+    // hand-written check drifts into; two rows say the loop covers two.
     refused(
       malformed((d) => {
         delete d["behavior"][axis];
       }),
       axis,
     );
-    // THE CONTROL: the other two unset are not what this row reported.
+    // THE CONTROL: the other one unset is not what this row reported.
     const message = refused(
       malformed((d) => {
         delete d["behavior"][axis];
       }),
       axis,
     );
-    for (const other of ["summarizable", "embeddable", "syncable"] as const) {
+    for (const other of ["embeddable", "syncable"] as const) {
       if (other === axis) continue;
       assert.ok(
         !message.includes(`leaves ${other} unset`),

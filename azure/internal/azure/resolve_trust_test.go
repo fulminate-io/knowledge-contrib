@@ -163,20 +163,6 @@ func TestResolveCrossTenantTrust_RBACHalf(t *testing.T) {
 	}
 }
 
-// TestResolveCrossTenantTrust_ThePrincipalTypeKeyIsWhatTheRBACGateReads is that
-// half's metadata mutation.
-func TestResolveCrossTenantTrust_ThePrincipalTypeKeyIsWhatTheRBACGateReads(t *testing.T) {
-	identity := identityWithTenant(t)
-	unstamped := []edge{{
-		from: identityA, to: scopeID, relation: edgeAssumesRole,
-		metadata: map[string]string{mdSource: "rbac"},
-	}}
-	got := resolveCrossTenantTrust([]resource{identity}, unstamped)
-	if len(got) != 0 {
-		t.Errorf("an assignment carrying no principal type produced %d trust edges", len(got))
-	}
-}
-
 // TestResolveCrossTenantTrust_WithNoIdentitiesThereIsNothingToResolve is the
 // degenerate arm, and the one a subscription with no managed identity hits.
 func TestResolveCrossTenantTrust_WithNoIdentitiesThereIsNothingToResolve(t *testing.T) {

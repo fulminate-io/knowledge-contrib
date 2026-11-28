@@ -31,70 +31,55 @@ import (
 // `pipelines_config`, which would break the runners read that measurably needs
 // the hyphen. The asymmetry is Bitbucket's own; each row is the other's control.
 
-// TestTheRepositoryVariablesListingIsReadAtPipelinesConfigWithAnUnderscore is
-// the defect's own row.
-func TestTheRepositoryVariablesListingIsReadAtPipelinesConfigWithAnUnderscore(t *testing.T) {
-	fixture := newFixture(t)
-
-	got, err := runOne(t, fixture, "bitbucket-variables")
-	if err != nil {
-		t.Fatalf("the variables enumeration over the recorded workspace: %v", err)
-	}
-
-	// THE URL THE WALK ASKED FOR. The fixture serves the repository's variables
-	// at the underscore and answers 404 at the hyphen, exactly as the provider
-	// does, so a walk asking for the wrong one reads nothing.
-	served := repoVariablesPath(fixtureAPIRepo)
-	refused := replaceSegment(served, variablesSegment, wrongVariablesSegment)
-	if fixture.requests(served) == 0 {
-		t.Errorf("the walk never requested %q, which is the only path Bitbucket serves the "+
-			"repository's pipeline variables at", served)
-	}
-	if n := fixture.requests(refused); n != 0 {
-		t.Errorf("the walk requested %q %d times. Bitbucket answers that path 404: the hyphen is "+
-			"the RUNNERS spelling, and reading the variables through it is why no repository-scope "+
-			"variable ever reached the graph", refused, n)
-	}
-
-	// AND THE VARIABLE REALLY LANDED. Without this the two request assertions
-	// would hold for a walk that read the right URL and dropped what it returned.
-	for _, id := range []string{
-		"bitbucket:acme/Variable/repository/api/API_KEY",
-		"bitbucket:acme/Variable/repository/api/DEPLOY_KEY",
+// TestTheRepositoryScopeListingsAreReadAtTheirOwnSpelling holds the pair, one
+// row per enumeration. Each asserts the URL the walk asked for, the spelling it
+// must never ask for, and the node that landed, without which the two request
+// assertions would hold for a walk that read the right URL and dropped what it
+// returned. The fixture serves each listing at its own spelling and answers 404
+// at the other, exactly as the provider does: the same credential in the same
+// run read `pipelines-config/runners` at 200 and `pipelines_config/runners` at
+// 404, so the fix is one path rather than a normalization.
+func TestTheRepositoryScopeListingsAreReadAtTheirOwnSpelling(t *testing.T) {
+	for _, tc := range []struct {
+		enumeration string
+		served      string
+		from, to    string
+		landed      []string
+		refusedWhy  string
+	}{
+		{enumeration: "bitbucket-variables", served: repoVariablesPath(fixtureAPIRepo),
+			from: variablesSegment, to: wrongVariablesSegment,
+			landed: []string{
+				"bitbucket:acme/Variable/repository/api/API_KEY",
+				"bitbucket:acme/Variable/repository/api/DEPLOY_KEY",
+			},
+			refusedWhy: "the hyphen is the RUNNERS spelling, and reading the variables through it is why no " +
+				"repository-scope variable ever reached the graph"},
+		{enumeration: "bitbucket-runners", served: repoRunnersPath(fixtureAPIRepo),
+			from: runnersSegment, to: wrongRunnersSegment,
+			landed: []string{"bitbucket:acme/Runner/{runner-api}"},
+			refusedWhy: "normalizing every path segment to the underscore would fix the variables read and " +
+				"break this one"},
 	} {
-		if _, ok := resourceIDs(got)[id]; !ok {
-			t.Errorf("the repository-scope variable %q is missing from the walk", id)
-		}
-	}
-}
-
-// TestTheRepositoryRunnersListingKeepsTheHyphen is the row above's control, and
-// the reason this fix is one path rather than a normalization.
-//
-// MEASURED, NOT ASSUMED: the same credential in the same run read
-// `pipelines-config/runners` at 200 and `pipelines_config/runners` at 404. Two
-// adjacent repository-scope endpoints, opposite spellings.
-func TestTheRepositoryRunnersListingKeepsTheHyphen(t *testing.T) {
-	fixture := newFixture(t)
-
-	got, err := runOne(t, fixture, "bitbucket-runners")
-	if err != nil {
-		t.Fatalf("the runners enumeration over the recorded workspace: %v", err)
-	}
-
-	served := repoRunnersPath(fixtureAPIRepo)
-	refused := replaceSegment(served, runnersSegment, wrongRunnersSegment)
-	if fixture.requests(served) == 0 {
-		t.Errorf("the walk never requested %q, which is the only path Bitbucket serves the "+
-			"repository's runners at", served)
-	}
-	if n := fixture.requests(refused); n != 0 {
-		t.Errorf("the walk requested %q %d times. Bitbucket answers that path 404: normalizing "+
-			"every path segment to the underscore would fix the variables read and break this one",
-			refused, n)
-	}
-	if _, ok := resourceIDs(got)["bitbucket:acme/Runner/{runner-api}"]; !ok {
-		t.Error("the repository-scope runner is missing from the walk")
+		t.Run(tc.enumeration, func(t *testing.T) {
+			fixture := newFixture(t)
+			got, err := runOne(t, fixture, tc.enumeration)
+			if err != nil {
+				t.Fatalf("the %s enumeration over the recorded workspace: %v", tc.enumeration, err)
+			}
+			refused := replaceSegment(tc.served, tc.from, tc.to)
+			if fixture.requests(tc.served) == 0 {
+				t.Errorf("the walk never requested %q, which is the only path Bitbucket serves this listing at", tc.served)
+			}
+			if n := fixture.requests(refused); n != 0 {
+				t.Errorf("the walk requested %q %d times. Bitbucket answers that path 404: %s", refused, n, tc.refusedWhy)
+			}
+			for _, id := range tc.landed {
+				if _, ok := resourceIDs(got)[id]; !ok {
+					t.Errorf("the repository-scope node %q is missing from the walk", id)
+				}
+			}
+		})
 	}
 }
 

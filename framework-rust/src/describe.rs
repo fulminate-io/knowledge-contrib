@@ -271,17 +271,14 @@ impl Vocabulary {
 /// Declaration is everything a collector says about itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Behavior {
-    /// summarizable: the graph's nodes are worth an LLM summary.
-    pub summarizable: bool,
     /// embeddable: the graph's nodes are worth a vector.
     pub embeddable: bool,
     /// syncable: the graph takes part in sync.
     pub syncable: bool,
-    /// embed_fields, summarize_fields and bm25_fields name the node fields each
-    /// pass reads. An empty list means the client's own default for that pass,
-    /// which is a different posture from naming none.
+    /// embed_fields and bm25_fields name the node fields each pass reads. An
+    /// empty list means the client's own default for that pass, which is a
+    /// different posture from naming none.
     pub embed_fields: Vec<String>,
-    pub summarize_fields: Vec<String>,
     pub bm25_fields: Vec<String>,
 }
 
@@ -362,17 +359,10 @@ impl Declaration {
         self.validate()?;
 
         let mut behavior = Map::new();
-        behavior.insert("summarizable".into(), Value::Bool(self.behavior.summarizable));
         behavior.insert("embeddable".into(), Value::Bool(self.behavior.embeddable));
         behavior.insert("syncable".into(), Value::Bool(self.behavior.syncable));
         if !self.behavior.embed_fields.is_empty() {
             behavior.insert("embed_fields".into(), string_array(&self.behavior.embed_fields));
-        }
-        if !self.behavior.summarize_fields.is_empty() {
-            behavior.insert(
-                "summarize_fields".into(),
-                string_array(&self.behavior.summarize_fields),
-            );
         }
         if !self.behavior.bm25_fields.is_empty() {
             behavior.insert("bm25_fields".into(), string_array(&self.behavior.bm25_fields));

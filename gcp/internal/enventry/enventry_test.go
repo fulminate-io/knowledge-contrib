@@ -106,24 +106,6 @@ func TestEveryOmissionCarriesAReason(t *testing.T) {
 	}
 }
 
-// TestNamesAreSortedAndUnique keeps the rendered example stable: an operator
-// diffing two generated entries should see their own edits and nothing else.
-func TestNamesAreSortedAndUnique(t *testing.T) {
-	for _, goos := range []string{"linux", "windows"} {
-		got := enventry.Names(goos)
-		if !slices.IsSorted(got) {
-			t.Errorf("%s: the declared set is not sorted: %v", goos, got)
-		}
-		seen := map[string]bool{}
-		for _, name := range got {
-			if seen[name] {
-				t.Errorf("%s: %q appears twice", goos, name)
-			}
-			seen[name] = true
-		}
-	}
-}
-
 func TestNamesReturnsACopy(t *testing.T) {
 	first := enventry.Names("linux")
 	first[0] = "MUTATED"

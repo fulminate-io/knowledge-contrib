@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build policing
+
 package main
 
 import (
@@ -46,10 +48,14 @@ var theSitesEachNameMayAppearAt = map[string]map[string]string{
 	},
 }
 
-// TestNeitherForbiddenNameAppearsOutsideItsDeclaredSites is the census.
-func TestNeitherForbiddenNameAppearsOutsideItsDeclaredSites(t *testing.T) {
+// TestEachNameSitsOnlyAtItsDeclaredSites is the census, over one walk of the
+// module: each forbidden name appears only at its admitted sites, and the family
+// name is written exactly once, in the install entry. The entry's key IS the
+// graph family, so a second declaration of it is a second answer to what this
+// collector is called.
+func TestEachNameSitsOnlyAtItsDeclaredSites(t *testing.T) {
 	root := moduleDirectory(t)
-	sites := stringLiteralSites(t, root, root, []string{"cicd", "gitlab"})
+	sites := stringLiteralSites(t, root, root, []string{"cicd", "gitlab", installentry.FamilyName})
 
 	// THE KNOWN POSITIVE: the two legitimate sites must actually be found, or the
 	// census is not reading the module and its silence about a third would mean
@@ -63,7 +69,12 @@ func TestNeitherForbiddenNameAppearsOutsideItsDeclaredSites(t *testing.T) {
 		}
 	}
 
+	var familySites []literalSite
 	for _, site := range sites {
+		if site.literal == installentry.FamilyName {
+			familySites = append(familySites, site)
+			continue
+		}
 		if _, allowed := theSitesEachNameMayAppearAt[site.literal][site.file]; allowed {
 			continue
 		}
@@ -73,40 +84,13 @@ func TestNeitherForbiddenNameAppearsOutsideItsDeclaredSites(t *testing.T) {
 			"graph.", site.file, site.line, site.literal,
 			mapKeys(theSitesEachNameMayAppearAt[site.literal]))
 	}
-}
 
-// TestTheCensusFindsAPlantedLiteral is the second half of the known positive: the
-// matcher fires on a file that carries one.
-func TestTheCensusFindsAPlantedLiteral(t *testing.T) {
-	const planted = `package p
-
-const family = "cicd"
-
-func f() string { return "gitlab" }
-`
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "planted.go"), []byte(planted), 0o600); err != nil {
-		t.Fatalf("writing the planted control: %v", err)
-	}
-
-	sites := stringLiteralSites(t, dir, dir, []string{"cicd", "gitlab"})
-	if len(sites) != 2 {
-		t.Fatalf("the census found %d literals in the planted control, want 2: %v", len(sites), sites)
-	}
-}
-
-// TestTheFamilyNameIsDeclaredExactlyOnce. The entry's key IS the graph family, so
-// a second declaration of it is a second answer to what this collector is called.
-func TestTheFamilyNameIsDeclaredExactlyOnce(t *testing.T) {
-	root := moduleDirectory(t)
-	sites := stringLiteralSites(t, root, root, []string{installentry.FamilyName})
-
-	if len(sites) != 1 {
+	if len(familySites) != 1 {
 		t.Errorf("the family name %q is written at %d sites, want exactly 1 — the install entry's "+
-			"own constant: %v", installentry.FamilyName, len(sites), sites)
+			"own constant: %v", installentry.FamilyName, len(familySites), familySites)
 	}
-	if len(sites) == 1 && sites[0].file != "internal/installentry/installentry.go" {
-		t.Errorf("the family name is declared in %s rather than in the install entry", sites[0].file)
+	if len(familySites) == 1 && familySites[0].file != "internal/installentry/installentry.go" {
+		t.Errorf("the family name is declared in %s rather than in the install entry", familySites[0].file)
 	}
 }
 

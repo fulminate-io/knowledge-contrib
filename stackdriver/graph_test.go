@@ -89,15 +89,15 @@ func TestEmittedEdgeTypesAndDirections(t *testing.T) {
 	}
 }
 
-// TestEveryEdgeEndpointNamesANodeInTheSameBatch is the whole-batch invariant,
-// asserted over EVERY edge rather than a sample. It is the defect the knowledge
-// client's own logs graphs carry: its consolidator leaves entries pointing at a
-// dropped template, the CONTAINS edges built from those ids dangle, and the
-// client admits a dangling edge silently so nothing downstream reports it.
-func TestEveryEdgeEndpointNamesANodeInTheSameBatch(t *testing.T) {
-	// The fixture deliberately includes a consolidated Go-panic burst, which is
-	// the shape that produces the dangling edges in the pipeline this module
-	// reimplements.
+// TestTheBatchIsWholeAndEveryIDNamesOneNode builds one graph over the recorded
+// entries and a consolidated Go-panic burst, the shape that leaves entries
+// pointing at a dropped template in the pipeline this module reimplements, and
+// checks the whole batch: every edge's endpoints name a node in it (the knowledge
+// client admits a dangling edge silently, so nothing downstream would report
+// one), no id names two nodes, and no node carries an empty id (the knowledge
+// client's merged template carries none and lands under a store-generated id
+// that differs between collects).
+func TestTheBatchIsWholeAndEveryIDNamesOneNode(t *testing.T) {
 	entries := append(recordedEntries(), goPanicEntries()...)
 	nodes, edges := graphFor(t, entries)
 
@@ -117,15 +117,12 @@ func TestEveryEdgeEndpointNamesANodeInTheSameBatch(t *testing.T) {
 	if len(edges) == 0 {
 		t.Fatalf("no edges were emitted, so the invariant above asserted nothing")
 	}
-}
 
-// TestNoTwoNodesShareAnID is the other half of the batch's integrity: an id that
-// names two nodes is a graph nobody can read back.
-func TestNoTwoNodesShareAnID(t *testing.T) {
-	entries := append(recordedEntries(), goPanicEntries()...)
-	nodes, _ := graphFor(t, entries)
 	seen := make(map[string]string, len(nodes))
 	for _, n := range nodes {
+		if n.ID == "" {
+			t.Errorf("a %s node was emitted with an empty id: %+v", n.Type, n)
+		}
 		if prior, dup := seen[n.ID]; dup {
 			t.Errorf("id %q names both a %s and a %s", n.ID, prior, n.Type)
 		}
@@ -133,18 +130,6 @@ func TestNoTwoNodesShareAnID(t *testing.T) {
 	}
 	if len(nodes) == 0 {
 		t.Fatalf("no nodes were emitted")
-	}
-}
-
-// TestNoNodeCarriesAnEmptyID is the divergence from the knowledge client's
-// merged template, which carries no id at all and so lands under a
-// store-generated one that differs between collects.
-func TestNoNodeCarriesAnEmptyID(t *testing.T) {
-	nodes, _ := graphFor(t, goPanicEntries())
-	for _, n := range nodes {
-		if n.ID == "" {
-			t.Errorf("a %s node was emitted with an empty id: %+v", n.Type, n)
-		}
 	}
 }
 

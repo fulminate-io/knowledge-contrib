@@ -58,7 +58,7 @@ class _Echo(Collector):
         return {"type": "object"}
 
     def describe(self):
-        return Declaration(behavior=BehaviorDefaults(summarizable=False, embeddable=False, syncable=True), node_types=["blob"], edge_types=["NEXT"])
+        return Declaration(behavior=BehaviorDefaults(embeddable=False, syncable=True), node_types=["blob"], edge_types=["NEXT"])
 
     def walk(self, collect_id, params, foreign):
         if self._walk is not None:

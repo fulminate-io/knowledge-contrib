@@ -26,12 +26,10 @@ func (c *k8sCollector) Describe() framework.Declaration {
 	declared := declaredBehavior()
 	return framework.Declaration{
 		Behavior: framework.BehaviorDeclaration{
-			Summarizable:    &declared.Summarizable,
-			Embeddable:      &declared.Embeddable,
-			Syncable:        &declared.Syncable,
-			Bm25Fields:      declared.BM25Fields,
-			SummarizeFields: declared.SummarizeFields,
-			EmbedFields:     declared.EmbedFields,
+			Embeddable:  &declared.Embeddable,
+			Syncable:    &declared.Syncable,
+			Bm25Fields:  declared.BM25Fields,
+			EmbedFields: declared.EmbedFields,
 		},
 		NodeTypes:   []string{nodeTypeCloudResource, nodeTypeProxy},
 		EdgeTypes:   append(EmittedEdgeTypes(), linkageEdgeTypes()...),

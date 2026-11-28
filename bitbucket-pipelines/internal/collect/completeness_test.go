@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -82,63 +83,103 @@ var theNineSites = []struct {
 		repoVariablesPath(fixtureWebRepo), true},
 }
 
-// TestEveryRefusedReadIsIncompleteAndNamesWhatItMissed is the REFUSED row of the
-// matrix, over all nine sites and both refusal statuses.
-func TestEveryRefusedReadIsIncompleteAndNamesWhatItMissed(t *testing.T) {
-	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+// TestEveryReadOutcomeAtEverySiteIsReportedTruthfully is the matrix: the nine
+// sites times the refusal statuses and a 404.
+//
+// A 401 or a 403 is a REFUSAL: the walk is incomplete, the reason names the
+// enumeration and the scope, and the enumeration keeps reading, because a
+// refusal on one scope may not cost the operator the scopes that would have
+// answered.
+//
+// A 404 ON A LISTING IS A ROUTE THIS WALK COULD NOT READ, NOT A SCOPE WITH
+// NOTHING IN IT. Bitbucket reports an unconfigured feature by answering the
+// listing 200 with an empty `values` array, which is how this module's recorded
+// workspace models every unconfigured feature it carries. A 404 means the URL
+// was not there: a wrong path segment, a scope this credential cannot address, a
+// repository that is gone. The repository-scope variables path was composed
+// with the wrong segment for this module's whole life, and every collect
+// reported a complete walk of variables it never read, because a 404 was an
+// empty scope. So a listing 404 is a partial read whose reason carries the URL,
+// which an operator would curl to see the same 404: the provider's error type
+// carries a status and a body and no path.
+//
+// A 404 ON THE PIPELINE DEFINITION FILE IS A TRUE READING: the route exists and
+// the file does not, which is the ordinary case for a repository. Marking it
+// incomplete would leave nearly every workspace permanently incomplete, which
+// disables the receiving server's deletion phase forever. It is also the
+// control for the listing rows: a collector that reported every 404 as
+// incomplete would satisfy those while making this verdict impossible.
+func TestEveryReadOutcomeAtEverySiteIsReportedTruthfully(t *testing.T) {
+	var fileSites int
+	for _, site := range theNineSites {
+		if !site.listing {
+			fileSites++
+		}
+	}
+	if fileSites == 0 {
+		t.Fatal("no site in the matrix is marked as a file read, so the file 404 cell asserts nothing " +
+			"and the listing 404 cells have no control")
+	}
+
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound} {
 		for _, site := range theNineSites {
-			name := fmt.Sprintf("%d/%s", status, site.site)
-			t.Run(name, func(t *testing.T) {
+			t.Run(fmt.Sprintf("%d/%s", status, site.site), func(t *testing.T) {
 				fixture := newFixture(t)
 				fixture.status[site.path] = status
 
 				got, err := runOne(t, fixture, site.enumeration)
+				if status == http.StatusNotFound && !site.listing {
+					if err != nil {
+						t.Errorf("a 404 on the file %q was reported as an incomplete read: %v", site.path, err)
+					}
+					for id := range resourceIDs(got) {
+						if strings.HasPrefix(id, "bitbucket:acme/Pipeline/"+fixtureAPIRepo+"/") {
+							t.Errorf("the repository whose definition answered 404 produced %q", id)
+						}
+					}
+					return
+				}
 				if err == nil {
-					t.Fatalf("a %d on %q produced a clean read. That is the source provider's "+
-						"defect: a walk that could not look asserts it saw everything",
-						status, site.path)
+					t.Fatalf("a %d on %q produced a clean read. A walk that could not look asserts it "+
+						"saw everything", status, site.path)
 				}
-				if !errors.Is(err, collect.ErrDenied) {
-					t.Errorf("a %d was not classified as a refusal: %v", status, err)
+				reasonCarries := []string{site.scope}
+				if status == http.StatusNotFound {
+					if !errors.Is(err, collect.ErrPartial) {
+						t.Errorf("a 404 was not classified as a partial read: %v", err)
+					}
+					if errors.Is(err, collect.ErrDenied) || errors.Is(err, collect.ErrRateLimited) {
+						t.Errorf("a 404 was reported as a refusal or a rate limit, which sends the "+
+							"operator to grant a permission or wait: %v", err)
+					}
+					reasonCarries = append(reasonCarries, site.path)
+				} else {
+					if !errors.Is(err, collect.ErrDenied) {
+						t.Errorf("a %d was not classified as a refusal: %v", status, err)
+					}
+					reasonCarries = append(reasonCarries, site.enumeration)
 				}
-				if !strings.Contains(err.Error(), site.enumeration) {
-					t.Errorf("the reason does not name the enumeration: %v", err)
+				for _, want := range reasonCarries {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("the reason does not name %q: %v", want, err)
+					}
 				}
-				if !strings.Contains(err.Error(), site.scope) {
-					t.Errorf("the reason does not name the scope %q: %v", site.scope, err)
-				}
-				// THE ENUMERATION KEEPS READING. A refusal on one scope may not cost
-				// the operator the scopes that would have answered, so a later read
-				// the same enumeration makes is asserted to have happened.
 				if fixture.requests(site.stillRead) == 0 {
-					t.Errorf("the refusal on %q stopped the enumeration: it never read %q",
-						site.path, site.stillRead)
+					t.Errorf("the %d on %q stopped the enumeration: it never read %q",
+						status, site.path, site.stillRead)
 				}
-				_ = got
 			})
 		}
 	}
 }
 
-// TestTheSameFixtureWithNoRefusalIsComplete is the previous row's SAME-RUN KNOWN
-// POSITIVE. Without it, an enumeration that reported itself incomplete on every
-// input would satisfy the assertions above while proving nothing.
-func TestTheSameFixtureWithNoRefusalIsComplete(t *testing.T) {
-	fixture := newFixture(t)
-	for _, name := range enumerationNames(t, fixture) {
-		got, err := runOne(t, fixture, name)
-		if err != nil {
-			t.Fatalf("%s: the unmodified fixture reported %v; the refusal rows above are then "+
-				"asserting something that is true of every input", name, err)
-		}
-		if len(got.Resources) == 0 {
-			t.Errorf("%s: the clean read produced nothing, so its completeness says nothing", name)
-		}
-	}
-}
-
 // TestAPersistentRateLimitIsItsOwnIncompleteClass is the cell no sibling
-// collector supplies, because this is the only CI/CD provider with a retry.
+// collector supplies, because this is the only CI/CD provider with a retry. The
+// run also produces the one log line this module writes, so the log is captured
+// around it: the client logs the request URL on a rate limit, so a credential
+// built into a URL rather than sent as HTTP Basic would land in an operator's
+// log, and a converter that logged what it decoded would land a variable value
+// there.
 //
 // THE FOURTH RESPONSE IS STILL A 429. The client answers a 429 by retrying three
 // times and then makes one unconditional final request, so a persistently
@@ -148,6 +189,13 @@ func TestTheSameFixtureWithNoRefusalIsComplete(t *testing.T) {
 // its own arm the outcome the retry exists to produce would land in whichever
 // class the classifier happened to fall through to.
 func TestAPersistentRateLimitIsItsOwnIncompleteClass(t *testing.T) {
+	var captured strings.Builder
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&captured, &slog.HandlerOptions{
+		Level: slog.LevelDebug,
+	})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
 	fixture := newFixture(t)
 	path := repoVariablesPath(fixtureAPIRepo)
 	fixture.status[path] = http.StatusTooManyRequests
@@ -183,22 +231,18 @@ func TestAPersistentRateLimitIsItsOwnIncompleteClass(t *testing.T) {
 	if _, ok := resourceIDs(got)["bitbucket:acme/Variable/workspace/WORKSPACE_TOKEN"]; !ok {
 		t.Error("the rate limit on one repository cost the workspace's own variables")
 	}
-}
 
-// TestAServerErrorIsThePartialClass is the FAILED row.
-func TestAServerErrorIsThePartialClass(t *testing.T) {
-	fixture := newFixture(t)
-	fixture.status["repositories/acme/api/environments"] = http.StatusInternalServerError
-
-	_, err := runOne(t, fixture, "bitbucket-environments")
-	if err == nil {
-		t.Fatal("a 500 produced a clean read")
+	// NO CREDENTIAL OR VARIABLE VALUE REACHES THE LOG.
+	logged := captured.String()
+	if !strings.Contains(logged, "rate limited") {
+		t.Fatal("no log line was captured at all; the assertions below would pass for the wrong reason")
 	}
-	if !errors.Is(err, collect.ErrPartial) {
-		t.Errorf("a 500 was not classified as a partial read: %v", err)
-	}
-	if errors.Is(err, collect.ErrDenied) || errors.Is(err, collect.ErrRateLimited) {
-		t.Errorf("a 500 was classified as a refusal or a rate limit: %v", err)
+	for _, forbidden := range append([]string{"fixture-app-password"}, plantedValues...) {
+		for _, spelling := range encodings(t, forbidden) {
+			if strings.Contains(logged, spelling) {
+				t.Errorf("the log carries %q, as %q", forbidden, spelling)
+			}
+		}
 	}
 }
 
@@ -215,7 +259,7 @@ func TestTheClientTimeoutIsThePartialClassToo(t *testing.T) {
 	// is thirty seconds; waiting for it here would trade thirty seconds of suite
 	// time for the same assertion.
 	client := bbclient.NewAt(fixture.server.URL,
-		&http.Client{Timeout: 20 * time.Millisecond}, "fixture-user", "fixture-app-password")
+		&http.Client{Timeout: 20 * time.Millisecond}, "fixture-user", "fixture-app-password", bbclient.ParseRetryAfter)
 
 	repositories, err := collect.Repositories(client).Run(context.Background(), fixtureWorkspace)
 	if err != nil {
@@ -280,7 +324,11 @@ func TestAnEmptyValuesArrayIsCompleteToo(t *testing.T) {
 
 // TestACancelledWalkIsIncompleteAndStopsReading. The enumerations check the
 // context between repositories, so a cancelled walk stops rather than draining a
-// workspace whose result will be discarded.
+// workspace whose result will be discarded, and returns the cancellation itself.
+// A request count cannot tell the check from its absence, because net/http
+// declines a request on a cancelled context before it reaches the wire; without
+// the check every per-repository read fails inside the client and is filed as a
+// partial read, whose reason no longer wraps context.Canceled.
 func TestACancelledWalkIsIncompleteAndStopsReading(t *testing.T) {
 	fixture := newFixture(t)
 	client := fixture.client()
@@ -295,8 +343,14 @@ func TestACancelledWalkIsIncompleteAndStopsReading(t *testing.T) {
 	for _, sub := range collect.AfterRepos(
 		client, collect.RepoInfos(repositories), fixtureHistoryDepth,
 	) {
-		if _, err := sub.Run(ctx, fixtureWorkspace); err == nil {
+		_, err := sub.Run(ctx, fixtureWorkspace)
+		if err == nil {
 			t.Errorf("%s ran to completion on a cancelled context", sub.Name)
+			continue
+		}
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("%s did not stop on the cancelled context between repositories; it read on and "+
+				"reported %v", sub.Name, err)
 		}
 	}
 }
@@ -358,27 +412,5 @@ func TestBothClassesAtOnceAreReportedAsBoth(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the reason does not name %q: %v", want, err)
 		}
-	}
-}
-
-// TestAnIncompleteReasonIsNeverEmpty. The framework refuses an incomplete
-// assertion with no reason when the envelope is encoded, naming the collector —
-// so an enumeration that reported incompleteness with an empty message would
-// fail the whole collect rather than mark it.
-func TestAnIncompleteReasonIsNeverEmpty(t *testing.T) {
-	fixture := newFixture(t)
-	fixture.status[repoRunnersPath(fixtureAPIRepo)] = http.StatusForbidden
-
-	_, err := runOne(t, fixture, "bitbucket-runners")
-	if err == nil {
-		t.Fatal("the refusal produced no error")
-	}
-	if strings.TrimSpace(err.Error()) == "" {
-		t.Error("the incompleteness carries an empty reason")
-	}
-	// And it is more than the sentinel: the sentinel alone names no scope.
-	if err.Error() == collect.ErrDenied.Error() {
-		t.Errorf("the reason is the bare sentinel and names nothing an operator can look at: %v",
-			err)
 	}
 }

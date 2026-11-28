@@ -70,6 +70,9 @@ export const STUB_MODES = [
   "bad-describe-schema",
   "bad-declaration",
   "describe-error",
+  // A collector built before 0.12.0: its describe schema and declaration carry
+  // behavior.summarizable, and its declaration an override's summarize_fields.
+  "retired-behavior-key",
 ] as const;
 
 export type StubMode = (typeof STUB_MODES)[number];
@@ -313,13 +316,22 @@ function stubDescribeSchema(mode: StubMode): JsonSchemaDoc {
     document["required"] = ["behavior", "edge_types", "environment"];
     delete (document["properties"] as Record<string, unknown>)["node_types"];
   }
+  if (mode === "retired-behavior-key") {
+    const behavior = (document["properties"] as Record<string, Record<string, unknown>>)["behavior"] as Record<
+      string,
+      unknown
+    >;
+    (behavior["properties"] as Record<string, unknown>)["summarizable"] = { type: "boolean" };
+    const required = behavior["required"] as string[];
+    if (!required.includes("summarizable")) required.push("summarizable");
+  }
   return document;
 }
 
 /** The conforming declaration every mode but the two failure arms returns. */
 function stubDeclarationDocument(): Record<string, unknown> {
   return {
-    behavior: { summarizable: true, embeddable: false, syncable: true, embed_fields: ["summary"] },
+    behavior: { embeddable: false, syncable: true, embed_fields: ["summary"] },
     node_types: ["issue", "epic"],
     edge_types: ["blocks"],
     environment: [{ name: DECLARED_ENV, class: "selector" }],
@@ -341,6 +353,10 @@ function stubDescribeCall(mode: StubMode): CallToolResult {
   }
   const document = stubDeclarationDocument();
   if (mode === "bad-declaration") delete document["behavior"];
+  if (mode === "retired-behavior-key") {
+    (document["behavior"] as Record<string, unknown>)["summarizable"] = true;
+    document["node_type_overrides"] = { epic: { summarize_fields: ["content"] } };
+  }
   return { structuredContent: document };
 }
 

@@ -37,135 +37,101 @@ func grant(to, role string) gcpgraph.Relation {
 	}
 }
 
-func TestCrossProjectTrustFiresOnAnImpersonationRole(t *testing.T) {
-	for _, role := range []string{
-		"roles/iam.serviceAccountTokenCreator",
-		"roles/iam.serviceAccountUser",
+// TestCrossProjectTrustFiresOnlyForAForeignImpersonatedAccount requires
+// exactly the listed TRUSTS edges, each stamped with the trust method. Trust
+// fires for an account in another project granted one of the two impersonation
+// roles, with the role read from the edge source when the metadata carries
+// none, and once per account however many such grants it holds. Any other
+// role, an account in this project, a principal that is not a service account,
+// and an account with no email to place it in a project yield nothing.
+func TestCrossProjectTrustFiresOnlyForAForeignImpersonatedAccount(t *testing.T) {
+	trusts := []edgeKey{{foreignSA, "projects/proj-a", gcpgraph.EdgeTrusts}}
+	const humanID = "projects/proj-a/serviceAccounts/someone@example.com"
+	for _, tc := range []struct {
+		name      string
+		resources func(t *testing.T) []gcpgraph.Resource
+		relations []gcpgraph.Relation
+		want      []edgeKey
+	}{
+		{
+			name:      "roles/iam.serviceAccountTokenCreator",
+			resources: foreignAccount,
+			relations: []gcpgraph.Relation{grant(foreignSA, "roles/iam.serviceAccountTokenCreator")},
+			want:      trusts,
+		},
+		{
+			name:      "roles/iam.serviceAccountUser",
+			resources: foreignAccount,
+			relations: []gcpgraph.Relation{grant(foreignSA, "roles/iam.serviceAccountUser")},
+			want:      trusts,
+		},
+		{
+			name:      "any other role",
+			resources: foreignAccount,
+			relations: []gcpgraph.Relation{grant(foreignSA, "roles/viewer")},
+		},
+		{
+			name: "same-project account",
+			resources: func(t *testing.T) []gcpgraph.Resource {
+				return []gcpgraph.Resource{serviceAccount(t, localSA, "local@proj-a.iam.gserviceaccount.com")}
+			},
+			relations: []gcpgraph.Relation{grant(localSA, "roles/iam.serviceAccountTokenCreator")},
+		},
+		{
+			name: "non-service-account principal",
+			resources: func(t *testing.T) []gcpgraph.Resource {
+				return []gcpgraph.Resource{serviceAccount(t, humanID, "someone@example.com")}
+			},
+			relations: []gcpgraph.Relation{grant(humanID, "roles/iam.serviceAccountTokenCreator")},
+		},
+		{
+			name:      "role read from the edge source",
+			resources: foreignAccount,
+			relations: []gcpgraph.Relation{{
+				From: "roles/iam.serviceAccountTokenCreator", To: foreignSA, Type: gcpgraph.EdgeGrants,
+			}},
+			want: trusts,
+		},
+		{
+			name: "account with no email",
+			resources: func(*testing.T) []gcpgraph.Resource {
+				return []gcpgraph.Resource{{
+					ID: foreignSA, Name: "foreign", ResourceType: gcpgraph.ResourceTypeServiceAccount,
+				}}
+			},
+			relations: []gcpgraph.Relation{grant(foreignSA, "roles/iam.serviceAccountTokenCreator")},
+		},
+		{
+			name:      "two impersonation grants on one account",
+			resources: foreignAccount,
+			relations: []gcpgraph.Relation{
+				grant(foreignSA, "roles/iam.serviceAccountTokenCreator"),
+				grant(foreignSA, "roles/iam.serviceAccountUser"),
+			},
+			want: trusts,
+		},
 	} {
-		t.Run(role, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			got, err := resolve.CrossProjectTrust("proj-a", gcpgraph.Result{
-				Resources: []gcpgraph.Resource{
-					serviceAccount(t, foreignSA, "foreign@proj-b.iam.gserviceaccount.com"),
-				},
-				Relations: []gcpgraph.Relation{grant(foreignSA, role)},
+				Resources: tc.resources(t),
+				Relations: tc.relations,
 			})
 			if err != nil {
 				t.Fatalf("CrossProjectTrust: %v", err)
 			}
-			if !hasEdge(got.Relations, foreignSA, "projects/proj-a", gcpgraph.EdgeTrusts) {
-				t.Fatalf("no TRUSTS from the foreign account to the local project: %v",
-					edgeKeys(got.Relations))
+			if !sameEdges(got.Relations, tc.want) {
+				t.Errorf("CrossProjectTrust(%s) = %v, want exactly %v", tc.name, edgeKeys(got.Relations), tc.want)
 			}
-			if got.Relations[0].Method != resolve.MethodCrossProjectTrust {
-				t.Errorf("edge method: got %q, want %q",
-					got.Relations[0].Method, resolve.MethodCrossProjectTrust)
+			for _, r := range got.Relations {
+				if r.Method != resolve.MethodCrossProjectTrust {
+					t.Errorf("edge method: got %q, want %q", r.Method, resolve.MethodCrossProjectTrust)
+				}
 			}
 		})
 	}
 }
 
-// The cell that closes the ROLE axis.
-func TestCrossProjectTrustIgnoresAnyOtherRole(t *testing.T) {
-	got, err := resolve.CrossProjectTrust("proj-a", gcpgraph.Result{
-		Resources: []gcpgraph.Resource{
-			serviceAccount(t, foreignSA, "foreign@proj-b.iam.gserviceaccount.com"),
-		},
-		Relations: []gcpgraph.Relation{grant(foreignSA, "roles/viewer")},
-	})
-	if err != nil {
-		t.Fatalf("CrossProjectTrust: %v", err)
-	}
-	if len(got.Relations) != 0 {
-		t.Errorf("a non-impersonation role produced %d TRUSTS edges, want 0: %v",
-			len(got.Relations), edgeKeys(got.Relations))
-	}
-}
-
-// The cell that closes the PROJECT axis.
-func TestCrossProjectTrustIgnoresASameProjectAccount(t *testing.T) {
-	got, err := resolve.CrossProjectTrust("proj-a", gcpgraph.Result{
-		Resources: []gcpgraph.Resource{
-			serviceAccount(t, localSA, "local@proj-a.iam.gserviceaccount.com"),
-		},
-		Relations: []gcpgraph.Relation{grant(localSA, "roles/iam.serviceAccountTokenCreator")},
-	})
-	if err != nil {
-		t.Fatalf("CrossProjectTrust: %v", err)
-	}
-	if len(got.Relations) != 0 {
-		t.Errorf("a same-project account produced %d TRUSTS edges, want 0: %v",
-			len(got.Relations), edgeKeys(got.Relations))
-	}
-}
-
-// A principal that is not a service account at all — a human, a group — has no
-// project in its email and never yields a trust edge.
-func TestCrossProjectTrustIgnoresANonServiceAccountPrincipal(t *testing.T) {
-	const humanID = "projects/proj-a/serviceAccounts/someone@example.com"
-	got, err := resolve.CrossProjectTrust("proj-a", gcpgraph.Result{
-		Resources: []gcpgraph.Resource{serviceAccount(t, humanID, "someone@example.com")},
-		Relations: []gcpgraph.Relation{grant(humanID, "roles/iam.serviceAccountTokenCreator")},
-	})
-	if err != nil {
-		t.Fatalf("CrossProjectTrust: %v", err)
-	}
-	if len(got.Relations) != 0 {
-		t.Errorf("a non-service-account principal produced %d TRUSTS edges, want 0", len(got.Relations))
-	}
-}
-
-// The role is read from the edge's own metadata, and falls back to the edge
-// SOURCE when the metadata carries none — because the source id of an IAM
-// binding edge IS the role string.
-func TestCrossProjectTrustReadsTheRoleFromTheEdgeSourceWhenMetadataCarriesNone(t *testing.T) {
-	got, err := resolve.CrossProjectTrust("proj-a", gcpgraph.Result{
-		Resources: []gcpgraph.Resource{
-			serviceAccount(t, foreignSA, "foreign@proj-b.iam.gserviceaccount.com"),
-		},
-		Relations: []gcpgraph.Relation{{
-			From: "roles/iam.serviceAccountTokenCreator", To: foreignSA, Type: gcpgraph.EdgeGrants,
-		}},
-	})
-	if err != nil {
-		t.Fatalf("CrossProjectTrust: %v", err)
-	}
-	if !hasEdge(got.Relations, foreignSA, "projects/proj-a", gcpgraph.EdgeTrusts) {
-		t.Fatalf("the role-as-edge-source fallback did not fire: %v", edgeKeys(got.Relations))
-	}
-}
-
-// An account with no email metadata cannot be placed in a project, so it is not
-// guessed at from the node id.
-func TestCrossProjectTrustIgnoresAnAccountWithNoEmail(t *testing.T) {
-	got, err := resolve.CrossProjectTrust("proj-a", gcpgraph.Result{
-		Resources: []gcpgraph.Resource{{
-			ID: foreignSA, Name: "foreign", ResourceType: gcpgraph.ResourceTypeServiceAccount,
-		}},
-		Relations: []gcpgraph.Relation{grant(foreignSA, "roles/iam.serviceAccountTokenCreator")},
-	})
-	if err != nil {
-		t.Fatalf("CrossProjectTrust: %v", err)
-	}
-	if len(got.Relations) != 0 {
-		t.Errorf("an account with no email produced %d TRUSTS edges, want 0", len(got.Relations))
-	}
-}
-
-func TestCrossProjectTrustDedupesRepeatedGrants(t *testing.T) {
-	got, err := resolve.CrossProjectTrust("proj-a", gcpgraph.Result{
-		Resources: []gcpgraph.Resource{
-			serviceAccount(t, foreignSA, "foreign@proj-b.iam.gserviceaccount.com"),
-		},
-		Relations: []gcpgraph.Relation{
-			grant(foreignSA, "roles/iam.serviceAccountTokenCreator"),
-			grant(foreignSA, "roles/iam.serviceAccountUser"),
-		},
-	})
-	if err != nil {
-		t.Fatalf("CrossProjectTrust: %v", err)
-	}
-	if len(got.Relations) != 1 {
-		t.Errorf("two impersonation grants on one account produced %d TRUSTS edges, want 1: %v",
-			len(got.Relations), edgeKeys(got.Relations))
-	}
+func foreignAccount(t *testing.T) []gcpgraph.Resource {
+	t.Helper()
+	return []gcpgraph.Resource{serviceAccount(t, foreignSA, "foreign@proj-b.iam.gserviceaccount.com")}
 }

@@ -118,8 +118,9 @@ name, the command after the `--`:
 knowledge collector add --tool collect gitlab-ci -- /usr/local/bin/knowledge-collector-gitlab-ci
 ```
 
-Add `--summarizable=true` / `--embeddable=true` to opt into LLM summaries and
-vectors. The same entry written by hand:
+Add `--embeddable=true` to opt into vectors. Each node's one-line summary is
+this collector's own, written by the walk; there is no summarizer opt-in. The
+same entry written by hand:
 
 ```json
 {
@@ -134,16 +135,10 @@ vectors. The same entry written by hand:
       "tool": "collect",
       "behavior": {
         "syncable": true,
-        "summarizable": true,
         "embeddable": true,
         "embed_fields": [
           "summary",
           "symbol_name"
-        ],
-        "summarize_fields": [
-          "content",
-          "symbol_name",
-          "summary"
         ],
         "bm25_fields": [
           "symbol_name",
@@ -162,16 +157,13 @@ that collector's own post-collect step run over this graph.
 
 ## The behavior block is what makes the graph searchable
 
-Two of the three booleans default to FALSE, and the three field lists have no
-default at all — so an entry with no behavior block is collected, readable by id
-and walkable, and never summarized, never embedded and absent from the text index.
-The block above declares all six.
+`embeddable` defaults to FALSE, and the two field lists have no default at all —
+so an entry with no behavior block is collected, readable by id and walkable, and
+never embedded and absent from the text index. The block above declares all four.
 
 - `embed_fields` is the one-line summary and the resource's own name. A node's
   content is a JSON document or a YAML pipeline definition, and embedding one
   spends the vector on its punctuation.
-- `summarize_fields` is the content, with the name and the existing summary for
-  context: the resource's actual configuration is what a summarizer needs.
 - `bm25_fields` is all three, because a keyword search for a project path, a
   variable name or a runner tag finds it in the content and nowhere else.
 

@@ -115,8 +115,7 @@ knowledge collector add --tool collect gcp -- <HOME>/.knowledge/bin/knowledge-co
 ```
 
 Repeat `-e KEY=VALUE` for each environment name the entry must declare, and add
-`--summarizable=true` / `--embeddable=true` to opt into LLM summaries and
-vectors. The same entry written by hand:
+`--embeddable=true` to opt into vectors. The same entry written by hand:
 
 ```json
 {
@@ -152,16 +151,10 @@ vectors. The same entry written by hand:
       "tool": "collect",
       "behavior": {
         "syncable": true,
-        "summarizable": true,
         "embeddable": true,
         "embed_fields": [
           "summary",
           "symbol_name"
-        ],
-        "summarize_fields": [
-          "content",
-          "symbol_name",
-          "summary"
         ],
         "bm25_fields": [
           "symbol_name",
@@ -181,11 +174,12 @@ entry it quietly skips.
 
 ## The behavior block is what makes the graph searchable
 
-The three booleans are the pipeline's switches, and an absent one already
-defaults to true. They are written out anyway, because this is the block you edit
-to turn one off and a block that is not there is one you cannot find.
+The two booleans are the pipeline's switches: an absent `syncable` defaults to
+true and an absent `embeddable` to false. They are written out anyway, because
+this is the block you edit to turn one off and a block that is not there is one
+you cannot find.
 
-The three FIELD LISTS have no default at all, and that is why they matter. A
+The two FIELD LISTS have no default at all, and that is why they matter. A
 graph whose lists are empty is collected, readable by id and walkable, and never
 enters the text index: searching it reads zero and keeps reading zero. Each list
 names node fields this collector actually populates.
@@ -193,7 +187,6 @@ names node fields this collector actually populates.
 | List | Fields | Why |
 |---|---|---|
 | `embed_fields` | summary, symbol_name | the sentence and the name; the content is a JSON document and embedding one spends the vector on punctuation |
-| `summarize_fields` | content, symbol_name, summary | the resource's actual configuration is what there is to summarize |
 | `bm25_fields` | symbol_name, summary, content | a keyword search for an address, a label value or a machine type finds it in the content and nowhere else |
 
 There is no `node_types` block. This collector's node type IS the resource type,
@@ -305,9 +298,10 @@ what you transcribe. Two consequences worth knowing:
 - **The node and edge types it declares are CLOSED once registered.** A collect
   carrying a type outside them is refused at ingest, by name, and nothing is
   written. That is what makes the vocabulary worth reading.
-- **Summarizing and embedding stay yours.** The declaration SUGGESTS them and
-  `collector add` prints the suggestion; what is written comes from your
-  `--summarize` and `--embed` flags alone.
+- **Embedding stays yours.** The declaration SUGGESTS it and `collector add`
+  prints the suggestion; what is written comes from your `--embed` flag alone.
+- **Summaries are this collector's own.** The walk writes a one-line summary on
+  every node; there is no summarizer opt-in.
 
 Its binary answers two of the same questions on argv, which is how the installer
 builds its table without speaking MCP:

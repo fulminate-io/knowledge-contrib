@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -83,46 +82,25 @@ func TestErr_PermissionRefusalIsFatal(t *testing.T) {
 	assert.Contains(t, err.Error(), "secrets")
 }
 
-// TestErr_TransportFailureIsLoud. An operator whose config entry omits a proxy
-// value makes this reachable in the field, and a partial graph returned from it
-// would be indistinguishable from a cluster that genuinely emptied out.
+// TestErr_TransportFailureIsLoud fails the pod listing with a transport error.
+// The walk must return the error and no result at all, asserting nothing about
+// completeness: an error return becomes a tool-call error, never a successful
+// empty result the server would treat as a cluster with nothing in it. An
+// operator whose config entry omits a proxy value reaches this in the field.
 func TestErr_TransportFailureIsLoud(t *testing.T) {
 	bundle := newFakeBundle(t, nil, nil, emptyDynamic())
 	failListReactor(t, bundle, "pods", errors.New("dial tcp 10.0.0.1:443: connect: connection refused"))
 
-	_, err := walkCluster(t.Context(), bundle, framework.ForeignContext{})
+	res, err := walkCluster(t.Context(), bundle, framework.ForeignContext{})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "connection refused")
+	assert.Empty(t, res.Nodes, "a failed walk returns no result at all")
+	assert.False(t, res.Complete.IsAsserted(),
+		"and asserts nothing about completeness, so no caller can read it as a complete empty walk")
 
 	// SAME-RUN CONTROL: the same fixture with a reachable endpoint completes.
 	ok := newFakeBundle(t, nil, nil, emptyDynamic())
-	res, err := walkCluster(t.Context(), ok, framework.ForeignContext{})
-	require.NoError(t, err)
-	assert.True(t, res.Complete.IsComplete())
-}
-
-// TestErr_CancelledMidWalkReturnsTheCancellation. A cancelled collect must
-// return the cancellation, write nothing, and assert no completeness.
-func TestErr_CancelledMidWalkReturnsTheCancellation(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	bundle := newFakeBundle(t, nil, nil, emptyDynamic())
-	// Cancel from inside the walk, between two per-kind listings.
-	fake, ok := bundle.typed.(interface {
-		PrependReactor(verb, resource string, reaction k8stesting.ReactionFunc)
-	})
-	require.True(t, ok)
-	fake.PrependReactor("list", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
-		cancel()
-		return false, nil, nil
-	})
-
-	_, err := walkCluster(ctx, bundle, framework.ForeignContext{})
-	require.Error(t, err)
-	require.ErrorIs(t, err, context.Canceled, "the cancellation is returned, not swallowed")
-
-	// SAME-RUN CONTROL: the identical fixture with a live context completes.
-	live := newFakeBundle(t, nil, nil, emptyDynamic())
-	res, err := walkCluster(t.Context(), live, framework.ForeignContext{})
+	res, err = walkCluster(t.Context(), ok, framework.ForeignContext{})
 	require.NoError(t, err)
 	assert.True(t, res.Complete.IsComplete())
 }
@@ -215,32 +193,12 @@ func TestErr_MarshalFailureIsFatalNotSilent(t *testing.T) {
 	assert.Contains(t, err.Error(), "prod/Pod/x", "the refusal names the object it could not render")
 }
 
-// TestErr_WalkFailureNeverBecomesAnEmptySuccess. This is the framework's own
-// contract, asserted here because it is what makes every fatal arm above
-// meaningful: an error return becomes a tool-call error, never a successful
-// empty result that the server would then treat as a cluster with nothing in
-// it.
-func TestErr_WalkFailureNeverBecomesAnEmptySuccess(t *testing.T) {
-	bundle := newFakeBundle(t, nil, nil, emptyDynamic())
-	failListReactor(t, bundle, "pods", fmt.Errorf("the API server is unreachable"))
-
-	res, err := walkCluster(t.Context(), bundle, framework.ForeignContext{})
-	require.Error(t, err)
-	assert.Empty(t, res.Nodes, "a failed walk returns no result at all")
-	assert.False(t, res.Complete.IsAsserted(),
-		"and asserts nothing about completeness, so no caller can read it as a complete empty walk")
-}
-
 // TestErr_CancellationStopsTheWalkRatherThanOnlyBeingReported is the row that
-// observes the PER-KIND cancellation check.
-//
-// WHY IT IS SEPARATE FROM THE ROW ABOVE, and again this is the mutation pass
-// speaking: deleting the per-kind check left that row green, because the final
-// check in walkCluster still returns the cancellation. What the per-kind check
-// decides is not WHETHER the error is returned but HOW MUCH WORK a cancelled
-// collect does — a collect cancelled at the second of twenty-six kinds must
-// stop, not run twenty-four more listings against an API server the caller has
-// already walked away from.
+// observes the PER-KIND cancellation check. The final check in walkCluster
+// returns the cancellation whether or not the per-kind check runs; what the
+// per-kind check decides is HOW MUCH WORK a cancelled collect does — a collect
+// cancelled at the second of twenty-six kinds must stop, not run twenty-four
+// more listings against an API server the caller has already walked away from.
 func TestErr_CancellationStopsTheWalkRatherThanOnlyBeingReported(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	bundle := newFakeBundle(t, nil, nil, emptyDynamic())

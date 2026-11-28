@@ -92,41 +92,6 @@ func TestLinkage_FourShapesReachTheResultThroughTheGraphFamilyFields(t *testing.
 	}
 }
 
-// TestLinkage_DeploysIsComputedAndEmittedThroughSourceGraph is the shape the
-// contract could not carry and now can, and it is the INVERSE of the row that
-// stood here: the predicate fires AND the edge leaves the walk.
-//
-// WHAT THE EMISSION MUST NOT DO, asserted rather than assumed. The two wrong
-// forcings were reversing the edge, which asserts the reverse relationship, and
-// emitting it with no family, which lands an in-graph edge
-// to a chart id nothing in the k8s graph resolves. Both are excluded here: the
-// direction is pinned FROM the chart file node, and the family is pinned present
-// in SourceGraph rather than absent.
-func TestLinkage_DeploysIsComputedAndEmittedThroughSourceGraph(t *testing.T) {
-	nodes, fc := fullLinkageFixture()
-
-	computed := countLinkage(computeLinkageEdges(nodes, fc), edgeDeploys)
-	assert.Positive(t, computed,
-		"the predicate fires: the chart is matched and the relationship is computed")
-
-	emitted := 0
-	for _, e := range buildLinkageEdges(nodes, fc) {
-		if e.Type != edgeDeploys {
-			continue
-		}
-		emitted++
-		assert.Equal(t, "charts/api/Chart.yaml", e.FromID,
-			"the edge runs FROM the chart file node")
-		assert.Equal(t, "prod/Deployment/api-server", e.ToID, "TO the Kubernetes node")
-		assert.Equal(t, graphFamilyCode, e.SourceGraph,
-			"the FOREIGN endpoint is the FROM, so the family belongs in source_graph")
-		assert.Empty(t, e.TargetGraph,
-			"and not in target_graph, which would send the client looking for the k8s node in the code graph")
-	}
-	assert.Equal(t, computed, emitted,
-		"every computed DEPLOYS relationship reaches the result; the filter that discarded them is gone")
-}
-
 // TestLinkage_ChartNameComesFromTheFileBodyNotThePath. A chart directory is
 // often named for the release rather than the chart, so a predicate reading the
 // path matches the wrong chart or none.

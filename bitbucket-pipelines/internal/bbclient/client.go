@@ -54,12 +54,16 @@ type Client struct {
 	username    string
 	appPassword string
 	httpClient  *http.Client
+	// retryWait turns a 429's Retry-After header into how long the retry loop
+	// waits before the next attempt.
+	retryWait func(retryAfter string) time.Duration
 }
 
-// New builds the client the shipped binary uses: the provider's own base URL and
-// the default timeout.
+// New builds the client the shipped binary uses: the provider's own base URL, the
+// default timeout, and a 429 wait read from the provider's Retry-After header by
+// [ParseRetryAfter].
 func New(username, appPassword string) *Client {
-	return NewAt(DefaultBaseURL, &http.Client{Timeout: DefaultTimeout}, username, appPassword)
+	return NewAt(DefaultBaseURL, &http.Client{Timeout: DefaultTimeout}, username, appPassword, ParseRetryAfter)
 }
 
 // NewAt builds a client against a caller-supplied base URL and HTTP client.
@@ -69,12 +73,20 @@ func New(username, appPassword string) *Client {
 // cancellation arm and every per-status outcome are exercised offline. It is in
 // an internal package of this module, so nothing an operator builds or installs
 // can reach it: the binary's only path to a client is [New].
-func NewAt(baseURL string, httpClient *http.Client, username, appPassword string) *Client {
+//
+// retryWait is how long the retry loop waits after a 429, given the response's
+// Retry-After header; [New] passes [ParseRetryAfter], and a test that drives a
+// rate limit over a real server passes a short one.
+func NewAt(
+	baseURL string, httpClient *http.Client, username, appPassword string,
+	retryWait func(retryAfter string) time.Duration,
+) *Client {
 	return &Client{
 		baseURL:     baseURL,
 		username:    username,
 		appPassword: appPassword,
 		httpClient:  httpClient,
+		retryWait:   retryWait,
 	}
 }
 
@@ -216,7 +228,7 @@ func (c *Client) doWithRetry(ctx context.Context, url string) (*http.Response, e
 		}
 
 		resp.Body.Close()
-		wait := ParseRetryAfter(resp.Header.Get("Retry-After"))
+		wait := c.retryWait(resp.Header.Get("Retry-After"))
 		slog.Warn("bitbucket-pipelines: rate limited",
 			"attempt", attempt+1, "wait", wait, "url", url)
 

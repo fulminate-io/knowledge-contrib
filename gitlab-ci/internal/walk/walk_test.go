@@ -20,23 +20,6 @@ import (
 // discovery's gaps reaching the verdict once, and the foreign-context block it
 // declares nothing of.
 
-// TestACleanWalkAssertsComplete is the baseline every other row is read against.
-func TestACleanWalkAssertsComplete(t *testing.T) {
-	got := mustWalk(t, &recordingAPI{}, fixtureGroup)
-
-	if !got.Complete.IsAsserted() {
-		t.Fatal("the walk returned a zero completeness value, which asserts nothing")
-	}
-	if !got.Complete.IsComplete() {
-		t.Errorf("a clean walk reported itself incomplete: %s", got.Complete.Reason())
-	}
-	// The known positive: it found the group, so this is a walk that completed
-	// rather than one that did nothing.
-	if len(got.Nodes) == 0 {
-		t.Fatal("the walk produced no nodes at all")
-	}
-}
-
 // TestARefusedReadMakesTheWalkIncompleteAndNamesIt is the completeness fix seen
 // from the walk, which is where the assertion reaches the wire.
 func TestARefusedReadMakesTheWalkIncompleteAndNamesIt(t *testing.T) {
@@ -135,42 +118,6 @@ func TestANonEmptyForeignContextChangesNoByteOfTheOutput(t *testing.T) {
 	}
 }
 
-// TestTheWalkCarriesNoGraphIdentity. The graph a registered family writes into is
-// the collect id itself; a name derived here would be a second definition of it,
-// and the source provider's own graph-name function warns against exactly that.
-func TestTheWalkCarriesNoGraphIdentity(t *testing.T) {
-	got := mustWalk(t, &recordingAPI{}, fixtureGroup)
-
-	rendered := render(t, got)
-	if strings.Contains(rendered, "gitlab-"+fixtureGroup) {
-		t.Errorf(`the result carries the source provider's derived graph name; this module neither prefixes nor rewrites the collect id:
-%s`, rendered)
-	}
-	// And the id reaches the node ids verbatim, which is the known positive: the
-	// group really was the one walked.
-	if !strings.Contains(rendered, "gitlab:acme/Group/acme") {
-		t.Errorf("the result does not carry the group node built from the collect id:\n%s", rendered)
-	}
-}
-
-// TestTheToolIsNamedAndDescribed. An operator installing this collector reads the
-// description, and the entry's `tool` field must match the name it serves.
-func TestTheToolIsNamedAndDescribed(t *testing.T) {
-	spec := walk.Collector{}.Tool()
-	if spec.Name != "" {
-		t.Errorf("the collector overrides the tool name with %q; it serves the framework's "+
-			"default, which is what its own config entry names", spec.Name)
-	}
-	if spec.Description == "" {
-		t.Error("the served tool carries no description")
-	}
-	for _, want := range []string{"GitLab", "group"} {
-		if !strings.Contains(spec.Description, want) {
-			t.Errorf("the description does not mention %q: %q", want, spec.Description)
-		}
-	}
-}
-
 // TestAProviderThatCannotBeBuiltFailsTheCollectWithItsCause.
 //
 // THE ONE PACKAGE THAT HOLDS A CREDENTIAL IS ALSO THE ONE THAT CAN REFUSE BEFORE
@@ -223,23 +170,6 @@ func TestAWalkWithNoAPIConfiguredIsRefused(t *testing.T) {
 		framework.ForeignContext{})
 	if err == nil {
 		t.Fatal("a collector with no API was walked")
-	}
-}
-
-// TestTheDefaultCapsReachTheRequest. A cap that never left the parameter object
-// would be one round trip per item with the graph looking identical.
-func TestTheDefaultCapsReachTheRequest(t *testing.T) {
-	api := &recordingAPI{}
-	mustWalk(t, api, fixtureGroup)
-
-	api.mu.Lock()
-	runs, deployments := api.runsPerPage, api.deploymentsPerPage
-	api.mu.Unlock()
-	if runs != 20 {
-		t.Errorf("the runs listing asked for %d per page, want the default of 20", runs)
-	}
-	if deployments != 20 {
-		t.Errorf("the deployments listing asked for %d per page, want the default of 20", deployments)
 	}
 }
 

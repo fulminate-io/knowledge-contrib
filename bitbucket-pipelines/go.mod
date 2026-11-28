@@ -2,7 +2,7 @@ module github.com/fulminate-io/knowledge-contrib/bitbucket-pipelines
 
 go 1.26.4
 
-toolchain go1.27.3
+toolchain go1.27.4
 
 // Dependency-purity lock: this module is a GREENFIELD MCP collector. It speaks
 // the collector contract over MCP and it does NOT speak the knowledge wire, so
@@ -45,7 +45,7 @@ require (
 	go.uber.org/goleak v1.3.0 // indirect
 	golang.org/x/oauth2 v0.35.0 // indirect
 	golang.org/x/sync v0.20.0 // indirect
-	golang.org/x/sys v0.42.0 // indirect
+	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 )
 

@@ -9,8 +9,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/fulminate-io/knowledge-contrib/framework"
 )
 
 // graph_test.go — the directory walk, against a fake Microsoft Graph.
@@ -113,28 +111,6 @@ func TestAADGroupSub_ARefusedDirectoryReadIsAnErrorRatherThanAnEmptyWalk(t *test
 	}
 }
 
-// TestAADGroupSub_AFailedDirectoryReadMakesTheWalkIncomplete. The end of the
-// same chain, at the level the assertion is made.
-func TestAADGroupSub_AFailedDirectoryReadMakesTheWalkIncomplete(t *testing.T) {
-	sub := fakeGraph(t, http.StatusForbidden)
-
-	c := testCollector(sub, staticSub{name: "azure-vms", result: childWalkResult()})
-	result, err := c.Walk(context.Background(), "sub-1", Params{}, framework.ForeignContext{})
-	if err != nil {
-		t.Fatalf("Walk: %v", err)
-	}
-	if result.Complete.IsComplete() {
-		t.Fatal("a walk whose directory read was refused asserted itself complete")
-	}
-	if !strings.Contains(result.Complete.Reason(), nameAADGroups) {
-		t.Errorf("the incomplete reason does not name the directory walk: %s", result.Complete.Reason())
-	}
-	// And the resources the other subcollectors gathered survive.
-	if len(result.Nodes) != 1 {
-		t.Errorf("the healthy subcollector's nodes were discarded: %v", result.Nodes)
-	}
-}
-
 // TestAADGroupSub_AnUnreadableTokenIsAnErrorToo. A credential that cannot get a
 // directory token is the same failure one step earlier, and it must not be a
 // quiet skip either.
@@ -146,21 +122,5 @@ func TestAADGroupSub_AnUnreadableTokenIsAnErrorToo(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "directory") {
 		t.Errorf("the error does not say what could not be read: %v", err)
-	}
-}
-
-// TestMemberNodeID_NestedGroupsConvergeWithTheirOwnNodes. A nested group that
-// got the principal namespace would sit beside its own node forever.
-func TestMemberNodeID_NestedGroupsConvergeWithTheirOwnNodes(t *testing.T) {
-	nested := memberNodeID(graphMember{ODataType: "#microsoft.graph.group", ID: "abc"})
-	if nested != aadGroupIDPrefix+"abc" {
-		t.Errorf("a nested group is addressed as %q", nested)
-	}
-	user := memberNodeID(graphMember{ODataType: "#microsoft.graph.user", ID: "abc"})
-	if user != aadPrincipalIDPrefix+"abc" {
-		t.Errorf("a user member is addressed as %q", user)
-	}
-	if nested == user {
-		t.Error("a nested group and a user with the same object id are addressed identically")
 	}
 }

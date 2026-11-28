@@ -55,61 +55,54 @@ func allFixtures() []fixture {
 	return out
 }
 
-// TestParity_EveryResourceTypeIsProducedByAFixture is the coverage floor for
-// nodes: the collector claims fifty-one Azure resource types and thirteen
-// synthetic ones, and each must have a fixture that produces it.
-func TestParity_EveryResourceTypeIsProducedByAFixture(t *testing.T) {
-	produced := map[string][]string{}
+// TestParity_EveryResourceAndEdgeTypeIsProducedByAFixture is the coverage
+// floor for nodes and relationships: every declared Azure and synthetic
+// resource type and every declared relationship has a fixture that produces
+// it, no fixture produces an undeclared one, and the declared counts are the
+// parity floors (fifty-one Azure resource types, checked once the resource
+// census itself is clean, and twenty-eight relationships). allFixtures carries
+// the resolver fixtures, which supply the relationships no walk emits directly.
+// It is the census that would pass while the graph lost a relationship, which
+// is why the per-resolver and per-emitter tests exist beside it.
+func TestParity_EveryResourceAndEdgeTypeIsProducedByAFixture(t *testing.T) {
+	resources := map[string][]string{}
+	relations := map[string][]string{}
 	for _, f := range allFixtures() {
-		for _, r := range f.build(t).resources {
-			produced[r.resourceType] = append(produced[r.resourceType], f.name)
+		built := f.build(t)
+		for _, r := range built.resources {
+			resources[r.resourceType] = append(resources[r.resourceType], f.name)
+		}
+		for _, e := range built.edges {
+			relations[e.relation] = append(relations[e.relation], f.name)
 		}
 	}
 
 	declared := append(append([]string(nil), armResourceTypes...), syntheticResourceTypes...)
+	resourcesClean := true
 	for _, rt := range declared {
-		if len(produced[rt]) == 0 {
+		if len(resources[rt]) == 0 {
 			t.Errorf("the collector declares resource type %q and no fixture produces it", rt)
+			resourcesClean = false
 		}
 	}
-	for rt, sources := range produced {
+	for rt, sources := range resources {
 		if !contains(declared, rt) {
 			t.Errorf("fixture %v produces resource type %q, which the collector does not declare", sources, rt)
+			resourcesClean = false
 		}
 	}
-	if t.Failed() {
-		return
-	}
-	if got, want := len(armResourceTypes), 51; got != want {
-		t.Errorf("the collector declares %d Azure resource types; the parity floor is %d", got, want)
-	}
-}
-
-// TestParity_EveryEdgeTypeIsProducedByAFixture is the coverage floor for
-// relationships. It is the census that would pass while the graph lost a
-// relationship, which is why the per-resolver and per-emitter tests exist
-// beside it rather than instead of it.
-func TestParity_EveryEdgeTypeIsProducedByAFixture(t *testing.T) {
-	produced := map[string][]string{}
-	for _, f := range allFixtures() {
-		for _, e := range f.build(t).edges {
-			produced[e.relation] = append(produced[e.relation], f.name)
-		}
-	}
-	// The four relationships no walk emits directly: they exist only after the
-	// resolvers run, so the resolver fixtures supply them.
-	for _, f := range resolverFixtures() {
-		for _, e := range f.build(t).edges {
-			produced[e.relation] = append(produced[e.relation], f.name)
+	if resourcesClean {
+		if got, want := len(armResourceTypes), 51; got != want {
+			t.Errorf("the collector declares %d Azure resource types; the parity floor is %d", got, want)
 		}
 	}
 
 	for _, et := range edgeTypes {
-		if len(produced[et]) == 0 {
+		if len(relations[et]) == 0 {
 			t.Errorf("the collector declares relationship %q and no fixture produces it", et)
 		}
 	}
-	for et, sources := range produced {
+	for et, sources := range relations {
 		if !contains(edgeTypes, et) {
 			t.Errorf("fixture %v produces relationship %q, which the collector does not declare", sources, et)
 		}

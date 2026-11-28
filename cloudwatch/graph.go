@@ -136,7 +136,7 @@ func streamNode(s *LogStream) framework.Node {
 }
 
 // chunkNode renders one chunk. Its entry text is the node's Content, which is
-// what the summarizer and the text index read.
+// what the embedder and the text index read.
 func chunkNode(c *LogChunk) framework.Node {
 	meta := map[string]string{
 		"stream_id":   c.StreamID,

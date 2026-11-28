@@ -12,35 +12,16 @@ import (
 // control.
 //
 // THE ZERO ARM IS PARITY, NOT A GAP. The built-in pipeline emits zero proxies,
-// zero EMITTED_BY and zero CORRELATES_WITH when no cloud graph is attached, so
-// a run with no supplied resolutions asserting zero is asserting the same
-// behavior. The with-resolutions arm beside it is the known positive that makes
-// that zero a measurement rather than an absence.
+// zero EMITTED_BY and zero CORRELATES_WITH when no cloud graph is attached, and
+// graph_test.go's TestEmittedGraphUsesOnlyTheDeclaredVocabulary asserts the
+// same of a run with no supplied resolutions. The with-resolutions arm here is
+// the known positive that makes that zero a measurement rather than an absence.
 
 func labelSet(ns, pod string) map[string]string {
 	return map[string]string{"container": "api", "container_pod": pod, "namespace": ns}
 }
 
-// TestNoCloudContextEmitsNoneOfTheThreeFamilies is the control arm.
-func TestNoCloudContextEmitsNoneOfTheThreeFamilies(t *testing.T) {
-	res := buildFixtureGraph(t)
-	for _, n := range res.Nodes {
-		if n.Type == NodeProxy {
-			t.Fatalf("a proxy node (%s) was emitted with no cloud resolutions supplied", n.ID)
-		}
-	}
-	for _, e := range res.Edges {
-		if e.Type == EdgeEmittedBy || e.Type == EdgeCorrelatesWith {
-			t.Fatalf("a %s edge (%s -> %s) was emitted with no cloud context supplied", e.Type, e.FromID, e.ToID)
-		}
-	}
-	if len(res.Correlations) != 0 {
-		t.Fatalf("%d correlations were produced with no cloud context supplied", len(res.Correlations))
-	}
-}
-
-// TestSuppliedResolutionsEmitProxiesAndEmittedBy is the known positive through
-// the same instrument.
+// TestSuppliedResolutionsEmitProxiesAndEmittedBy is the known positive.
 func TestSuppliedResolutionsEmitProxiesAndEmittedBy(t *testing.T) {
 	base := time.Date(2026, 9, 7, 10, 0, 0, 0, time.UTC)
 	entries := []Entry{
@@ -123,36 +104,27 @@ func TestProxyIsDeduplicatedAcrossResolutions(t *testing.T) {
 	}
 }
 
-// TestResolutionNamingAnUnknownLabelIsRefused — bad input errors rather than
-// producing a dangling edge.
-func TestResolutionNamingAnUnknownLabelIsRefused(t *testing.T) {
+// TestABadResolutionIsRefused — bad input errors rather than producing a
+// dangling edge or a half-named proxy, and the refusal names what is wrong: the
+// label the walk never emitted, or which half of the resolution is missing.
+func TestABadResolutionIsRefused(t *testing.T) {
 	known := map[string]struct{}{"log-label:namespace=dev": {}}
-	_, _, err := MaterializeProxies([]Resolution{
-		{LabelKey: "namespace", LabelValue: "staging", Account: "acct", ResourceID: "r1"},
-	}, known)
-	if err == nil {
-		t.Fatal("a resolution naming a label the walk never emitted was accepted; the EMITTED_BY edge would dangle")
-	}
-	if !strings.Contains(err.Error(), "log-label:namespace=staging") {
-		t.Fatalf("the refusal does not name the label it is about: %v", err)
-	}
-}
-
-// TestResolutionWithNoAccountIsRefused — the other bad-input arm, and it names
-// which half is missing.
-func TestResolutionWithNoAccountIsRefused(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		res  Resolution
-		want string
+		name  string
+		res   Resolution
+		known map[string]struct{}
+		want  string
 	}{
+		{name: "a label the walk never emitted",
+			res:   Resolution{LabelKey: "namespace", LabelValue: "staging", Account: "acct", ResourceID: "r1"},
+			known: known, want: "log-label:namespace=staging"},
 		{name: "no account", res: Resolution{LabelKey: "namespace", LabelValue: "dev", ResourceID: "r1"}, want: "cloud account"},
 		{name: "no resource", res: Resolution{LabelKey: "namespace", LabelValue: "dev", Account: "acct"}, want: "cloud resource id"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := MaterializeProxies([]Resolution{tc.res}, nil)
+			_, _, err := MaterializeProxies([]Resolution{tc.res}, tc.known)
 			if err == nil {
-				t.Fatal("an incomplete resolution was accepted")
+				t.Fatal("a bad resolution was accepted; an EMITTED_BY edge would dangle or a proxy would name nothing")
 			}
 			if !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("the refusal does not name %q: %v", tc.want, err)

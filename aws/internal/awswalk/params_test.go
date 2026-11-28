@@ -3,6 +3,7 @@
 package awswalk
 
 import (
+	"cmp"
 	"context"
 	"path/filepath"
 	"strings"
@@ -22,137 +23,97 @@ import (
 // asserts on the REGION THE CLIENTS WERE BUILT FOR and on the region stamped into
 // the emitted nodes, never on the absence of an error.
 
-// regionRecordingCollector returns a collector that records which region its
-// config was resolved for.
-//
-// THE RECORDED VALUE IS WHAT THE SERVICE CLIENTS WOULD BE BUILT FOR, which is the
-// property that decides whether a collect walked the region it named — the
-// stamped region is asserted against it rather than against the params, so the
-// two cannot pass by agreeing with each other while both being wrong.
-func regionRecordingCollector(clients *Clients, defaultRegion string) (*Collector, *string) {
-	seen := new(string)
-	c := &Collector{
-		loadConfig: func(_ context.Context, region string) (aws.Config, error) {
-			if region == "" {
-				region = defaultRegion
+// TestParams_TheStampedRegionIsTheRegionTheClientsWereBuiltFor walks the
+// fixture account once per row and requires the clients to be built for the
+// row's region and every vpc node to carry that region, in its metadata and in
+// its id. A named region is honored; with none, the credential chain's own
+// default is walked, which is the control for the first row (a collector that
+// always walked eu-west-1 would pass it); and when the config resolves a region
+// other than the one requested, the stamp follows the config, because the
+// service clients are built from it and the graph must not describe a region
+// the walk never visited.
+func TestParams_TheStampedRegionIsTheRegionTheClientsWereBuiltFor(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		params  Params
+		resolve func(requested string) string
+		want    string
+	}{
+		{
+			name:    "region selector honored",
+			params:  Params{Region: "eu-west-1"},
+			resolve: func(requested string) string { return cmp.Or(requested, fixtureRegion) },
+			want:    "eu-west-1",
+		},
+		{
+			name:    "no region selector",
+			resolve: func(requested string) string { return cmp.Or(requested, "ap-south-1") },
+			want:    "ap-south-1",
+		},
+		{
+			name:    "config resolves another region",
+			params:  Params{Region: "eu-west-1"},
+			resolve: func(string) string { return "sa-east-1" },
+			want:    "sa-east-1",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var built string
+			c := &Collector{
+				loadConfig: func(_ context.Context, region string) (aws.Config, error) {
+					built = tc.resolve(region)
+					return aws.Config{Region: built}, nil
+				},
+				newClients: func(aws.Config) *Clients { return fixtureClients() },
+				identity:   func(context.Context, aws.Config) (string, error) { return fixtureAccount, nil },
 			}
-			*seen = region
-			return aws.Config{Region: region}, nil
-		},
-		newClients: func(aws.Config) *Clients { return clients },
-		identity:   func(context.Context, aws.Config) (string, error) { return fixtureAccount, nil },
+			res, err := c.Walk(context.Background(), "acct", tc.params, framework.ForeignContext{})
+			if err != nil {
+				t.Fatalf("walk: %v", err)
+			}
+			if built != tc.want {
+				t.Errorf("the clients were built for region %q, want %q", built, tc.want)
+			}
+			vpcs := nodesOfType(res, ResourceTypeVPC)
+			if len(vpcs) == 0 {
+				t.Fatal("no vpc node was emitted, so the region assertions below would pass on nothing")
+			}
+			for _, n := range vpcs {
+				if n.Metadata[MetaRegion] != built {
+					t.Errorf("node %s is stamped with region %q while the clients were built for %q; the stamp and "+
+						"the walk must be one value", n.ID, n.Metadata[MetaRegion], built)
+				}
+				if !strings.Contains(n.ID, ":"+built+":") {
+					t.Errorf("node id %s does not carry the walked region %q", n.ID, built)
+				}
+			}
+		})
 	}
-	return c, seen
 }
 
-func TestParams_RegionSelectorIsHonored(t *testing.T) {
-	c, seen := regionRecordingCollector(fixtureClients(), fixtureRegion)
-	res, err := c.Walk(context.Background(), "acct", Params{Region: "eu-west-1"}, framework.ForeignContext{})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
-	if *seen != "eu-west-1" {
-		t.Errorf("the clients were built for region %q; a collect naming a region must walk THAT region's "+
-			"endpoints, not the default", *seen)
-	}
-	// AND THE EMITTED NODES SAY SO. The region rides in metadata and in every
-	// composed EC2-family ARN, so a walk that built the right clients and stamped
-	// the wrong region would still produce a graph describing another region.
-	vpcs := nodesOfType(res, ResourceTypeVPC)
-	if len(vpcs) == 0 {
-		t.Fatal("no vpc node was emitted, so the region assertion below would pass on nothing")
-	}
-	for _, n := range vpcs {
-		// ASSERTED AGAINST THE REGION THE CLIENTS WERE BUILT FOR, not against the
-		// literal: a walk that stamped params.Region while building clients for
-		// another would produce a graph describing a region it never visited, and
-		// comparing the stamp to the params would not see it.
-		if n.Metadata[MetaRegion] != *seen {
-			t.Errorf("node %s is stamped with region %q while the clients were built for %q; the stamp and the "+
-				"walk must be one value", n.ID, n.Metadata[MetaRegion], *seen)
+// TestParams_TheAccountSelectorMustMatchTheCredential: this collector assumes
+// no role, so a collect naming an account the credential does not resolve to is
+// refused naming both accounts, and one naming the account it does resolve to
+// proceeds, which is the control for the refusal.
+func TestParams_TheAccountSelectorMustMatchTheCredential(t *testing.T) {
+	t.Run("mismatch", func(t *testing.T) {
+		_, err := newTestCollector(fixtureClients()).Walk(context.Background(), "acct",
+			Params{Account: "999999999999"}, framework.ForeignContext{})
+		if err == nil {
+			t.Fatal("a collect naming an account the credential does not resolve to must be REFUSED; this collector " +
+				"assumes no role, so walking the other account would produce a graph that looks entirely correct " +
+				"and describes the wrong account")
 		}
-		if !strings.Contains(n.ID, ":"+*seen+":") {
-			t.Errorf("node id %s does not carry the walked region %q", n.ID, *seen)
+		if !strings.Contains(err.Error(), "999999999999") || !strings.Contains(err.Error(), fixtureAccount) {
+			t.Errorf("the refusal must name BOTH the requested and the resolved account; got %v", err)
 		}
-	}
-}
-
-// TestParams_TheStampedRegionIsTheOneTheClientsWereBuiltFor is the arm the
-// mutation battery found unobserved.
-//
-// A collector that took its stamp from params.Region and its CLIENTS from the
-// resolved config would agree with itself on every ordinary path and disagree
-// exactly when a config source resolved a different region than it was asked for
-// — producing nodes describing a region the walk never visited. This drives that
-// case directly: the config seam answers with a region OTHER than the requested
-// one, and the stamp must follow the config, because the config is what the
-// service clients are built from.
-func TestParams_TheStampedRegionIsTheOneTheClientsWereBuiltFor(t *testing.T) {
-	const resolved = "sa-east-1"
-	c := &Collector{
-		loadConfig: func(context.Context, string) (aws.Config, error) {
-			// A config source that did not honor the requested region.
-			return aws.Config{Region: resolved}, nil
-		},
-		newClients: func(aws.Config) *Clients { return fixtureClients() },
-		identity:   func(context.Context, aws.Config) (string, error) { return fixtureAccount, nil },
-	}
-	res, err := c.Walk(context.Background(), "acct", Params{Region: "eu-west-1"}, framework.ForeignContext{})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
-	vpcs := nodesOfType(res, ResourceTypeVPC)
-	if len(vpcs) == 0 {
-		t.Fatal("no vpc node was emitted")
-	}
-	for _, n := range vpcs {
-		if n.Metadata[MetaRegion] != resolved {
-			t.Errorf("node %s is stamped %q; the service clients are built from the resolved config, so the "+
-				"stamp must be %q or the graph describes a region the walk never visited",
-				n.ID, n.Metadata[MetaRegion], resolved)
+	})
+	t.Run("match", func(t *testing.T) {
+		res := runWalk(t, fixtureClients(), Params{Account: fixtureAccount})
+		if len(res.Nodes) == 0 {
+			t.Fatal("a collect naming the account the credential DOES resolve to must proceed")
 		}
-	}
-}
-
-// TestParams_NoRegionSelectorWalksTheConfigDefault is the SAME-RUN CONTROL for
-// the arm above: without it, a collector that ignored the selector entirely and
-// always walked eu-west-1 would pass.
-func TestParams_NoRegionSelectorWalksTheConfigDefault(t *testing.T) {
-	c, seen := regionRecordingCollector(fixtureClients(), "ap-south-1")
-	res, err := c.Walk(context.Background(), "acct", Params{}, framework.ForeignContext{})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
-	if *seen != "ap-south-1" {
-		t.Errorf("with no region selector the walk must use the credential chain's own region; got %q", *seen)
-	}
-	for _, n := range nodesOfType(res, ResourceTypeVPC) {
-		if n.Metadata[MetaRegion] != "ap-south-1" {
-			t.Errorf("node %s carries region %q, want the config default ap-south-1", n.ID, n.Metadata[MetaRegion])
-		}
-	}
-}
-
-func TestParams_AccountSelectorRefusesAMismatch(t *testing.T) {
-	c := newTestCollector(fixtureClients())
-	_, err := c.Walk(context.Background(), "acct", Params{Account: "999999999999"}, framework.ForeignContext{})
-	if err == nil {
-		t.Fatal("a collect naming an account the credential does not resolve to must be REFUSED; this collector " +
-			"assumes no role, so walking the other account would produce a graph that looks entirely correct " +
-			"and describes the wrong account")
-	}
-	if !strings.Contains(err.Error(), "999999999999") || !strings.Contains(err.Error(), fixtureAccount) {
-		t.Errorf("the refusal must name BOTH the requested and the resolved account; got %v", err)
-	}
-}
-
-// TestParams_MatchingAccountSelectorIsAccepted is the control: without it the
-// arm above would pass on a collector that refused every account selector.
-func TestParams_MatchingAccountSelectorIsAccepted(t *testing.T) {
-	res := runWalk(t, fixtureClients(), Params{Account: fixtureAccount})
-	if len(res.Nodes) == 0 {
-		t.Fatal("a collect naming the account the credential DOES resolve to must proceed")
-	}
+	})
 }
 
 // TestParams_MalformedSelectorsAreRefusedBeforeAnyAPICall covers the bad-input

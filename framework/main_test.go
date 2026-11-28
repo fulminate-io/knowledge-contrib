@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.uber.org/goleak"
 
 	"github.com/fulminate-io/knowledge-contrib/framework/frameworktest"
 )
@@ -44,8 +45,9 @@ const (
 	fixtureExtraToolName = "unrelated_third_tool"
 )
 
-// TestMain runs this package's tests under an EMPTY goleak allowlist, inherited
-// from frameworktest so a collector module takes the same gate by one line.
+// TestMain runs this package's tests under an EMPTY goleak allowlist, the gate
+// frameworktest.VerifyNoGoroutineLeaks installs, and removes the directory
+// buildStubCollector built into before the binary exits with the tests' code.
 //
 // An entry added to that allowlist later must name the goroutine and say why its
 // lifetime legitimately exceeds the test that started it; this package needs
@@ -55,7 +57,10 @@ func TestMain(m *testing.M) {
 		serveFixtureOverStdio(fixtureMode(mode), os.Getenv(fixtureToolEnv))
 		return
 	}
-	frameworktest.VerifyNoGoroutineLeaks(m)
+	frameworktest.VerifyNoGoroutineLeaks(m, goleak.Cleanup(func(code int) {
+		removeStubDefaultBuild()
+		os.Exit(code)
+	}))
 }
 
 // serveFixtureOverStdio runs the fixture collector on the real stdio entry point

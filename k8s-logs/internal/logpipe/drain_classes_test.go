@@ -3,7 +3,6 @@
 package logpipe
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -27,8 +26,12 @@ import (
 //	example vars          variable values are captured from later matches
 //	severity tracking     a cluster rises to its most severe member
 //
-// Four were already covered here (preprocessing, empty message, template id,
-// severity tracking) in drain_test.go. The rest are below.
+// Preprocessing, empty message and severity tracking are covered in
+// drain_test.go. Basic clustering is covered by TestEmittedTemplateValues and
+// TestDrainFirstAndLastSeenWidenInBothDirections, different patterns by the
+// cap-filling shapes of TestDrainOverflowAttributesRatherThanDropping, and the
+// template id by TestEmittedTemplateValues and TestParityFixtureDerivedValues.
+// The rest are below.
 //
 // THE OVERFLOW CLASS IS WHY THIS FILE EXISTS. Past the cluster cap, which
 // template an entry is ATTRIBUTED to — and therefore which template its chunk
@@ -37,41 +40,6 @@ import (
 // overflow path left the whole suite green. No entry is dropped there, so it is
 // not a cap under the no-caps ruling; it is a correctness path that decides
 // where data lands.
-
-// TestDrainBasicClustering — one shape, one template, counted.
-func TestDrainBasicClustering(t *testing.T) {
-	d := NewDrainEngine(DefaultDrainConfig())
-	for i := range 3 {
-		d.AddMessage(Entry{
-			Timestamp: at(i),
-			Severity:  SeverityInfo,
-			Message:   fmt.Sprintf("served the request for user alpha in %d ms", i),
-		})
-	}
-	templates := d.Templates()
-	if len(templates) != 1 {
-		t.Fatalf("three lines of one shape made %d templates, want 1: %v", len(templates), patternList(templates))
-	}
-	if templates[0].Count != 3 {
-		t.Fatalf("the template counts %d entries, want 3", templates[0].Count)
-	}
-}
-
-// TestDrainDifferentPatterns — the control for the row above: shapes that
-// differ do NOT collapse together.
-func TestDrainDifferentPatterns(t *testing.T) {
-	d := NewDrainEngine(DefaultDrainConfig())
-	for _, msg := range []string{
-		"served the request for user alpha",
-		"database connection pool exhausted after waiting",
-		"cache invalidated by a write to the primary",
-	} {
-		d.AddMessage(Entry{Timestamp: at(1), Severity: SeverityInfo, Message: msg})
-	}
-	if got := len(d.Templates()); got != 3 {
-		t.Fatalf("three unrelated shapes made %d templates, want 3: %v", got, patternList(d.Templates()))
-	}
-}
 
 // TestDrainSimilarity — the scoring function, including the two inputs that
 // score zero for structural reasons rather than for disagreement.
@@ -150,23 +118,26 @@ func TestDrainFirstAndLastSeenWidenInBothDirections(t *testing.T) {
 }
 
 // TestDrainExampleVarsAreCapturedFromLaterMatches — the first entry creates the
-// template, later ones contribute the values at its wildcard positions.
+// template, later ones contribute the values at its wildcard positions, and the
+// template keeps at most maxExampleVars rows. The second message broadens the
+// pattern and each later one adds a row, so six messages offer four rows and
+// the cap holds the template at three.
 func TestDrainExampleVarsAreCapturedFromLaterMatches(t *testing.T) {
 	d := NewDrainEngine(DefaultDrainConfig())
 	var tpl *Template
 	// The varying token carries DIGITS so the parse tree treats it as variable
-	// and routes all three messages to one leaf. A word that differs in a
-	// branching position sends them to three leaves and three templates, which
-	// is a different class and is covered by TestDrainDifferentPatterns.
-	for _, user := range []string{"id1001", "id2002", "id3003"} {
+	// and routes every message to one leaf. A word that differs in a branching
+	// position sends them to separate leaves and separate templates.
+	for _, user := range []string{"id1001", "id2002", "id3003", "id4004", "id5005", "id6006"} {
 		tpl = d.AddMessage(Entry{Timestamp: at(1), Severity: SeverityInfo,
 			Message: "user " + user + " logged in successfully"})
 	}
 	if len(tpl.ExampleVars) == 0 {
 		t.Fatalf("no example values were captured from the later matches of %q", tpl.Pattern)
 	}
-	if len(tpl.ExampleVars) > maxExampleVars {
-		t.Fatalf("%d example rows, more than the %d this template keeps", len(tpl.ExampleVars), maxExampleVars)
+	if len(tpl.ExampleVars) != maxExampleVars {
+		t.Fatalf("%d example rows from four later matches, want exactly the %d this template keeps",
+			len(tpl.ExampleVars), maxExampleVars)
 	}
 	if !strings.Contains(tpl.Pattern, Wildcard) {
 		t.Fatalf("the pattern %q did not broaden, so there was no wildcard position to capture from", tpl.Pattern)
@@ -202,9 +173,12 @@ func TestDrainOverflowAttributesRatherThanDropping(t *testing.T) {
 	}
 
 	t.Run("a similar message merges into its best match", func(t *testing.T) {
+		// THE THIRD TOKEN DIFFERS, so the message routes to a leaf holding no
+		// cluster and findMatchingCluster returns nil; it agrees with the alpha
+		// shape in five of six positions, so findBestGlobalMatch picks that shape.
 		before := len(d.Templates())
 		got := d.AddMessage(Entry{Timestamp: at(2), Severity: SeverityInfo,
-			Message: "alpha service reported a degraded status"})
+			Message: "alpha service observed a healthy status"})
 		if got == nil {
 			t.Fatal("an overflowing entry was DROPPED; past the cap an entry is attributed, never discarded")
 		}
@@ -236,24 +210,31 @@ func TestDrainOverflowAttributesRatherThanDropping(t *testing.T) {
 }
 
 // TestDrainOverflowKeepsEveryEntryAttributed is the whole-pipeline half: no
-// entry is lost at the cap, so every one still reaches a chunk.
+// entry is lost at the cap, so every one still reaches a chunk. Each message's
+// first token is a different word with no digit, so each routes to its own leaf:
+// the first four fill the cap and the other sixteen take the overflow path.
 func TestDrainOverflowKeepsEveryEntryAttributed(t *testing.T) {
 	cfg := DefaultDrainConfig()
 	cfg.MaxClusters = 4
 
-	entries := make([]Entry, 0, 20)
-	for i := range 20 {
+	words := []string{
+		"alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet",
+		"kilo", "lima", "mike", "november", "oscar", "papa", "quebec", "romeo", "sierra", "tango",
+	}
+	entries := make([]Entry, 0, len(words))
+	for i, word := range words {
 		entries = append(entries, Entry{
 			Timestamp: at(i),
 			Severity:  SeverityInfo,
-			Message:   fmt.Sprintf("shape%d reported an event of its own kind", i),
+			Message:   word + " reported an event of its own kind",
 			Labels:    map[string]string{"container": "api", "container_pod": "api-1"},
 		})
 	}
 
 	templates, entryTemplateIDs := ProcessEntries(entries, cfg)
-	if len(templates) > cfg.MaxClusters {
-		t.Fatalf("%d templates past a cap of %d", len(templates), cfg.MaxClusters)
+	if len(templates) != cfg.MaxClusters {
+		t.Fatalf("%d templates at a cap of %d; the fixture must fill the cap to reach the overflow path, and "+
+			"must not pass it", len(templates), cfg.MaxClusters)
 	}
 	known := TemplatesByID(templates)
 	for i, id := range entryTemplateIDs {

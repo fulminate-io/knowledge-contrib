@@ -3,6 +3,7 @@
 package bbclient
 
 import (
+	"reflect"
 	"testing"
 	"time"
 )
@@ -41,17 +42,11 @@ func TestTheShippedConstructorPointsAtTheProviderWithTheTimeout(t *testing.T) {
 	if client.username != "user" || client.appPassword != "app-password" {
 		t.Errorf("the constructor did not carry the credential through")
 	}
-}
-
-// TestThePageMaximumIsTheProvidersOwn. It is what the pagination appends and
-// what the capped enumeration takes a minimum against, so a wrong value is
-// either a request the provider refuses or a page smaller than it allows.
-func TestThePageMaximumIsTheProvidersOwn(t *testing.T) {
-	if MaxPagelen != 100 {
-		t.Errorf("the page maximum is %d, want the provider's own 100", MaxPagelen)
-	}
-	if MaxRetries != 3 {
-		t.Errorf("the retry budget is %d, want 3 — with the unconditional final request that is "+
-			"four attempts on a persistently rate-limited URL", MaxRetries)
+	// THE 429 WAIT IS THE PROVIDER'S OWN Retry-After, read by ParseRetryAfter:
+	// every rate-limit row over a real server passes a short wait instead, so
+	// this is where the shipped wiring is observed.
+	if client.retryWait == nil ||
+		reflect.ValueOf(client.retryWait).Pointer() != reflect.ValueOf(ParseRetryAfter).Pointer() {
+		t.Error("the shipped client does not wait out a 429 by the provider's Retry-After header")
 	}
 }

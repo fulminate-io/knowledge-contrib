@@ -90,104 +90,104 @@ func dial(t *testing.T) *mcp.ClientSession {
 	return session
 }
 
-// TestTheServedToolAdvertisesTheProjectParameter is the schema-inference
-// observation. The framework infers Params into the advertised input schema, and
-// this is the only place in this module that reads what it produced.
-func TestTheServedToolAdvertisesTheProjectParameter(t *testing.T) {
+// TestTheCollectorServedOverStdio dials one child and runs three checks on its
+// session: the advertised schema, a collect's envelope, and a refusal.
+func TestTheCollectorServedOverStdio(t *testing.T) {
 	session := dial(t)
 
-	list, err := session.ListTools(t.Context(), nil)
-	if err != nil {
-		t.Fatalf("listing the collector's tools: %v", err)
-	}
-	tool := toolByName(t, list.Tools, framework.DefaultToolName)
-	if tool.Description == "" {
-		t.Error("the served tool carries no description; an operator installing it reads that")
-	}
-
-	raw, err := json.Marshal(tool.InputSchema)
-	if err != nil {
-		t.Fatalf("re-encoding the advertised input schema: %v", err)
-	}
-	schema := string(raw)
-	// The collect id and the params object are the contract's; `project` inside
-	// params is THIS collector's, and it is what the inference had to produce.
-	for _, want := range []string{`"id"`, `"params"`, `"project"`} {
-		if !strings.Contains(schema, want) {
-			t.Errorf("the advertised input schema does not carry %s: %s", want, schema)
+	// The schema-inference observation. The framework infers Params into the
+	// advertised input schema, and this is the only place in this module that
+	// reads what it produced.
+	t.Run("the_tool_advertises_the_project_parameter", func(t *testing.T) {
+		list, err := session.ListTools(t.Context(), nil)
+		if err != nil {
+			t.Fatalf("listing the collector's tools: %v", err)
 		}
-	}
-	// The control: a name this collector's params do NOT have must be absent, so
-	// a schema that mentioned everything would not pass.
-	if strings.Contains(schema, "region") {
-		t.Errorf("the advertised schema carries a parameter this collector does not take: %s", schema)
-	}
-}
+		tool := toolByName(t, list.Tools, framework.DefaultToolName)
+		if tool.Description == "" {
+			t.Error("the served tool carries no description; an operator installing it reads that")
+		}
 
-// TestACollectOverStdioReturnsTheEnvelope drives the whole path: the SDK
-// validates the arguments against the advertised schema, the framework decodes
-// them, the walk runs, and the framework encodes the contract envelope.
-func TestACollectOverStdioReturnsTheEnvelope(t *testing.T) {
-	session := dial(t)
-
-	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-		Name: "collect",
-		Arguments: map[string]any{
-			"id":     "gcp-instance",
-			"params": map[string]any{"project": servedProject},
-		},
+		raw, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatalf("re-encoding the advertised input schema: %v", err)
+		}
+		schema := string(raw)
+		// The collect id and the params object are the contract's; `project`
+		// inside params is THIS collector's, and it is what the inference had to
+		// produce.
+		for _, want := range []string{`"id"`, `"params"`, `"project"`} {
+			if !strings.Contains(schema, want) {
+				t.Errorf("the advertised input schema does not carry %s: %s", want, schema)
+			}
+		}
+		// The control: a name this collector's params do NOT have must be absent,
+		// so a schema that mentioned everything would not pass.
+		if strings.Contains(schema, "region") {
+			t.Errorf("the advertised schema carries a parameter this collector does not take: %s", schema)
+		}
 	})
-	if err != nil {
-		t.Fatalf("calling collect over stdio: %v", err)
-	}
-	if res.IsError {
-		t.Fatalf("the collect was refused: %s", resultText(res))
-	}
 
-	var envelope struct {
-		Nodes        []map[string]any `json:"nodes"`
-		Edges        []map[string]any `json:"edges"`
-		WalkComplete *bool            `json:"walk_complete"`
-	}
-	if err := json.Unmarshal(structuredJSON(t, res), &envelope); err != nil {
-		t.Fatalf("decoding the envelope: %v", err)
-	}
-	if len(envelope.Nodes) != 1 {
-		t.Errorf("the envelope carries %d nodes, want 1", len(envelope.Nodes))
-	}
-	// walk_complete is PRESENT and true. Present matters on its own: the
-	// contract requires the key, and an encoding that omitted it on the false
-	// arm would fail a collect with a missing-property error.
-	if envelope.WalkComplete == nil {
-		t.Fatal("the envelope carries no walk_complete key")
-	}
-	if !*envelope.WalkComplete {
-		t.Error("a clean canned walk reported an incomplete result")
-	}
-}
+	// The whole path: the SDK validates the arguments against the advertised
+	// schema, the framework decodes them, the walk runs, and the framework
+	// encodes the contract envelope.
+	t.Run("a_collect_returns_the_envelope", func(t *testing.T) {
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "collect",
+			Arguments: map[string]any{
+				"id":     "gcp-instance",
+				"params": map[string]any{"project": servedProject},
+			},
+		})
+		if err != nil {
+			t.Fatalf("calling collect over stdio: %v", err)
+		}
+		if res.IsError {
+			t.Fatalf("the collect was refused: %s", resultText(res))
+		}
 
-// TestAMalformedProjectIsRefusedOverTheTransport closes the loop on the
-// validator: the refusal reaches the caller as a tool error rather than as an
-// empty successful collect.
-func TestAMalformedProjectIsRefusedOverTheTransport(t *testing.T) {
-	session := dial(t)
-
-	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-		Name: "collect",
-		Arguments: map[string]any{
-			"id":     "gcp-instance",
-			"params": map[string]any{"project": "Not A Project"},
-		},
+		var envelope struct {
+			Nodes        []map[string]any `json:"nodes"`
+			Edges        []map[string]any `json:"edges"`
+			WalkComplete *bool            `json:"walk_complete"`
+		}
+		if err := json.Unmarshal(structuredJSON(t, res), &envelope); err != nil {
+			t.Fatalf("decoding the envelope: %v", err)
+		}
+		if len(envelope.Nodes) != 1 {
+			t.Errorf("the envelope carries %d nodes, want 1", len(envelope.Nodes))
+		}
+		// walk_complete is PRESENT and true. Present matters on its own: the
+		// contract requires the key, and an encoding that omitted it on the false
+		// arm would fail a collect with a missing-property error.
+		if envelope.WalkComplete == nil {
+			t.Fatal("the envelope carries no walk_complete key")
+		}
+		if !*envelope.WalkComplete {
+			t.Error("a clean canned walk reported an incomplete result")
+		}
 	})
-	if err != nil {
-		t.Fatalf("calling collect over stdio: %v", err)
-	}
-	if !res.IsError {
-		t.Fatal("a malformed project id was collected rather than refused")
-	}
-	if !strings.Contains(resultText(res), "lowercase") {
-		t.Errorf("the refusal did not survive the transport intact: %s", resultText(res))
-	}
+
+	// The validator's refusal reaches the caller as a tool error rather than as
+	// an empty successful collect.
+	t.Run("a_malformed_project_is_refused", func(t *testing.T) {
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "collect",
+			Arguments: map[string]any{
+				"id":     "gcp-instance",
+				"params": map[string]any{"project": "Not A Project"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("calling collect over stdio: %v", err)
+		}
+		if !res.IsError {
+			t.Fatal("a malformed project id was collected rather than refused")
+		}
+		if !strings.Contains(resultText(res), "lowercase") {
+			t.Errorf("the refusal did not survive the transport intact: %s", resultText(res))
+		}
+	})
 }
 
 // resultText flattens a call result's text content.

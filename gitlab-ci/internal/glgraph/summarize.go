@@ -10,12 +10,11 @@ import (
 // summarize.go — the DETERMINISTIC one-line Summary every node carries, one
 // registered function per declared resource type.
 //
-// WHAT THIS IS NOT: it is not input to an LLM summarizer and nothing here caps
-// what a summarizer reads. A node's `content` — the resource's detail — is
-// carried whole and is what the entry's summarize_fields names. What is composed
-// here is the node's own Summary FIELD: a short, stable, human-readable line that
-// downstream keyword search matches on and that a reader sees beside the id. The
-// byte cap below is on THAT line and on nothing else.
+// WHAT THIS IS NOT: it is not a cap on the node's `content` — the resource's detail —
+// which is carried whole. What is composed here is the node's own Summary
+// FIELD: a short, stable, human-readable line that downstream keyword search
+// matches on and that a reader sees beside the id. The byte cap below is on
+// THAT line and on nothing else.
 //
 // WHY EVERY DECLARED TYPE HAS ONE. A type with no registered function falls
 // through to the generic "<kind> <name>", which is the shape a node gets when

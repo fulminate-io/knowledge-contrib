@@ -20,21 +20,19 @@ import (
 // Describe declares this collector: its suggested behavior, its vocabulary and
 // the environment it reads.
 //
-// THE THREE FIELD LISTS ARE THE ONES THE WORKED ENTRY ALREADY CARRIED, with the
+// THE TWO FIELD LISTS ARE THE ONES THE WORKED ENTRY ALREADY CARRIED, with the
 // same reasoning: the embed text is the summary and the name, because the
 // content is a JSON document and embedding one spends the vector on its
-// punctuation; the summarizer gets the content, which is the configuration it
-// exists to describe; and the keyword document is all three, because a search
-// for an address or a machine type finds it in the content and nowhere else.
+// punctuation; and the keyword document is all three, because a search for an
+// address or a machine type finds it in the content and nowhere else. Each
+// node's summary is this collector's own, written by the walk.
 func (c Collector) Describe() framework.Declaration {
 	return framework.Declaration{
 		Behavior: framework.BehaviorDeclaration{
-			Summarizable:    new(true),
-			Embeddable:      new(true),
-			Syncable:        new(true),
-			EmbedFields:     []string{"summary", "symbol_name"},
-			SummarizeFields: []string{"content", "symbol_name", "summary"},
-			Bm25Fields:      []string{"symbol_name", "summary", "content"},
+			Embeddable:  new(true),
+			Syncable:    new(true),
+			EmbedFields: []string{"summary", "symbol_name"},
+			Bm25Fields:  []string{"symbol_name", "summary", "content"},
 		},
 		NodeTypes:   gcpgraph.ResourceTypes(),
 		EdgeTypes:   gcpgraph.EdgeTypes(),

@@ -13,10 +13,11 @@ import (
 // summarize_test.go — the eleven registered summary lines, and the census that
 // says there are eleven.
 
-// TestEveryDeclaredTypeHasItsOwnSummarizer is the census. A declared type with no
-// registered function falls through to a generic "<kind> <name>", which is the
-// shape a node gets when nobody thought about it — and a materialized node class
-// added to the vocabulary and nowhere else would show up exactly that way.
+// TestEveryDeclaredTypeHasItsOwnSummarizer is the census and its behavioral
+// half. A declared type with no registered function falls through to a generic
+// "<kind> <name>", which is the shape a node gets when nobody thought about it —
+// and a materialized node class added to the vocabulary and nowhere else would
+// show up exactly that way.
 func TestEveryDeclaredTypeHasItsOwnSummarizer(t *testing.T) {
 	registered := ghgraph.SummarizedTypes()
 	slices.Sort(registered)
@@ -32,16 +33,10 @@ declared:   %v`, registered, declared)
 		t.Errorf("this collector declares %d resource types, want 11 — the source provider's eight "+
 			"plus the three materialized classes", len(declared))
 	}
-}
 
-// TestNoDeclaredTypeFallsThroughToTheGenericSummary is the census's behavioral
-// half: the count agreeing is one thing, and every type actually producing its
-// OWN line is another.
-//
-// THE GENERIC SHAPE IS "<kind> <name>", so a type that fell through would produce
-// a summary starting with its own resource-type string. None does.
-func TestNoDeclaredTypeFallsThroughToTheGenericSummary(t *testing.T) {
-	for _, resourceType := range ghgraph.ResourceTypes() {
+	// Every declared type produces its OWN line rather than the generic
+	// "<kind> <name>", which would start with its own resource-type string.
+	for _, resourceType := range declared {
 		got := ghgraph.Summarize(ghgraph.Resource{
 			ID: "id", Name: "thing", ResourceType: resourceType,
 			Metadata: map[string]string{"org": "acme", "repo": "acme/api"},

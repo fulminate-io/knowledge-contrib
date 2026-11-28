@@ -4,11 +4,6 @@ package gcpclients
 
 import (
 	"errors"
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -34,7 +29,7 @@ import (
 // whatever the code does. It is paired with two things that fail when the code
 // stops matching it: [TestEveryChannelHasALiveExtractor], which drives each
 // channel's extractor over a canned response, and
-// [TestOnlySignallessListsDrainWithoutASignal], which parses the production
+// [TestOnlySignallessListsDrainWithoutASignal] (partialread_policing_test.go), which parses the production
 // listers and refuses a `drain` call that passes no signal unless its list is on
 // the allowlist below with a reason.
 
@@ -97,24 +92,6 @@ var partialReadSites = []struct {
 	{"gcp-dataflow-jobs", chNamedField, "ListJobsResponse.FailedLocation[].Name"},
 }
 
-func TestThePartialReadAxisCoversTwentyFiveSitesOnFiveChannels(t *testing.T) {
-	if len(partialReadSites) != 25 {
-		t.Errorf("the axis table has %d rows; the census found 25", len(partialReadSites))
-	}
-	seen := map[string]bool{}
-	channels := map[channel]int{}
-	for _, site := range partialReadSites {
-		if seen[site.enumeration] {
-			t.Errorf("%q appears twice in the axis", site.enumeration)
-		}
-		seen[site.enumeration] = true
-		channels[site.channel]++
-	}
-	if len(channels) != 5 {
-		t.Errorf("the axis spans %d channels, want 5: %v", len(channels), channels)
-	}
-}
-
 // TestEveryChannelHasALiveExtractor drives each channel's extractor over a
 // canned response and over a clean one. Without the clean arm an extractor that
 // reported a partial read on everything would pass.
@@ -131,6 +108,11 @@ func TestEveryChannelHasALiveExtractor(t *testing.T) {
 		_, clean := scopedItems("zones/us-central1-a", []string{"vm"}, nil)
 		if clean != "" {
 			t.Errorf("a scope with no warning was reported as unread: %q", clean)
+		}
+		_, ordinary := scopedItems("zones/us-central1-c", []string{"vm"},
+			&computepb.Warning{Code: new("NO_RESULTS_ON_PAGE")})
+		if ordinary != "" {
+			t.Errorf("a scope with a routine NO_RESULTS_ON_PAGE warning was reported as unread: %q", ordinary)
 		}
 	})
 
@@ -178,8 +160,14 @@ func TestEveryChannelHasALiveExtractor(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "europe-west1-b") {
 			t.Errorf("a missing zone was not reported: %v", err)
 		}
+		if !errors.Is(err, collect.ErrPartial) {
+			t.Errorf("the error does not classify as a partial read at the enumeration boundary: %v", err)
+		}
 		if partialRead((&containerpb.ListClustersResponse{}).GetMissingZones()) != nil {
 			t.Error("a cluster list with no missing zone reported a partial read")
+		}
+		if partialRead([]string{""}) != nil {
+			t.Error("partialRead on an empty scope name returned an error")
 		}
 	})
 
@@ -214,24 +202,6 @@ func TestEveryChannelHasALiveExtractor(t *testing.T) {
 	}
 }
 
-// TestAPartialReadClassifiesAsOneAtTheEnumerationBoundary closes the loop from
-// an extractor to the value the walk classifies on.
-func TestAPartialReadClassifiesAsOneAtTheEnumerationBoundary(t *testing.T) {
-	err := partialRead([]string{"europe-west1-b"})
-	if err == nil {
-		t.Fatal("partialRead on a named scope returned nil")
-	}
-	if !errors.Is(err, collect.ErrPartial) {
-		t.Errorf("the error does not classify as a partial read: %v", err)
-	}
-	if partialRead(nil) != nil {
-		t.Error("partialRead on no scopes returned an error")
-	}
-	if partialRead([]string{""}) != nil {
-		t.Error("partialRead on an empty scope name returned an error")
-	}
-}
-
 // signallessLists are the drain call sites that pass NO page signal, each with
 // the reason. Every one is a list whose response type carries no partial-read
 // field at all, checked with `go doc` against the pinned SDK.
@@ -257,71 +227,6 @@ var signallessLists = map[string]string{
 	"gcp-identity-groups":       "neither the group nor the membership list response carries one",
 	"gcp-projects":              "a single-resource read, not a list",
 	"gcp-iam-bindings":          "a single-policy read, not a list",
-}
-
-// TestOnlySignallessListsDrainWithoutASignal is the census that pairs the table
-// above to the code. It parses the production listers and counts every `drain`
-// call whose second argument is the literal nil.
-//
-// THE COUNT IS AN EQUALITY, NOT A CEILING. It was a ceiling against the size of
-// the allowlist, which is a different and much weaker number: eighteen lists are
-// recorded as signalless and only ten drain calls pass nil, because eight of
-// those lists are paged by callback or drained through a helper rather than
-// through `drain` at all. A ceiling of eighteen therefore tolerated eight NEW
-// signalless drains before it said anything.
-const signallessDrainCalls = 10
-
-func TestOnlySignallessListsDrainWithoutASignal(t *testing.T) {
-	root, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("locating the package: %v", err)
-	}
-
-	var (
-		withSignal int
-		withoutOne int
-	)
-	for _, name := range []string{"compute_listers.go", "service_listers.go", "rest_listers.go"} {
-		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, name), nil, 0)
-		if err != nil {
-			t.Fatalf("parsing %s: %v", name, err)
-		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			ident, ok := call.Fun.(*ast.Ident)
-			if !ok || ident.Name != "drain" || len(call.Args) != 2 {
-				return true
-			}
-			if arg, ok := call.Args[1].(*ast.Ident); ok && arg.Name == "nil" {
-				withoutOne++
-			} else {
-				withSignal++
-			}
-			return true
-		})
-	}
-
-	// THE KNOWN POSITIVE. Without it a parse that matched nothing would pass
-	// both assertions silently.
-	if withSignal == 0 {
-		t.Fatal("the census found no drain call carrying a signal at all; it is not reading the " +
-			"listers, and the assertion below would check nothing")
-	}
-
-	if withoutOne != signallessDrainCalls {
-		t.Errorf("%d drain calls pass no page signal, and %d are accounted for. A drain added "+
-			"without a signal is a partial-read channel the axis lost silently; a drain that "+
-			"gained one is a row this constant must be re-derived for.",
-			withoutOne, signallessDrainCalls)
-	}
-	for name, reason := range signallessLists {
-		if strings.TrimSpace(reason) == "" {
-			t.Errorf("%q is recorded as signalless with no reason", name)
-		}
-	}
 }
 
 // TestTheTwoTablesPartitionTheRealEnumerations is the completeness half, and it

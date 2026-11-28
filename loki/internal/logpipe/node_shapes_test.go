@@ -11,36 +11,6 @@ import (
 // row: what a node carries when a value is set, what it carries when one is
 // not, and what the emitter refuses.
 
-// TestAStreamNodeCarriesItsFULLLabelSetIncludingTheHighCardinalityOnes is the
-// cell the parity fixture cannot reach: every label in that fixture is low
-// cardinality, so a node built from the low-cardinality subset carries exactly
-// the same keys and the parity row passes.
-//
-// The FULL set is what a reader reconstructs the stream from, and it is what
-// the stream's id hashes, so a node carrying only the shared half describes a
-// stream whose own id it cannot explain.
-func TestAStreamNodeCarriesItsFULLLabelSetIncludingTheHighCardinalityOnes(t *testing.T) {
-	tracker := NewCardinalityTracker(2)
-	tracker.Observe("app", "checkout")
-	for _, v := range []string{"p1", "p2", "p3"} {
-		tracker.Observe("pod", v)
-	}
-	s := NewStream(map[string]string{"app": "checkout", "pod": "p1"}, tracker)
-	if _, high := s.HighCardLabels["pod"]; !high {
-		t.Fatalf("the fixture did not produce a high-cardinality label: %v", s.HighCardLabels)
-	}
-
-	n := streamNode(s)
-	assertMeta(t, n, "label:app", "checkout")
-	assertMeta(t, n, "label:pod", "p1")
-	// And the fingerprint is still the LOW-cardinality hash, so the two sets
-	// are distinguishable on the node rather than conflated.
-	assertMeta(t, n, "fingerprint", FingerprintLabels(s.LowCardLabels))
-	if n.Metadata["fingerprint"] == n.ID {
-		t.Fatal("the fingerprint equals the id, so the node carries one set twice")
-	}
-}
-
 // TestMetadataTimestampLayout covers the layout on both a UTC and a non-UTC
 // time, and on a sub-millisecond one, which is where a shorter layout truncates
 // silently.

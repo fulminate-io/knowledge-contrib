@@ -140,21 +140,18 @@ func managedDisk() *armcompute.Disk {
 func TestVMEdges_ResolvesSubnetsThroughTheInterfaceIndex(t *testing.T) {
 	vm := virtualMachine(vmID, "vm1")
 
+	// The index is keyed lowercased because Azure's casing of an id is not
+	// stable between the two APIs, and the machine's own reference to its
+	// interface is mixed-case, so a case-sensitive lookup resolves nothing here.
 	resolved := vmEdges(vm, map[string][]string{strings.ToLower(nicID): {subnetID}})
 	if _, ok := edgeBetween(resolved, vmID, subnetID, edgeUsesSubnet); !ok {
-		t.Error("with the interface indexed, the machine draws no subnet edge")
+		t.Error("with the interface indexed, the machine draws no subnet edge; a case-sensitive interface " +
+			"index misses the machine's own mixed-case reference")
 	}
 
 	unresolved := vmEdges(vm, map[string][]string{})
 	if _, ok := edgeBetween(unresolved, vmID, subnetID, edgeUsesSubnet); ok {
 		t.Error("with the interface NOT indexed, the machine drew a subnet edge anyway")
-	}
-	// The index is keyed lowercased because Azure's casing of an id is not
-	// stable between the two APIs. An index keyed by the exact string would
-	// resolve nothing here.
-	mixed := vmEdges(vm, map[string][]string{strings.ToLower(nicID): {subnetID}})
-	if len(mixed) != len(resolved) {
-		t.Error("the interface index is case-sensitive, so a machine's own reference misses it")
 	}
 }
 

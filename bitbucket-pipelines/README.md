@@ -134,8 +134,9 @@ The entry's key is the graph family the results land in, so this one is
 knowledge collector add --tool collect bitbucket-pipelines -- /usr/local/bin/knowledge-collector-bitbucket-pipelines
 ```
 
-Add `--summarizable=true` / `--embeddable=true` to opt into LLM summaries and
-vectors. The same entry written by hand:
+Add `--embeddable=true` to opt into vectors. Each node's one-line summary is
+this collector's own, written by the walk; there is no summarizer opt-in. The
+same entry written by hand:
 
 ```json
 {
@@ -150,16 +151,10 @@ vectors. The same entry written by hand:
       "tool": "collect",
       "behavior": {
         "syncable": true,
-        "summarizable": true,
         "embeddable": true,
         "embed_fields": [
           "summary",
           "symbol_name"
-        ],
-        "summarize_fields": [
-          "content",
-          "symbol_name",
-          "summary"
         ],
         "bm25_fields": [
           "symbol_name",
@@ -182,18 +177,17 @@ does not inherit your login shell's environment.
 
 ## The behavior block is what makes the graph searchable
 
-The three booleans are the pipeline's switches. Two of them — `summarizable` and
-`embeddable` — default to FALSE, so a graph registered without the block is
-collected, readable by id and walkable, and never summarized or embedded.
+The two booleans are the pipeline's switches. `embeddable` defaults to FALSE, so
+a graph registered without the block is collected, readable by id and walkable,
+and never embedded.
 
-The three FIELD LISTS have no default at all. A graph whose lists are empty
+The two FIELD LISTS have no default at all. A graph whose lists are empty
 carries nothing into the text index: searching it reads zero and keeps reading
 zero. Each list names node fields this collector actually populates.
 
 | List | Fields | Why |
 |---|---|---|
 | `embed_fields` | summary, symbol_name | the sentence and the name; the content is a JSON document and embedding one spends the vector on punctuation |
-| `summarize_fields` | content, symbol_name, summary | the resource's actual configuration is what there is to summarize |
 | `bm25_fields` | symbol_name, summary, content | a keyword search for a pipeline name, a variable name or a runner label finds it in the content and nowhere else |
 
 There is no `node_types` block. This collector emits one node type with the kind

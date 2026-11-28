@@ -10,182 +10,167 @@ import (
 	"github.com/fulminate-io/knowledge-contrib/framework"
 )
 
-// bound_pages_test.go — the equal-bound boundary in every page shape a paged
-// source can present it, and the same question across log groups. The bound's
-// other states are in bound_test.go.
+// bound_pages_test.go — whether a walk asserts completeness, in every shape a
+// paged, bounded, windowed or multi-group source can present.
 
-// TestTheEqualBoundCellHoldsAcrossPageShapes drives the equal-bound boundary in
-// the two shapes a paged source can present it, because the two reach different
-// code: the budget can land in the middle of a page, or exactly on a page
-// boundary with a live cursor beyond it.
-func TestTheEqualBoundCellHoldsAcrossPageShapes(t *testing.T) {
-	t.Run("the budget lands on a page boundary and the cursor is exhausted", func(t *testing.T) {
-		// Two pages of one event each: the budget of 2 is spent at the end of
-		// the second page, whose token is nil.
-		groups := pagedGroups([]recordedEvent{ev("1", 1772366774000, "alpha one")},
-			[]recordedEvent{ev("2", 1772366780000, "alpha two")})
-		v := 2
-		result, err := collectorWithFake(newFakeClientFor(t, groups)).Walk(
-			context.Background(), "id", Params{LogGroups: []string{"/g"}, MaxEntries: &v}, framework.ForeignContext{})
-		if err != nil {
-			t.Fatalf("walk: %v", err)
-		}
-		if !result.Complete.IsComplete() {
-			t.Errorf("asserted INCOMPLETE (%q) though the cursor was exhausted", result.Complete.Reason())
-		}
-	})
-
-	t.Run("the budget lands on a page boundary and the cursor still holds an entry", func(t *testing.T) {
-		// The same two pages plus a third the budget never reaches. Here the
-		// walk MUST report incomplete, and only a probe past the boundary can
-		// tell this cell from the one above.
-		groups := []recordedGroup{{LogGroup: "/g", Pages: []recordedPage{
-			{NextToken: "p2", Events: []recordedEvent{ev("1", 1772366774000, "alpha one")}},
-			{NextToken: "p3", Events: []recordedEvent{ev("2", 1772366780000, "alpha two")}},
-			{Events: []recordedEvent{ev("3", 1772366790000, "alpha three")}},
-		}}}
-		v := 2
-		result, err := collectorWithFake(newFakeClientFor(t, groups)).Walk(
-			context.Background(), "id", Params{LogGroups: []string{"/g"}, MaxEntries: &v}, framework.ForeignContext{})
-		if err != nil {
-			t.Fatalf("walk: %v", err)
-		}
-		if result.Complete.IsComplete() {
-			t.Fatal("asserted COMPLETE though a further page held an entry")
-		}
-	})
-
-	t.Run("an empty page beyond the boundary does not count as more data", func(t *testing.T) {
-		// A live cursor pointing at a page with no events, then exhaustion. The
-		// source held nothing further, so the walk is complete — a probe that
-		// stopped at "there is a token" would get this wrong.
-		groups := []recordedGroup{{LogGroup: "/g", Pages: []recordedPage{
-			{NextToken: "p2", Events: []recordedEvent{
-				ev("1", 1772366774000, "alpha one"), ev("2", 1772366780000, "alpha two")}},
-			{},
-		}}}
-		v := 2
-		result, err := collectorWithFake(newFakeClientFor(t, groups)).Walk(
-			context.Background(), "id", Params{LogGroups: []string{"/g"}, MaxEntries: &v}, framework.ForeignContext{})
-		if err != nil {
-			t.Fatalf("walk: %v", err)
-		}
-		if !result.Complete.IsComplete() {
-			t.Errorf("asserted INCOMPLETE (%q) though the only page beyond the bound was empty",
-				result.Complete.Reason())
-		}
-	})
-
-	// THE EMPTY PAGE WITH A LIVE CURSOR, which is what makes the probe a LOOP
-	// rather than a single request. A paged API may answer with no events and a
-	// cursor that still points at data, so a probe that stopped at the first
-	// empty answer would report a complete walk over a source that held more —
-	// and every other cell in this file has at least one event on every page,
-	// so none of them can tell a loop from a single probe.
-	t.Run("an empty page BETWEEN the bound and the remaining data is followed", func(t *testing.T) {
-		groups := []recordedGroup{{LogGroup: "/g", Pages: []recordedPage{
-			{NextToken: "p2", Events: []recordedEvent{
-				ev("1", 1772366774000, "alpha one"), ev("2", 1772366780000, "alpha two")}},
-			{NextToken: "p3"},
-			{Events: []recordedEvent{ev("3", 1772366790000, "alpha three")}},
-		}}}
-		v := 2
-		result, err := collectorWithFake(newFakeClientFor(t, groups)).Walk(
-			context.Background(), "id", Params{LogGroups: []string{"/g"}, MaxEntries: &v}, framework.ForeignContext{})
-		if err != nil {
-			t.Fatalf("walk: %v", err)
-		}
-		if result.Complete.IsComplete() {
-			t.Fatal("asserted COMPLETE though an entry sat one empty page past the bound; the cursor probe " +
-				"must follow an empty page rather than stopping at it")
-		}
-	})
-
-	t.Run("an entry beyond the bound that the FILTER excludes is not more data", func(t *testing.T) {
-		// The cursor holds an entry, but this collect would have dropped it, so
-		// the bound cut nothing off. A probe that did not apply the filters
-		// would report a truncated walk here.
-		groups := []recordedGroup{{LogGroup: "/g", Pages: []recordedPage{
-			{NextToken: "p2", Events: []recordedEvent{
-				ev("1", 1772366774000, "keep alpha"), ev("2", 1772366780000, "keep beta")}},
-			{Events: []recordedEvent{ev("3", 1772366790000, "drop gamma")}},
-		}}}
-		v := 2
-		result, err := collectorWithFake(newFakeClientFor(t, groups)).Walk(
-			context.Background(), "id",
-			Params{LogGroups: []string{"/g"}, MaxEntries: &v, TextFilter: "keep"}, framework.ForeignContext{})
-		if err != nil {
-			t.Fatalf("walk: %v", err)
-		}
-		if !result.Complete.IsComplete() {
-			t.Errorf("asserted INCOMPLETE (%q) though the only entry beyond the bound was filtered out",
-				result.Complete.Reason())
-		}
-	})
-}
-
-// TestTheBetweenGroupBoundCellIsAlsoMeasured drives the same question across
-// log groups: the budget spent before a later group is read is truncation only
-// if that group holds something.
-func TestTheBetweenGroupBoundCellIsAlsoMeasured(t *testing.T) {
-	t.Run("a later group that holds an entry makes the walk INCOMPLETE", func(t *testing.T) {
-		groups := []recordedGroup{
-			{LogGroup: "/a", Pages: []recordedPage{{Events: []recordedEvent{ev("1", 1772366774000, "alpha one")}}}},
-			{LogGroup: "/b", Pages: []recordedPage{{Events: []recordedEvent{ev("2", 1772366780000, "beta one")}}}},
-		}
-		v := 1
-		result, err := collectorWithFake(newFakeClientFor(t, groups)).Walk(
-			context.Background(), "id", Params{LogGroups: []string{"/a", "/b"}, MaxEntries: &v}, framework.ForeignContext{})
-		if err != nil {
-			t.Fatalf("walk: %v", err)
-		}
-		if result.Complete.IsComplete() {
-			t.Fatal("asserted COMPLETE though a named group was never read and holds entries")
-		}
-		if !strings.Contains(result.Complete.Reason(), "/b") {
-			t.Errorf("the reason %q does not name the group that was left unread", result.Complete.Reason())
-		}
-	})
-
-	// The same loop, on the between-groups probe. Its own empty-page shape is
-	// separate code from the cursor probe's and needs its own cell.
-	t.Run("a later group whose FIRST page is empty but whose cursor holds data", func(t *testing.T) {
-		groups := []recordedGroup{
-			{LogGroup: "/a", Pages: []recordedPage{{Events: []recordedEvent{ev("1", 1772366774000, "alpha one")}}}},
-			{LogGroup: "/b", Pages: []recordedPage{
-				{NextToken: "b2"},
-				{Events: []recordedEvent{ev("2", 1772366780000, "beta one")}},
-			}},
-		}
-		v := 1
-		result, err := collectorWithFake(newFakeClientFor(t, groups)).Walk(
-			context.Background(), "id", Params{LogGroups: []string{"/a", "/b"}, MaxEntries: &v},
-			framework.ForeignContext{})
-		if err != nil {
-			t.Fatalf("walk: %v", err)
-		}
-		if result.Complete.IsComplete() {
-			t.Fatal("asserted COMPLETE though the unread group's data sat one empty page in; the group probe " +
-				"must follow an empty page rather than stopping at it")
-		}
-		if !strings.Contains(result.Complete.Reason(), "/b") {
-			t.Errorf("the reason %q does not name the group that was left unread", result.Complete.Reason())
-		}
-	})
-
-	t.Run("a later group that is EMPTY leaves the walk COMPLETE", func(t *testing.T) {
-		groups := []recordedGroup{
-			{LogGroup: "/a", Pages: []recordedPage{{Events: []recordedEvent{ev("1", 1772366774000, "alpha one")}}}},
-			{LogGroup: "/b", Pages: []recordedPage{{}}},
-		}
-		v := 1
-		result, err := collectorWithFake(newFakeClientFor(t, groups)).Walk(
-			context.Background(), "id", Params{LogGroups: []string{"/a", "/b"}, MaxEntries: &v}, framework.ForeignContext{})
-		if err != nil {
-			t.Fatalf("walk: %v", err)
-		}
-		if !result.Complete.IsComplete() {
-			t.Errorf("asserted INCOMPLETE (%q) though the unread group holds nothing", result.Complete.Reason())
-		}
-	})
+// TestTheWalkIsCompleteExactlyWhenItReadItsWholeSource walks one recorded
+// source per row and requires the completeness the read measured, never one
+// inferred from a bound being named: a collector that reported truncation
+// whenever a bound was set, or whenever a window was narrower than the log,
+// would make every such collect incomplete forever and the server's deletion
+// phase would never run again, with nothing going red. Truncation is the bound
+// cutting off an entry this collect would have kept, so the rows probe the
+// cursor past the boundary (a page boundary, an empty page, an entry the
+// filter drops) and across groups (a later group's first page empty, a later
+// group empty), and an incomplete walk names what cut it. An empty log group is
+// a complete walk that found nothing, carried as empty slices rather than nil so
+// the envelope validates.
+func TestTheWalkIsCompleteExactlyWhenItReadItsWholeSource(t *testing.T) {
+	twoPages := pagedGroups([]recordedEvent{ev("1", 1772366774000, "alpha one")},
+		[]recordedEvent{ev("2", 1772366780000, "alpha two")})
+	bound := func(v int) *int { return &v }
+	for _, tc := range []struct {
+		name         string
+		groups       []recordedGroup
+		params       Params
+		wantComplete bool
+		reasonNames  string
+		wantEntries  int
+		wantCalls    int
+		wantEmpty    bool
+	}{
+		{
+			name: "an absent bound drains the cursor", groups: twoPages,
+			params: Params{LogGroups: []string{"/g"}}, wantComplete: true, wantEntries: 2, wantCalls: 2,
+		},
+		{
+			name: "a generous bound that was never reached", groups: twoPages,
+			params: Params{LogGroups: []string{"/g"}, MaxEntries: bound(1000)}, wantComplete: true,
+		},
+		{
+			// The read stops because the budget is spent AND the cursor is
+			// exhausted at a page boundary, so the whole source was enumerated.
+			name: "a bound equal to the source size", groups: twoPages,
+			params: Params{LogGroups: []string{"/g"}, MaxEntries: bound(2)}, wantComplete: true, wantEntries: 2,
+		},
+		{
+			name: "a bound one below the source size", groups: twoPages,
+			params:      Params{LogGroups: []string{"/g"}, MaxEntries: bound(1)},
+			reasonNames: "max_entries",
+		},
+		{
+			name: "a bound that cuts a page", groups: pagedGroups(
+				[]recordedEvent{ev("1", 1772366774000, "alpha one"), ev("2", 1772366775000, "alpha two")},
+				[]recordedEvent{ev("3", 1772366780000, "alpha three")}),
+			params:      Params{LogGroups: []string{"/g"}, MaxEntries: bound(1)},
+			reasonNames: "max_entries",
+		},
+		{
+			name: "the budget lands on a page boundary and the cursor still holds an entry",
+			groups: []recordedGroup{{LogGroup: "/g", Pages: []recordedPage{
+				{NextToken: "p2", Events: []recordedEvent{ev("1", 1772366774000, "alpha one")}},
+				{NextToken: "p3", Events: []recordedEvent{ev("2", 1772366780000, "alpha two")}},
+				{Events: []recordedEvent{ev("3", 1772366790000, "alpha three")}},
+			}}},
+			params: Params{LogGroups: []string{"/g"}, MaxEntries: bound(2)},
+		},
+		{
+			name: "an empty page beyond the boundary is not more data",
+			groups: []recordedGroup{{LogGroup: "/g", Pages: []recordedPage{
+				{NextToken: "p2", Events: []recordedEvent{
+					ev("1", 1772366774000, "alpha one"), ev("2", 1772366780000, "alpha two")}},
+				{},
+			}}},
+			params: Params{LogGroups: []string{"/g"}, MaxEntries: bound(2)}, wantComplete: true,
+		},
+		{
+			// A paged API may answer with no events and a cursor that still
+			// points at data, so the probe is a loop, not a single request.
+			name: "an empty page between the bound and the remaining data is followed",
+			groups: []recordedGroup{{LogGroup: "/g", Pages: []recordedPage{
+				{NextToken: "p2", Events: []recordedEvent{
+					ev("1", 1772366774000, "alpha one"), ev("2", 1772366780000, "alpha two")}},
+				{NextToken: "p3"},
+				{Events: []recordedEvent{ev("3", 1772366790000, "alpha three")}},
+			}}},
+			params: Params{LogGroups: []string{"/g"}, MaxEntries: bound(2)},
+		},
+		{
+			name: "an entry beyond the bound that the filter excludes is not more data",
+			groups: []recordedGroup{{LogGroup: "/g", Pages: []recordedPage{
+				{NextToken: "p2", Events: []recordedEvent{
+					ev("1", 1772366774000, "keep alpha"), ev("2", 1772366780000, "keep beta")}},
+				{Events: []recordedEvent{ev("3", 1772366790000, "drop gamma")}},
+			}}},
+			params:       Params{LogGroups: []string{"/g"}, MaxEntries: bound(2), TextFilter: "keep"},
+			wantComplete: true,
+		},
+		{
+			name: "a later group that holds an entry",
+			groups: []recordedGroup{
+				{LogGroup: "/a", Pages: []recordedPage{{Events: []recordedEvent{ev("1", 1772366774000, "alpha one")}}}},
+				{LogGroup: "/b", Pages: []recordedPage{{Events: []recordedEvent{ev("2", 1772366780000, "beta one")}}}},
+			},
+			params:      Params{LogGroups: []string{"/a", "/b"}, MaxEntries: bound(1)},
+			reasonNames: "/b",
+		},
+		{
+			name: "a later group whose first page is empty but whose cursor holds data",
+			groups: []recordedGroup{
+				{LogGroup: "/a", Pages: []recordedPage{{Events: []recordedEvent{ev("1", 1772366774000, "alpha one")}}}},
+				{LogGroup: "/b", Pages: []recordedPage{
+					{NextToken: "b2"},
+					{Events: []recordedEvent{ev("2", 1772366780000, "beta one")}},
+				}},
+			},
+			params:      Params{LogGroups: []string{"/a", "/b"}, MaxEntries: bound(1)},
+			reasonNames: "/b",
+		},
+		{
+			name: "a later group that is empty",
+			groups: []recordedGroup{
+				{LogGroup: "/a", Pages: []recordedPage{{Events: []recordedEvent{ev("1", 1772366774000, "alpha one")}}}},
+				{LogGroup: "/b", Pages: []recordedPage{{}}},
+			},
+			params: Params{LogGroups: []string{"/a", "/b"}, MaxEntries: bound(1)}, wantComplete: true,
+		},
+		{
+			// The requested window IS the source for this collect.
+			name: "a bounded window", groups: twoPages,
+			params: Params{
+				LogGroups: []string{"/g"}, StartTime: "2026-03-01T12:00:00Z", EndTime: "2026-03-01T12:30:00Z",
+			},
+			wantComplete: true,
+		},
+		{
+			name: "an empty log group", groups: []recordedGroup{{LogGroup: "/g", Pages: []recordedPage{{}}}},
+			params: Params{LogGroups: []string{"/g"}}, wantComplete: true, wantEmpty: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := newFakeClientFor(t, tc.groups)
+			result, err := collectorWithFake(client).Walk(context.Background(), "id", tc.params, framework.ForeignContext{})
+			if err != nil {
+				t.Fatalf("walk: %v", err)
+			}
+			if got := result.Complete.IsComplete(); got != tc.wantComplete {
+				t.Fatalf("the walk asserted complete=%v (%q), want %v", got, result.Complete.Reason(), tc.wantComplete)
+			}
+			if tc.reasonNames != "" && !strings.Contains(result.Complete.Reason(), tc.reasonNames) {
+				t.Errorf("the reason %q does not name %q, which cut the walk", result.Complete.Reason(), tc.reasonNames)
+			}
+			if tc.wantEntries != 0 {
+				if got := countChunkEntries(result); got != tc.wantEntries {
+					t.Errorf("the walk kept %d entries, want %d", got, tc.wantEntries)
+				}
+			}
+			if tc.wantCalls != 0 && client.calls != tc.wantCalls {
+				t.Errorf("the walk made %d requests, want %d; an absent bound drains the cursor", client.calls, tc.wantCalls)
+			}
+			if tc.wantEmpty && (result.Nodes == nil || result.Edges == nil || len(result.Nodes) != 0 || len(result.Edges) != 0) {
+				t.Errorf("an empty log group produced nodes %#v and edges %#v, want two empty non-nil slices",
+					result.Nodes, result.Edges)
+			}
+		})
+	}
 }

@@ -113,44 +113,44 @@ func TestOnlyThreadParentsAreReadForRepliesAndEachReplyPointsAtItsParent(t *test
 	}
 }
 
-// TestATokenSlackRefusesFailsTheCollectNamingTheCodeAndTheVariable.
-func TestATokenSlackRefusesFailsTheCollectNamingTheCodeAndTheVariable(t *testing.T) {
-	for _, code := range []string{"invalid_auth", "not_authed", "token_revoked", "account_inactive"} {
-		t.Run(code, func(t *testing.T) {
-			f := newFixture(t, withRoute(infoKey("C0123GENERAL"), ok(`{"ok": false, "error": "`+code+`"}`)))
-			res, err := f.walkWith(t.Context(), t, fullParams())
-			if err == nil {
-				t.Fatalf("a refused token produced a result with %d nodes and no error", len(res.Nodes))
-			}
-			for _, want := range []string{code, walk.TokenVariable} {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("the error does not name %q: %v", want, err)
-				}
-			}
-		})
-	}
-}
-
-// TestAMissingScopeOrWrongTokenTypeFailsNamingWhatIsNeeded.
-func TestAMissingScopeOrWrongTokenTypeFailsNamingWhatIsNeeded(t *testing.T) {
+// TestARefusalFailsTheCollectNamingWhatIsNeeded: an answer that refuses the
+// token, a scope, the token's type or a named target fails the collect, and the
+// error names the code and what is needed: the token variable, the scopes, the
+// token type or the target.
+func TestARefusalFailsTheCollectNamingWhatIsNeeded(t *testing.T) {
+	refused := func(code string) answer { return ok(`{"ok": false, "error": "` + code + `"}`) }
 	for _, c := range []struct {
 		name  string
 		key   string
-		body  string
+		body  answer
 		wants []string
 	}{
+		{name: "invalid_auth", key: infoKey("C0123GENERAL"), body: refused("invalid_auth"),
+			wants: []string{"invalid_auth", walk.TokenVariable}},
+		{name: "not_authed", key: infoKey("C0123GENERAL"), body: refused("not_authed"),
+			wants: []string{"not_authed", walk.TokenVariable}},
+		{name: "token_revoked", key: infoKey("C0123GENERAL"), body: refused("token_revoked"),
+			wants: []string{"token_revoked", walk.TokenVariable}},
+		{name: "account_inactive", key: infoKey("C0123GENERAL"), body: refused("account_inactive"),
+			wants: []string{"account_inactive", walk.TokenVariable}},
 		{name: "missing_scope on history", key: historyKey("C0123GENERAL", ""),
-			body:  `{"ok": false, "error": "missing_scope", "needed": "channels:history", "provided": "users:read"}`,
+			body:  ok(`{"ok": false, "error": "missing_scope", "needed": "channels:history", "provided": "users:read"}`),
 			wants: []string{"missing_scope", "channels:history, groups:history, im:history, mpim:history", walk.TokenVariable}},
 		{name: "bot token on search", key: searchKey("deploy", "*"),
-			body:  `{"ok": false, "error": "not_allowed_token_type"}`,
+			body:  ok(`{"ok": false, "error": "not_allowed_token_type"}`),
 			wants: []string{"not_allowed_token_type", "user (xoxp) token", "search:read"}},
+		{name: "channel_not_found", key: infoKey("C0123RANDOM"), body: refused("channel_not_found"),
+			wants: []string{"channel_not_found", "C0123RANDOM"}},
+		{name: "not_in_channel", key: historyKey("C0123RANDOM", ""), body: refused("not_in_channel"),
+			wants: []string{"not_in_channel", "C0123RANDOM"}},
+		{name: "an unknown ok:false code", key: historyKey("C0123RANDOM", ""), body: refused("some_new_code"),
+			wants: []string{"some_new_code"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			f := newFixture(t, withRoute(c.key, ok(c.body)))
-			_, err := f.walkWith(t.Context(), t, fullParams())
+			f := newFixture(t, withRoute(c.key, c.body))
+			res, err := f.walkWith(t.Context(), t, fullParams())
 			if err == nil {
-				t.Fatalf("the walk succeeded")
+				t.Fatalf("a refused read produced a result with %d nodes and no error", len(res.Nodes))
 			}
 			for _, want := range c.wants {
 				if !strings.Contains(err.Error(), want) {
@@ -162,7 +162,9 @@ func TestAMissingScopeOrWrongTokenTypeFailsNamingWhatIsNeeded(t *testing.T) {
 }
 
 // TestWalkCompleteIsTruthful: each of these makes the walk incomplete with a
-// reason, and each empty read is complete.
+// reason naming the read, and keeps the rest of the walk; each empty read is
+// complete. Among them are answers that lose part of one read without refusing
+// the token or the target.
 func TestWalkCompleteIsTruthful(t *testing.T) {
 	limitedHistory := strings.Replace(randomHistory, `"has_more": false`, `"has_more": false, "is_limited": true`, 1)
 	shortSearch := strings.Replace(search2, `"total": 2}`, `"total": 3}`, 1)
@@ -172,6 +174,7 @@ func TestWalkCompleteIsTruthful(t *testing.T) {
 		cancel     bool
 		wantReason string
 		keptID     string
+		check      func(t *testing.T, res framework.Result)
 	}{
 		{name: "is_limited", routes: withRoute(historyKey("C0123RANDOM", ""), ok(limitedHistory)),
 			wantReason: "free-plan", keptID: "slack:message:C0123RANDOM:1512200000.000100"},
@@ -181,6 +184,29 @@ func TestWalkCompleteIsTruthful(t *testing.T) {
 			answer{status: http.StatusInternalServerError, body: "upstream unavailable"}),
 			wantReason: "HTTP 500", keptID: "slack:message:C0123GENERAL:1512085950.000216"},
 		{name: "cancelled context", routes: corpus(), cancel: true, wantReason: "cancelled"},
+		{name: "invalid_cursor", routes: withRoute(historyKey("C0123GENERAL", "bmV4dF90czoxNTEyMDg1ODYx"),
+			ok(`{"ok": false, "error": "invalid_cursor"}`)),
+			wantReason: "channel C0123GENERAL: conversations.history answered invalid_cursor"},
+		{name: "ratelimited on HTTP 200", routes: withRoute(searchKey("deploy", "*"), ok(`{"ok": false, "error": "ratelimited"}`)),
+			wantReason: `search "deploy": search.messages answered ratelimited`},
+		{name: "user_not_found", routes: withRoute(userKey("U0123BOB"), ok(`{"ok": false, "error": "user_not_found"}`)),
+			wantReason: "user U0123BOB: users.info answered user_not_found",
+			check: func(t *testing.T, res framework.Result) {
+				stub, ok := nodesOfType(res, walk.NodeUser)["slack:user:U0123BOB"]
+				if !ok || stub.Metadata["user_id"] != "U0123BOB" {
+					t.Errorf("the unread poster has no user node to end its POSTED_BY edges: %+v", stub)
+				}
+			}},
+		{name: "conversations.info 5xx", routes: withRoute(infoKey("C0123GENERAL"), answer{status: http.StatusBadGateway, body: "bad gateway"}),
+			wantReason: "channel C0123GENERAL: slack conversations.info answered HTTP 502",
+			check: func(t *testing.T, res framework.Result) {
+				if _, ok := nodesOfType(res, walk.NodeChannel)["slack:channel:C0123GENERAL"]; !ok {
+					t.Errorf("the channel whose info read failed has no node to end its BELONGS_TO edges")
+				}
+				if _, ok := nodesOfType(res, walk.NodeMessage)["slack:message:C0123GENERAL:1512085950.000216"]; !ok {
+					t.Errorf("the channel's history was not read after its info read failed")
+				}
+			}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t, c.routes)
@@ -205,6 +231,9 @@ func TestWalkCompleteIsTruthful(t *testing.T) {
 					t.Errorf("%s, read before the incomplete read, was not kept", c.keptID)
 				}
 			}
+			if c.check != nil {
+				c.check(t, res)
+			}
 		})
 	}
 
@@ -221,59 +250,6 @@ func TestWalkCompleteIsTruthful(t *testing.T) {
 			t.Errorf("empty reads emitted %d message nodes", n)
 		}
 	})
-}
-
-// TestReadsThatEndWithoutARefusalAreMarkedIncomplete: an answer that loses
-// part of one read without refusing the token or the target marks the walk
-// incomplete, names the read, and keeps the rest of the walk.
-func TestReadsThatEndWithoutARefusalAreMarkedIncomplete(t *testing.T) {
-	for _, c := range []struct {
-		name, key, body string
-		status          int
-		want            string
-		check           func(t *testing.T, res framework.Result)
-	}{
-		{name: "invalid_cursor", key: historyKey("C0123GENERAL", "bmV4dF90czoxNTEyMDg1ODYx"),
-			body: `{"ok": false, "error": "invalid_cursor"}`, want: "channel C0123GENERAL: conversations.history answered invalid_cursor"},
-		{name: "ratelimited on HTTP 200", key: searchKey("deploy", "*"),
-			body: `{"ok": false, "error": "ratelimited"}`, want: `search "deploy": search.messages answered ratelimited`},
-		{name: "user_not_found", key: userKey("U0123BOB"), body: `{"ok": false, "error": "user_not_found"}`,
-			want: "user U0123BOB: users.info answered user_not_found",
-			check: func(t *testing.T, res framework.Result) {
-				stub, ok := nodesOfType(res, walk.NodeUser)["slack:user:U0123BOB"]
-				if !ok || stub.Metadata["user_id"] != "U0123BOB" {
-					t.Errorf("the unread poster has no user node to end its POSTED_BY edges: %+v", stub)
-				}
-			}},
-		{name: "conversations.info 5xx", key: infoKey("C0123GENERAL"), status: http.StatusBadGateway, body: "bad gateway",
-			want: "channel C0123GENERAL: slack conversations.info answered HTTP 502",
-			check: func(t *testing.T, res framework.Result) {
-				if _, ok := nodesOfType(res, walk.NodeChannel)["slack:channel:C0123GENERAL"]; !ok {
-					t.Errorf("the channel whose info read failed has no node to end its BELONGS_TO edges")
-				}
-				if _, ok := nodesOfType(res, walk.NodeMessage)["slack:message:C0123GENERAL:1512085950.000216"]; !ok {
-					t.Errorf("the channel's history was not read after its info read failed")
-				}
-			}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			status := c.status
-			if status == 0 {
-				status = http.StatusOK
-			}
-			f := newFixture(t, withRoute(c.key, answer{status: status, body: c.body}))
-			res, err := f.walkWith(t.Context(), t, fullParams())
-			if err != nil {
-				t.Fatalf("the walk failed instead of reporting incomplete: %v", err)
-			}
-			if res.Complete.IsComplete() || !strings.Contains(res.Complete.Reason(), c.want) {
-				t.Fatalf("got complete=%v reason %q, want an incomplete walk naming %q", res.Complete.IsComplete(), res.Complete.Reason(), c.want)
-			}
-			if c.check != nil {
-				c.check(t, res)
-			}
-		})
-	}
 }
 
 // TestTheWindowReachesTheWireAndFiltersSearch.
@@ -384,31 +360,6 @@ func TestSearchMatchesCarryTheirChannelAndPoster(t *testing.T) {
 	if ops := nodesOfType(res, walk.NodeChannel)["slack:channel:C0123OPS"]; ops.Metadata["name"] != "ops" {
 		t.Errorf("the search-only channel node does not carry the match's channel name: %+v", ops)
 	}
-}
-
-// TestANamedTargetSlackCannotReadFailsTheCollectNamingIt.
-func TestANamedTargetSlackCannotReadFailsTheCollectNamingIt(t *testing.T) {
-	for _, c := range []struct {
-		key, code string
-	}{
-		{key: infoKey("C0123RANDOM"), code: "channel_not_found"},
-		{key: historyKey("C0123RANDOM", ""), code: "not_in_channel"},
-	} {
-		t.Run(c.code, func(t *testing.T) {
-			f := newFixture(t, withRoute(c.key, ok(`{"ok": false, "error": "`+c.code+`"}`)))
-			_, err := f.walkWith(t.Context(), t, fullParams())
-			if err == nil || !strings.Contains(err.Error(), c.code) || !strings.Contains(err.Error(), "C0123RANDOM") {
-				t.Fatalf("got %v, want a failure naming %s and C0123RANDOM", err, c.code)
-			}
-		})
-	}
-	t.Run("UnknownOkFalseCode", func(t *testing.T) {
-		f := newFixture(t, withRoute(historyKey("C0123RANDOM", ""), ok(`{"ok": false, "error": "some_new_code"}`)))
-		_, err := f.walkWith(t.Context(), t, fullParams())
-		if err == nil || !strings.Contains(err.Error(), "some_new_code") {
-			t.Fatalf("got %v, want a failure naming some_new_code", err)
-		}
-	})
 }
 
 // TestEachPosterIsReadOnceAndABotMessageHasNoPoster.

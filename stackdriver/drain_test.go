@@ -121,39 +121,6 @@ func TestTemplateIDMovesWithThePatternAndIsReadAfterClustering(t *testing.T) {
 	}
 }
 
-// TestTemplateAliasIsRefreshedWhenTheSeverityRises is the arm that fails
-// silently on ordinary input: a cluster whose first entry was INFO and whose
-// later entry is CRITICAL must carry the CRITICAL suffix, because both the
-// severity and the alias moved.
-func TestTemplateAliasIsRefreshedWhenTheSeverityRises(t *testing.T) {
-	d := newDrainEngine(defaultDrainConfig())
-	tpl := d.addMessage(testEntry(0, severityInfo, "disk pressure detected", nil))
-	if tpl.Alias != "disk-pressure-detected@info" {
-		t.Fatalf("first alias = %q, want disk-pressure-detected@info", tpl.Alias)
-	}
-	same := d.addMessage(testEntry(time.Second, severityCritical, "disk pressure detected", nil))
-	if same != tpl {
-		t.Fatalf("the second entry did not land in the same cluster")
-	}
-	if tpl.Severity != severityCritical {
-		t.Errorf("severity = %s, want %s", tpl.Severity, severityCritical)
-	}
-	if tpl.Alias != "disk-pressure-detected@crit" {
-		t.Errorf("alias = %q, want disk-pressure-detected@crit; the alias was not refreshed after the severity rose",
-			tpl.Alias)
-	}
-}
-
-// TestSeverityIsRaisedNeverLowered is the control for the row above.
-func TestSeverityIsRaisedNeverLowered(t *testing.T) {
-	d := newDrainEngine(defaultDrainConfig())
-	tpl := d.addMessage(testEntry(0, severityCritical, "disk pressure detected", nil))
-	d.addMessage(testEntry(time.Second, severityInfo, "disk pressure detected", nil))
-	if tpl.Severity != severityCritical {
-		t.Errorf("severity = %s after a lower-severity entry, want it held at %s", tpl.Severity, severityCritical)
-	}
-}
-
 // TestPreProcessMasksEveryHighCardinalityClass covers each masking pass, which
 // is what makes two renderings of one line cluster at all.
 func TestPreProcessMasksEveryHighCardinalityClass(t *testing.T) {
@@ -211,4 +178,39 @@ func patternsOf(templates []*logTemplate) string {
 		out = append(out, t.Pattern)
 	}
 	return strings.Join(out, " | ")
+}
+
+// TestTemplateAliasIsRefreshedWhenTheSeverityRises is the arm that fails
+// silently on ordinary input: a cluster whose first entry was INFO and whose later
+// entry is CRITICAL must carry the CRITICAL suffix, because both the severity and
+// the alias moved; and its control, that a template's severity is raised and
+// never lowered.
+func TestTemplateAliasIsRefreshedWhenTheSeverityRises(t *testing.T) {
+	t.Run("AliasRefreshed", func(t *testing.T) {
+		d := newDrainEngine(defaultDrainConfig())
+		tpl := d.addMessage(testEntry(0, severityInfo, "disk pressure detected", nil))
+		if tpl.Alias != "disk-pressure-detected@info" {
+			t.Fatalf("first alias = %q, want disk-pressure-detected@info", tpl.Alias)
+		}
+		same := d.addMessage(testEntry(time.Second, severityCritical, "disk pressure detected", nil))
+		if same != tpl {
+			t.Fatalf("the second entry did not land in the same cluster")
+		}
+		if tpl.Severity != severityCritical {
+			t.Errorf("severity = %s, want %s", tpl.Severity, severityCritical)
+		}
+		if tpl.Alias != "disk-pressure-detected@crit" {
+			t.Errorf("alias = %q, want disk-pressure-detected@crit; the alias was not refreshed after the severity rose",
+				tpl.Alias)
+		}
+	})
+
+	t.Run("SeverityRaisedNeverLowered", func(t *testing.T) {
+		d := newDrainEngine(defaultDrainConfig())
+		tpl := d.addMessage(testEntry(0, severityCritical, "disk pressure detected", nil))
+		d.addMessage(testEntry(time.Second, severityInfo, "disk pressure detected", nil))
+		if tpl.Severity != severityCritical {
+			t.Errorf("severity = %s after a lower-severity entry, want it held at %s", tpl.Severity, severityCritical)
+		}
+	})
 }

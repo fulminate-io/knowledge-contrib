@@ -52,6 +52,15 @@ func TestTheWorkedEntryCarriesBothCredentialsAsReferencesAndNoValue(t *testing.T
 		t.Errorf(`the worked entry carries a DEFAULTED reference, which reaches this collector present and empty:
 %s`, rendered)
 	}
+	// THE SELECTOR is this collector's third name, a non-secret one an installer
+	// writes as a literal WHEN THE INSTALLING SHELL HAS IT SET. The worked entry
+	// documents the default installation, which does not, so the selector is
+	// ABSENT from the block — not present and empty, which this collector refuses
+	// by name.
+	if strings.Contains(rendered, enventry.HistoryDepthVariable) {
+		t.Errorf(`the worked entry names the selector, which is written only when the installing shell has it set:
+%s`, rendered)
+	}
 
 	// The known positive for the matcher: the same document DOES carry the keys
 	// an entry is required to have, so this is a document with content rather
@@ -60,28 +69,6 @@ func TestTheWorkedEntryCarriesBothCredentialsAsReferencesAndNoValue(t *testing.T
 		if !strings.Contains(rendered, want) {
 			t.Errorf("the worked entry does not carry %s:\n%s", want, rendered)
 		}
-	}
-}
-
-// TestTheWorkedEntrysBlockCarriesTheCredentialsAndNotTheSelector.
-//
-// THE SELECTOR IS WHY THIS NEEDS SAYING. This collector's third name is a
-// non-secret selector, and an installer writes it as a literal WHEN THE
-// INSTALLING SHELL HAS IT SET. The worked entry documents the default
-// installation, which does not, so the selector is ABSENT from the block — not
-// present and empty, which this collector refuses by name.
-func TestTheWorkedEntrysBlockCarriesTheCredentialsAndNotTheSelector(t *testing.T) {
-	rendered, err := installentry.Render()
-	if err != nil {
-		t.Fatalf("rendering: %v", err)
-	}
-	if !strings.Contains(rendered, `"env"`) {
-		t.Errorf("the worked entry carries no env block, so it names neither credential:\n%s",
-			rendered)
-	}
-	if strings.Contains(rendered, enventry.HistoryDepthVariable) {
-		t.Errorf(`the worked entry names the selector, which is written only when the installing shell has it set:
-%s`, rendered)
 	}
 }
 
@@ -109,40 +96,25 @@ func TestTheSelectorSetIsDerivedFromTheClasses(t *testing.T) {
 	}
 }
 
-// TestTheWorkedEntryIsKeyedByTheFamilyAndNotByTheBuiltInName.
-func TestTheWorkedEntryIsKeyedByTheFamilyAndNotByTheBuiltInName(t *testing.T) {
-	file := installentry.Worked()
-	if _, ok := file.Collectors[installentry.FamilyName]; !ok {
-		t.Errorf("the worked entry is not keyed by %q: %v",
-			installentry.FamilyName, file.Collectors)
-	}
-	if len(file.Collectors) != 1 {
-		t.Errorf("the worked entry declares %d collectors, want 1", len(file.Collectors))
-	}
-}
-
-// TestTheWorkedEntryDeclaresBehaviorWithItsThreeFieldLists is the behavior
-// clause: an entry with no block gets syncable true and the two LLM axes FALSE,
-// so a graph registered without it is collected and walkable and never
-// summarized or embedded.
-func TestTheWorkedEntryDeclaresBehaviorWithItsThreeFieldLists(t *testing.T) {
+// TestTheWorkedEntryDeclaresBehaviorWithItsFieldLists is the behavior
+// clause: an entry with no block gets syncable true and embeddable FALSE, so a
+// graph registered without it is collected and walkable and never embedded.
+func TestTheWorkedEntryDeclaresBehaviorWithItsFieldLists(t *testing.T) {
 	behavior := installentry.Worked().Collectors[installentry.FamilyName].Behavior
 	if behavior == nil {
 		t.Fatal("the worked entry carries no behavior block")
 	}
 	for name, value := range map[string]*bool{
-		"syncable":     behavior.Syncable,
-		"summarizable": behavior.Summarizable,
-		"embeddable":   behavior.Embeddable,
+		"syncable":   behavior.Syncable,
+		"embeddable": behavior.Embeddable,
 	} {
 		if value == nil || !*value {
 			t.Errorf("the behavior block does not declare %s true", name)
 		}
 	}
 	for name, list := range map[string][]string{
-		"embed_fields":     behavior.EmbedFields,
-		"summarize_fields": behavior.SummarizeFields,
-		"bm25_fields":      behavior.Bm25Fields,
+		"embed_fields": behavior.EmbedFields,
+		"bm25_fields":  behavior.Bm25Fields,
 	} {
 		if len(list) == 0 {
 			t.Errorf("the behavior block leaves %s empty; nothing defaults it", name)
@@ -152,29 +124,6 @@ func TestTheWorkedEntryDeclaresBehaviorWithItsThreeFieldLists(t *testing.T) {
 				t.Errorf("%s names %q, which this collector's nodes do not carry", name, field)
 			}
 		}
-	}
-}
-
-// TestTheEntryDecodesThroughTheStrictShape, and a key outside the declared set
-// is refused — which is the loader's own posture and the only reason the README
-// gate asserts about the FORMAT rather than about this package's own generator.
-func TestTheEntryDecodesThroughTheStrictShape(t *testing.T) {
-	rendered, err := installentry.Render()
-	if err != nil {
-		t.Fatalf("rendering: %v", err)
-	}
-	if _, err := installentry.Decode([]byte(rendered)); err != nil {
-		t.Fatalf("this package's own rendering does not decode through its own strict shape: %v",
-			err)
-	}
-
-	// THE CONTROL for the strictness: a key the loader does not declare must be
-	// refused. Without it, a decode that ignored unknown keys would accept
-	// anything and every assertion resting on it would prove nothing.
-	if _, err := installentry.Decode([]byte(
-		`{"collectors":{"bitbucket-pipelines":{"type":"stdio","tool":"collect","invented":true}}}`,
-	)); err == nil {
-		t.Fatal("the decode accepts a key the loader does not declare")
 	}
 }
 
@@ -197,17 +146,17 @@ func TestTheEntryNamesTheToolTheBinaryServes(t *testing.T) {
 	}
 }
 
-// TestTheRenderedDocumentIsTheJSONTheLoaderReads. The config file is JSON and
-// the loader parses nothing else; a worked example in another serialization is
-// the same failure as one with the wrong keys.
-func TestTheRenderedDocumentIsTheJSONTheLoaderReads(t *testing.T) {
+// TestTheRenderedDocumentKeysItsEntriesUnderCollectors: the loader reads the
+// entries from a top-level collectors object, so a rendered document without
+// one registers nothing.
+func TestTheRenderedDocumentKeysItsEntriesUnderCollectors(t *testing.T) {
 	rendered, err := installentry.Render()
 	if err != nil {
 		t.Fatalf("rendering: %v", err)
 	}
 	var document map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(rendered), &document); err != nil {
-		t.Fatalf("the rendered document is not JSON: %v", err)
+		t.Fatalf("decoding the rendered document: %v", err)
 	}
 	if _, ok := document["collectors"]; !ok {
 		t.Errorf("the rendered document has no top-level collectors object: %s", rendered)

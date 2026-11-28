@@ -136,33 +136,28 @@ class EnvName:
 
 class BehaviorDefaults:
     """The graph-level behaviour defaults. Booleans are tri-state: leave one None
-    to inherit, set it to pin."""
+    to inherit, set it to pin. There is no summarizer opt-in: a collector that
+    wants its nodes summarized sets each node's `summary` itself."""
 
-    __slots__ = ("summarizable", "embeddable", "syncable", "embed_fields", "summarize_fields", "bm25_fields")
+    __slots__ = ("embeddable", "syncable", "embed_fields", "bm25_fields")
 
     def __init__(
         self,
-        summarizable=None,
         embeddable=None,
         syncable=None,
         embed_fields=None,
-        summarize_fields=None,
         bm25_fields=None,
     ):
-        self.summarizable = summarizable
         self.embeddable = embeddable
         self.syncable = syncable
         self.embed_fields = embed_fields
-        self.summarize_fields = summarize_fields
         self.bm25_fields = bm25_fields
 
     def render(self):
         out = {}
-        _tri_state(out, "summarizable", self.summarizable)
         _tri_state(out, "embeddable", self.embeddable)
         _tri_state(out, "syncable", self.syncable)
         _field_list(out, "embed_fields", self.embed_fields)
-        _field_list(out, "summarize_fields", self.summarize_fields)
         _field_list(out, "bm25_fields", self.bm25_fields)
         return out
 
@@ -171,21 +166,17 @@ class NodeTypeBehavior:
     """One node type's behaviour override. Any subset; an unset value inherits the
     graph default."""
 
-    __slots__ = ("summarizable", "embeddable", "embed_fields", "summarize_fields", "bm25_fields")
+    __slots__ = ("embeddable", "embed_fields", "bm25_fields")
 
-    def __init__(self, summarizable=None, embeddable=None, embed_fields=None, summarize_fields=None, bm25_fields=None):
-        self.summarizable = summarizable
+    def __init__(self, embeddable=None, embed_fields=None, bm25_fields=None):
         self.embeddable = embeddable
         self.embed_fields = embed_fields
-        self.summarize_fields = summarize_fields
         self.bm25_fields = bm25_fields
 
     def render(self):
         out = {}
-        _tri_state(out, "summarizable", self.summarizable)
         _tri_state(out, "embeddable", self.embeddable)
         _field_list(out, "embed_fields", self.embed_fields)
-        _field_list(out, "summarize_fields", self.summarize_fields)
         _field_list(out, "bm25_fields", self.bm25_fields)
         return out
 
@@ -290,14 +281,14 @@ class Declaration:
         """
         if self.behavior is None:
             raise DeclarationError(
-                "the declaration carries no behavior; summarizable, embeddable and syncable are required and "
+                "the declaration carries no behavior; embeddable and syncable are required and "
                 "an omitted one is not a default, it is a collector that never said"
             )
-        for axis in ("summarizable", "embeddable", "syncable"):
+        for axis in ("embeddable", "syncable"):
             if getattr(self.behavior, axis) is None:
                 raise DeclarationError(
-                    "the declaration's behavior leaves %s unset; the schema requires summarizable, embeddable and "
-                    "syncable explicitly (the two LLM axes are a suggestion the operator's flags override)" % axis
+                    "the declaration's behavior leaves %s unset; the schema requires embeddable and "
+                    "syncable explicitly (embeddable is a suggestion the operator's flag overrides)" % axis
                 )
 
         for label, types in (("node_types", self.node_types), ("edge_types", self.edge_types)):

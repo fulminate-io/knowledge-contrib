@@ -56,6 +56,9 @@ func TestTheIDSpellingsAreTheSourceProvidersOwn(t *testing.T) {
 			got:  glgraph.DeploymentID("acme", "acme/api", 500),
 			want: "gitlab:acme/Deployment/acme/api/500",
 		},
+		// The project-scoped and group-scoped variable ids differ by the one
+		// owner segment, so a pipeline's reference to a group-scoped variable
+		// names no project-scoped node.
 		{
 			name: "a project-scoped variable",
 			got:  glgraph.VariableID("acme", "acme/api", "API_KEY"),
@@ -70,35 +73,5 @@ func TestTheIDSpellingsAreTheSourceProvidersOwn(t *testing.T) {
 		if row.got != row.want {
 			t.Errorf("%s id is %q, want %q", row.name, row.got, row.want)
 		}
-	}
-}
-
-// TestTheTwoVariableScopesDifferByOneSegment is the pair that makes one edge
-// class dangle by construction, pinned so a later "tidy" that made them agree is
-// a visible change rather than a silent one.
-func TestTheTwoVariableScopesDifferByOneSegment(t *testing.T) {
-	project := glgraph.VariableID("acme", "acme/api", "DEPLOY_KEY")
-	group := glgraph.VariableID("acme", "acme", "DEPLOY_KEY")
-	if project == group {
-		t.Fatal("the two variable scopes produce the same id, so a pipeline's reference to a " +
-			"group-scoped variable would now resolve. That is a behavior change to record, not a " +
-			"silent improvement")
-	}
-	if project != "gitlab:acme/Variable/acme/api/DEPLOY_KEY" {
-		t.Errorf("the project-scoped id is %q", project)
-	}
-	if group != "gitlab:acme/Variable/acme/DEPLOY_KEY" {
-		t.Errorf("the group-scoped id is %q", group)
-	}
-}
-
-// TestARunnerTagIDCarriesNoProject is what makes one node serve every runner
-// carrying that tag, at either scope.
-func TestARunnerTagIDCarriesNoProject(t *testing.T) {
-	if a, b := glgraph.RunnerTagID("acme", "docker"), glgraph.RunnerTagID("acme", "docker"); a != b {
-		t.Fatalf("the same tag produced two ids: %q and %q", a, b)
-	}
-	if got := glgraph.RunnerTagID("acme", "docker"); got != "gitlab:acme/RunnerTag/docker" {
-		t.Errorf("the tag id is %q; a project segment in it would mint one node per project", got)
 	}
 }

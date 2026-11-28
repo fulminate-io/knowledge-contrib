@@ -173,15 +173,21 @@ func TestACancelledCallReturnsAndTheConnectionStaysUsable(t *testing.T) {
 		_, err := b.Call(ctx, "Hold.reply", nil, "")
 		done <- err
 	}()
-	<-p.held
+	select {
+	case <-p.held:
+	case err := <-done:
+		t.Fatalf("the call returned %v before the peer received it", err)
+	}
 	cancel()
+	wait, stopWait := harnessWaitContext(t)
+	defer stopWait()
 	select {
 	case err := <-done:
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("the cancelled call returned %v, want context.Canceled", err)
 		}
-	case <-time.After(waitFence):
-		t.Fatalf("a call whose context was cancelled did not return within %s", waitFence)
+	case <-wait.Done():
+		t.Fatalf("a call whose context was cancelled had not returned when its wait ended: %v", wait.Err())
 	}
 	p.releaseHeld()
 	res, err := b.Call(t.Context(), "Next.call", nil, "")
@@ -222,19 +228,25 @@ func TestReleaseWaitsForTheBrowserToReportTheTabDestroyed(t *testing.T) {
 	defer stop()
 	done := make(chan error, 1)
 	go func() { done <- tab.Release(t.Context()) }()
-	<-answered.ch
+	select {
+	case <-answered.ch:
+	case err := <-done:
+		t.Fatalf("Release returned %v before the peer answered Target.closeTarget", err)
+	}
 	select {
 	case err := <-done:
 		t.Fatalf("Release returned %v with the destroyed event withheld %s after the closeTarget answer; it must wait for the event", err, quietFence)
 	case <-time.After(quietFence):
 	}
 	p.destroyNow()
+	wait, stopWait := harnessWaitContext(t)
+	defer stopWait()
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Errorf("Release once the destroyed event arrived = %v, want nil", err)
 		}
-	case <-time.After(waitFence):
-		t.Fatalf("Release did not return within %s of the destroyed event", waitFence)
+	case <-wait.Done():
+		t.Fatalf("Release had not returned after the destroyed event when its wait ended: %v", wait.Err())
 	}
 }

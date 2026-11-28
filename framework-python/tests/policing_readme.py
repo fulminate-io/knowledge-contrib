@@ -15,6 +15,10 @@ Row 29: THE PUBLISH TRAP. No shipped non-Go file of this port may carry the
         and go.sum only, and then greps EVERY file in the staged tree for a
         survivor and aborts. This port is the first directory whose README,
         packaging file and sources are all non-Go.
+
+These rows run under the port's `policing` command, `python3 -m unittest
+discover -p 'policing_*.py'`, and not under its `test` command, whose discovery
+reads test*.py only.
 """
 
 import os
@@ -139,8 +143,8 @@ class PublishNeedleTest(unittest.TestCase):
         interpreter does and looks for the needle in the result, so a future edit
         that reintroduces a concatenated literal reds here rather than in the
         publish."""
-        source = support.read_text(os.path.join(support.PORT_ROOT, "tests", "test_readme.py"))
-        code = compile(source, "test_readme.py", "exec")
+        source = support.read_text(os.path.join(support.PORT_ROOT, "tests", "policing_readme.py"))
+        code = compile(source, "policing_readme.py", "exec")
         self.assertNotIn(_IN_REPO_MODULE_PREFIX, _all_consts(code))
 
     def test_the_control_a_concatenated_literal_would_be_found_by_that_row(self):

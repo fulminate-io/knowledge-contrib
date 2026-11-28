@@ -1,15 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""R2(b) — the THIRTEEN Go-unit contract properties, replicated one by one.
+"""R2(b) — the THIRTEEN client-side contract properties, replicated one by one.
 
 THE PARITY LIST IS DERIVED, NOT ENUMERATED. The authority is the four client test
-files, and `grep -c '^func Test'` over them gives 9 + 5 + 12 + 1 = 27, splitting
-into ELEVEN provider-dialing tests and SIXTEEN Go-only units. Re-run that
-derivation at the tree you land on rather than copying a list out of a comment.
+files, and `grep -c '^func Test'` over them gives 4 + 2 + 7 + 1 = 14, splitting
+into SIX provider-dialing tests and EIGHT Go-only units, several of them tables
+carrying more than one of the sixteen properties below. Re-run that derivation at
+the tree you land on rather than copying a list out of a comment.
 `test_derivation.py` in this suite runs it as a test where the client's files are
-in reach.
+in reach, and names the client test that carries each replicated property.
 
-THE SIXTEEN SPLIT THREE WAYS AND ONLY THIRTEEN HAVE A COLLECTOR-SIDE REFERENT.
+THE SIXTEEN PROPERTIES SPLIT THREE WAYS AND ONLY THIRTEEN HAVE A COLLECTOR-SIDE
+REFERENT.
 
   * THE THIRTEEN below. Each is an assertion about the two checked-in contract
     schema files or about the comparator's admit/refuse behaviour over documents
@@ -20,8 +22,8 @@ THE SIXTEEN SPLIT THREE WAYS AND ONLY THIRTEEN HAVE A COLLECTOR-SIDE REFERENT.
     COVERED, NOT MIRRORED. It calls the client's own childEnv and asserts it
     returns an empty, non-nil environment, which is a PARENT-SIDE spawn rule about
     os/exec's nil-means-inherit; a collector is the child. Its collector-side
-    consequence is proven from the child's own vantage by the four env-report arms
-    among the eleven dialing tests, and by
+    consequence is proven from the child's own vantage by the env-report rows of
+    the dialing tests, and by
     tests/test_conformance_stub.py's env-report rows here. A Python mirror of
     childEnv would assert its own fixture: a collector library builds no child
     environment.

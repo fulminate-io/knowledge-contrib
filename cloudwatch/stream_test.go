@@ -49,35 +49,6 @@ func TestCardinalityCrossingBothSidesAndTheBoundary(t *testing.T) {
 	}
 }
 
-// TestClassificationIsWholeCollect is the cell a one-pass implementation gets
-// wrong: a key crosses the threshold because of entries in a LATER stream, and
-// the EARLIER stream must still see it as high-cardinality.
-func TestClassificationIsWholeCollect(t *testing.T) {
-	const threshold = 2
-	entries := []LogEntry{
-		{Labels: map[string]string{"shared": "a", "churn": "x1"}},
-		{Labels: map[string]string{"shared": "a", "churn": "x2"}},
-		{Labels: map[string]string{"shared": "a", "churn": "x3"}},
-	}
-	streams, _ := buildStreams(entries, threshold)
-	if len(streams) != 3 {
-		t.Fatalf("built %d streams, want 3", len(streams))
-	}
-	// The FIRST stream is built before the third entry's churn value is seen
-	// in a single-pass implementation, so a single-pass tracker would classify
-	// churn as low-cardinality there.
-	if _, low := streams[0].LowCardLabels["churn"]; low {
-		t.Error("the first stream classified `churn` as low-cardinality; the observe pass must cover " +
-			"every entry of the collect before any stream is built")
-	}
-	if _, high := streams[0].HighCardLabels["churn"]; !high {
-		t.Error("the first stream did not classify `churn` as high-cardinality")
-	}
-	if _, low := streams[0].LowCardLabels["shared"]; !low {
-		t.Error("the first stream did not classify `shared` as low-cardinality")
-	}
-}
-
 // TestHighCardinalityLabelsGetNoNodeAndNoEdge is the SHAPE half: the
 // classification decides how many nodes and edges exist, not just a field.
 func TestHighCardinalityLabelsGetNoNodeAndNoEdge(t *testing.T) {
@@ -99,31 +70,6 @@ func TestHighCardinalityLabelsGetNoNodeAndNoEdge(t *testing.T) {
 	node := streamNode(stream)
 	if node.Metadata["label:churn"] != "x1" {
 		t.Error("the high-cardinality label is not carried inline on the stream node")
-	}
-}
-
-// TestStreamIDAndFingerprintAreTwoHashesOverTwoInputs is the cell that
-// separates the two: two streams sharing their low-card labels and differing in
-// a high-card one share a FINGERPRINT and have DIFFERENT ids.
-func TestStreamIDAndFingerprintAreTwoHashesOverTwoInputs(t *testing.T) {
-	const threshold = 2
-	entries := []LogEntry{
-		{Labels: map[string]string{"shared": "a", "churn": "x1"}},
-		{Labels: map[string]string{"shared": "a", "churn": "x2"}},
-		{Labels: map[string]string{"shared": "a", "churn": "x3"}},
-	}
-	streams, _ := buildStreams(entries, threshold)
-	if streams[0].ID == streams[1].ID {
-		t.Error("two streams differing in a high-cardinality label share an id")
-	}
-	if streams[0].Fingerprint != streams[1].Fingerprint {
-		t.Error("two streams sharing their low-cardinality labels have different fingerprints")
-	}
-	if streams[0].ID == streams[0].Fingerprint {
-		t.Error("the id and the fingerprint are the same hash; they cover different label sets")
-	}
-	if len(streams[0].ID) != 64 {
-		t.Errorf("stream id %q is %d hex characters, want the full 64", streams[0].ID, len(streams[0].ID))
 	}
 }
 
@@ -160,4 +106,60 @@ func TestStreamOrderIsDeterministic(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestStreamClassificationIsWholeCollectAndSeparatesTheTwoHashes covers the
+// cell a one-pass implementation gets wrong, a key that crosses the threshold
+// because of entries in a LATER stream and must still read as high-cardinality in
+// the EARLIER one, and the cell that separates the two hashes: two streams sharing
+// their low-cardinality labels and differing in a high-cardinality one share a
+// fingerprint and have different ids.
+func TestStreamClassificationIsWholeCollectAndSeparatesTheTwoHashes(t *testing.T) {
+	t.Run("WholeCollectClassification", func(t *testing.T) {
+		const threshold = 2
+		entries := []LogEntry{
+			{Labels: map[string]string{"shared": "a", "churn": "x1"}},
+			{Labels: map[string]string{"shared": "a", "churn": "x2"}},
+			{Labels: map[string]string{"shared": "a", "churn": "x3"}},
+		}
+		streams, _ := buildStreams(entries, threshold)
+		if len(streams) != 3 {
+			t.Fatalf("built %d streams, want 3", len(streams))
+		}
+		// The FIRST stream is built before the third entry's churn value is seen
+		// in a single-pass implementation, so a single-pass tracker would classify
+		// churn as low-cardinality there.
+		if _, low := streams[0].LowCardLabels["churn"]; low {
+			t.Error("the first stream classified `churn` as low-cardinality; the observe pass must cover " +
+				"every entry of the collect before any stream is built")
+		}
+		if _, high := streams[0].HighCardLabels["churn"]; !high {
+			t.Error("the first stream did not classify `churn` as high-cardinality")
+		}
+		if _, low := streams[0].LowCardLabels["shared"]; !low {
+			t.Error("the first stream did not classify `shared` as low-cardinality")
+		}
+	})
+
+	t.Run("TwoHashesOverTwoInputs", func(t *testing.T) {
+		const threshold = 2
+		entries := []LogEntry{
+			{Labels: map[string]string{"shared": "a", "churn": "x1"}},
+			{Labels: map[string]string{"shared": "a", "churn": "x2"}},
+			{Labels: map[string]string{"shared": "a", "churn": "x3"}},
+		}
+		streams, _ := buildStreams(entries, threshold)
+		if streams[0].ID == streams[1].ID {
+			t.Error("two streams differing in a high-cardinality label share an id")
+		}
+		if streams[0].Fingerprint != streams[1].Fingerprint {
+			t.Error("two streams sharing their low-cardinality labels have different fingerprints")
+		}
+		if streams[0].ID == streams[0].Fingerprint {
+			t.Error("the id and the fingerprint are the same hash; they cover different label sets")
+		}
+		if len(streams[0].ID) != 64 {
+			t.Errorf("stream id %q is %d hex characters, want the full 64", streams[0].ID, len(streams[0].ID))
+		}
+	})
 }

@@ -84,7 +84,7 @@ class DirectoryCollector(Collector):
 
     def describe(self):
         return Declaration(
-            behavior=BehaviorDefaults(summarizable=False, embeddable=False, syncable=True, bm25_fields=["symbol_name"]),
+            behavior=BehaviorDefaults(embeddable=False, syncable=True, bm25_fields=["symbol_name"]),
             node_type_overrides={
                 NODE_TYPE_FILE: NodeTypeBehavior(embeddable=False, bm25_fields=["symbol_name", "file_path"])
             },

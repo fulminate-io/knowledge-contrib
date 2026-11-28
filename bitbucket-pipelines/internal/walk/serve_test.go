@@ -62,7 +62,7 @@ func serveAsCollector() {
 	}
 	base := os.Getenv(childProviderEnv)
 	collector := walk.Collector{Client: func(username, appPassword string) *bbclient.Client {
-		return bbclient.NewAt(base, http.DefaultClient, username, appPassword)
+		return bbclient.NewAt(base, http.DefaultClient, username, appPassword, bbclient.ParseRetryAfter)
 	}}
 	if err := framework.ServeStdio(context.Background(), collector); err != nil {
 		os.Exit(1)
@@ -213,46 +213,41 @@ func TestACollectOverStdioReturnsTheEnvelope(t *testing.T) {
 	}
 }
 
-// TestAMalformedWorkspaceIsRefusedOverTheTransport closes the loop on the
-// validator: the refusal reaches the caller as a tool error rather than as an
-// empty successful collect.
-func TestAMalformedWorkspaceIsRefusedOverTheTransport(t *testing.T) {
-	session := dial(t)
+// TestAWalkRefusalReachesTheCallerAsAToolError closes the loop on the walk's
+// refusals: each reaches the caller as a tool error with its text intact rather
+// than as an empty successful collect. The malformed workspace is the
+// validator's refusal; the missing credential is read from the child's
+// environment, so it is the arm an operator hits when the config entry's env
+// block does not carry it.
+func TestAWalkRefusalReachesTheCallerAsAToolError(t *testing.T) {
+	for _, arm := range []struct {
+		name     string
+		extraEnv []string
+		id       string
+		names    []string
+	}{
+		{name: "a malformed workspace", id: "acme/api", names: []string{"acme/api"}},
+		{name: "a collect with no credential", extraEnv: []string{"BITBUCKET_USERNAME=", "BITBUCKET_APP_PASSWORD="},
+			id: "acme", names: []string{"BITBUCKET_USERNAME", "BITBUCKET_APP_PASSWORD"}},
+	} {
+		session := dial(t, arm.extraEnv...)
 
-	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-		Name:      "collect",
-		Arguments: map[string]any{"id": "acme/api"},
-	})
-	if err != nil {
-		t.Fatalf("calling collect over stdio: %v", err)
-	}
-	if !res.IsError {
-		t.Fatal("a malformed workspace was collected rather than refused")
-	}
-	if !strings.Contains(resultText(res), "acme/api") {
-		t.Errorf("the refusal did not survive the transport intact: %s", resultText(res))
-	}
-}
-
-// TestAMissingCredentialIsRefusedOverTheTransport. The credential is read from
-// the child's environment, so this is the arm an operator hits when the config
-// entry's env block does not carry it.
-func TestAMissingCredentialIsRefusedOverTheTransport(t *testing.T) {
-	session := dial(t, "BITBUCKET_USERNAME=", "BITBUCKET_APP_PASSWORD=")
-
-	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-		Name:      "collect",
-		Arguments: map[string]any{"id": "acme"},
-	})
-	if err != nil {
-		t.Fatalf("calling collect over stdio: %v", err)
-	}
-	if !res.IsError {
-		t.Fatal("a collect with no credential returned a successful, empty result")
-	}
-	for _, want := range []string{"BITBUCKET_USERNAME", "BITBUCKET_APP_PASSWORD"} {
-		if !strings.Contains(resultText(res), want) {
-			t.Errorf("the refusal does not name %q: %s", want, resultText(res))
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name:      "collect",
+			Arguments: map[string]any{"id": arm.id},
+		})
+		if err != nil {
+			t.Errorf("%s: calling collect over stdio: %v", arm.name, err)
+			continue
+		}
+		if !res.IsError {
+			t.Errorf("%s returned a successful result rather than a refusal", arm.name)
+			continue
+		}
+		for _, want := range arm.names {
+			if !strings.Contains(resultText(res), want) {
+				t.Errorf("%s: the refusal did not survive the transport naming %q: %s", arm.name, want, resultText(res))
+			}
 		}
 	}
 }

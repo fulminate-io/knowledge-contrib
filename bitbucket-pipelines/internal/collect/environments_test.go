@@ -12,83 +12,61 @@ import (
 // RESTRICTED ONE IMPLIES. Split out of enumerations_test.go, whose recorded
 // workspace these rows walk.
 
-// TestAnAdminOnlyEnvironmentMintsItsGateFromTheLiveRestrictionsShape is the
-// admin-only arm of the gate condition, driven by the restrictions object the
-// provider really sends.
+// TestTheEnvironmentAndItsGate is the environments converter over both arms of
+// the gate condition, a lock or an admin-only restriction, and the environment
+// that has neither.
 //
-// IT IS THE ARM WITH NO OTHER WAY IN. The `review` environment's lock is OPEN —
-// `deployment_environment_lock_open`, which is what a live unlocked environment
-// reports — so nothing but `restrictions.admin_only` can have minted its gate.
-// That makes this row the one observation of a boolean the module used to
-// declare as a slice: with the field read as anything but a bool, the whole
-// environments page fails to decode, and with the arm removed, the gate is gone
-// while the lock-armed one beside it still stands.
-func TestAnAdminOnlyEnvironmentMintsItsGateFromTheLiveRestrictionsShape(t *testing.T) {
-	got := walkTheFixture(t)
-
-	review, ok := resourceByID(got, "bitbucket:acme/Environment/api/review")
-	if !ok {
-		t.Fatal("no node for the admin-only environment")
-	}
-	gate, ok := resourceByID(got, "bitbucket:acme/ApprovalGate/api/review")
-	if !ok {
-		t.Fatal("the admin-only environment minted no approval gate. Its lock is open, so the " +
-			"restriction is the only thing that could have")
-	}
-	if !hasRelation(got, review.ID, gate.ID, bbgraph.EdgeRequiresApproval) {
-		t.Error("no REQUIRES_APPROVAL edge from the admin-only environment to its gate")
-	}
-	// THE CONTROL, in the same walk: an environment whose lock is open the same
-	// way and whose restriction is false mints nothing. Without it this row would
-	// pass against a converter that gated every environment it saw.
-	if _, minted := resourceIDs(got)["bitbucket:acme/ApprovalGate/api/staging"]; minted {
-		t.Error("the environment with an open lock and no restriction minted a gate anyway")
-	}
-}
-
-// TestTheEnvironmentAndItsGate is the environments converter, both arms of the
-// gate condition.
+// The admin-only arm has no other way in. The `review` environment's lock is
+// OPEN — `deployment_environment_lock_open`, which is what a live unlocked
+// environment reports — so nothing but `restrictions.admin_only` can have minted
+// its gate, which makes it the one observation of a boolean the module used to
+// declare as a slice: read as anything but a bool, the whole environments page
+// fails to decode. The `staging` environment, open the same way and unrestricted,
+// mints nothing, so a converter that gated every environment it saw reds; its two
+// conditional keys are absent rather than empty.
 func TestTheEnvironmentAndItsGate(t *testing.T) {
 	got := walkTheFixture(t)
 
-	production, ok := resourceByID(got, "bitbucket:acme/Environment/api/production")
-	if !ok {
-		t.Fatal("no node for the locked environment")
-	}
-	for key, want := range map[string]string{
-		"workspace":        "acme",
-		"repo":             "api",
-		"environment_type": "Production",
-		"rank":             "1",
+	for _, tc := range []struct {
+		env      string
+		wantGate bool
+		metadata map[string]string
+		absent   []string
+	}{
+		{env: "review", wantGate: true},
+		{env: "production", wantGate: true, metadata: map[string]string{
+			"workspace": "acme", "repo": "api", "environment_type": "Production", "rank": "1",
+		}},
+		{env: "staging", wantGate: false, absent: []string{"environment_type", "rank"}},
 	} {
-		if production.Metadata[key] != want {
-			t.Errorf("the production environment's %q is %q, want %q",
-				key, production.Metadata[key], want)
-		}
-	}
-	gate, ok := resourceByID(got, "bitbucket:acme/ApprovalGate/api/production")
-	if !ok {
-		t.Fatal("the locked environment minted no approval gate")
-	}
-	if gate.Content != "" {
-		t.Errorf("the approval gate carries content %q; the source provider stores none", gate.Content)
-	}
-	if !hasRelation(got, production.ID, gate.ID, bbgraph.EdgeRequiresApproval) {
-		t.Error("no REQUIRES_APPROVAL edge from the environment to its gate")
-	}
-
-	// THE OTHER ARM. The unlocked environment mints NO gate, and its two
-	// conditional keys are absent rather than empty.
-	staging, ok := resourceByID(got, "bitbucket:acme/Environment/api/staging")
-	if !ok {
-		t.Fatal("no node for the unlocked environment")
-	}
-	for _, absent := range []string{"environment_type", "rank"} {
-		if value, present := staging.Metadata[absent]; present {
-			t.Errorf("the unlocked environment carries %q anyway: %q", absent, value)
-		}
-	}
-	if _, minted := resourceIDs(got)["bitbucket:acme/ApprovalGate/api/staging"]; minted {
-		t.Error("an environment with no lock and no restriction minted an approval gate")
+		t.Run(tc.env, func(t *testing.T) {
+			environment, ok := resourceByID(got, "bitbucket:acme/Environment/api/"+tc.env)
+			if !ok {
+				t.Fatalf("no node for the %s environment", tc.env)
+			}
+			for key, want := range tc.metadata {
+				if environment.Metadata[key] != want {
+					t.Errorf("the %s environment's %q is %q, want %q", tc.env, key, environment.Metadata[key], want)
+				}
+			}
+			for _, absent := range tc.absent {
+				if value, present := environment.Metadata[absent]; present {
+					t.Errorf("the %s environment carries %q anyway: %q", tc.env, absent, value)
+				}
+			}
+			gate, minted := resourceByID(got, "bitbucket:acme/ApprovalGate/api/"+tc.env)
+			if minted != tc.wantGate {
+				t.Fatalf("the %s environment minted an approval gate: %v, want %v", tc.env, minted, tc.wantGate)
+			}
+			if !minted {
+				return
+			}
+			if gate.Content != "" {
+				t.Errorf("the approval gate carries content %q; the source provider stores none", gate.Content)
+			}
+			if !hasRelation(got, environment.ID, gate.ID, bbgraph.EdgeRequiresApproval) {
+				t.Errorf("no REQUIRES_APPROVAL edge from the %s environment to its gate", tc.env)
+			}
+		})
 	}
 }

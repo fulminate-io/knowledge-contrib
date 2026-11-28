@@ -5,7 +5,9 @@ package main
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
+	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -46,7 +48,7 @@ func metaOf(m metav1.ObjectMeta) objectMeta {
 // extra carries the per-kind metadata the converter derived from the object's
 // spec and status — a phase, a replica count, a selector — and overwrites
 // nothing this function sets. body is the object itself, marshaled as the
-// node's content.
+// node's content. The node's summary is summarize's.
 //
 // A MARSHAL FAILURE IS RETURNED, NOT SWALLOWED. A node whose content silently
 // became empty reads downstream as a document with no text, and the walk would
@@ -70,8 +72,32 @@ func objectNode(meta objectMeta, kind string, extra map[string]string, body any)
 		Type:       nodeTypeCloudResource,
 		SymbolName: meta.Name,
 		Content:    content,
+		Summary:    summarize(meta, kind, extra),
 		Metadata:   m,
 	}, nil
+}
+
+// summarize renders an object's one-line summary: its kind and name, " in
+// namespace <namespace>" when it has one, and the non-empty values of extra as
+// "key=value" pairs in key order, comma-separated in parentheses.
+func summarize(meta objectMeta, kind string, extra map[string]string) string {
+	var b strings.Builder
+	b.WriteString(kind + " " + meta.Name)
+	if meta.Namespace != "" {
+		b.WriteString(" in namespace " + meta.Namespace)
+	}
+	sep := " ("
+	for _, k := range slices.Sorted(maps.Keys(extra)) {
+		if extra[k] == "" {
+			continue
+		}
+		b.WriteString(sep + k + "=" + extra[k])
+		sep = ", "
+	}
+	if sep == ", " {
+		b.WriteString(")")
+	}
+	return b.String()
 }
 
 // ownerEdges renders an object's ownerReferences as OWNED_BY edges.

@@ -14,10 +14,12 @@
 # this package has no go.mod and appears in none of go.work,
 # scripts/lint-matrix.json or scripts/ci-go-cache-paths.sh.
 #
-# THE TWO COMMANDS RUN IN THIS DIRECTORY, in the PUBLISHED layout as well as
-# here, with no workspace and no network beyond the committed lockfile. `npm ci`
+# THE COMMANDS RUN IN THIS DIRECTORY, in the PUBLISHED layout as well as here,
+# with no workspace and no network beyond the committed lockfile. `npm ci`
 # rather than `npm install`: it installs exactly what package-lock.json resolves
-# and fails rather than updating it.
+# and fails rather than updating it. policing runs the tests/*.policing.ts rows,
+# which read this repository's workflow, scripts and manifests, from the build
+# output the build and test commands write, naming each compiled file by path.
 #
 # ci_leg IS THE JOB KEY in .github/workflows/ci.yml, not the job's display name.
 # The test "the manifest's declared CI leg is a job in the workflow" in
@@ -25,4 +27,5 @@
 language	typescript
 build	npm ci --no-audit --no-fund && npm run build
 test	npm test
-ci_leg	framework-typescript-tests
+policing	node --test dist/tests/package.policing.js
+ci_leg	collector-ports

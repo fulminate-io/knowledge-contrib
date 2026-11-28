@@ -157,9 +157,8 @@ func buildTransport(s Settings) (*http.Transport, error) {
 		IdleConnTimeout:       idleConnTimeout,
 		ExpectContinueTimeout: expectContinueTimeout,
 		ForceAttemptHTTP2:     true,
-		// Compression is negotiated explicitly rather than left to the
-		// transport's own transparent gzip, so the flag an operator sets is the
-		// flag that decides it.
+		// The transport's own gzip negotiation is on exactly when the operator
+		// sets LOKI_HTTP_COMPRESSION: it asks for gzip and decodes the reply.
 		DisableCompression: !s.HTTPCompression,
 	}
 	switch {
@@ -292,23 +291,12 @@ func (c *Client) applyHeaders(req *http.Request) {
 	if c.settings.NoCache {
 		req.Header.Set("Cache-Control", "no-cache")
 	}
-	if c.settings.HTTPCompression {
-		req.Header.Set("Accept-Encoding", "gzip")
-	}
 }
 
-// sleepBackoff waits before the next attempt, doubling from the minimum up to
-// the maximum, and returns early when the context ends so a cancelled collect
-// does not sit in a sleep.
+// sleepBackoff waits [backoffWait] before the next attempt, and returns early
+// when the context ends so a cancelled collect does not sit in a sleep.
 func sleepBackoff(ctx context.Context, s Settings, attempt int) error {
-	wait := s.ClientMinBackoff
-	for i := 0; i < attempt && wait < s.ClientMaxBackoff; i++ {
-		wait *= 2
-	}
-	if wait > s.ClientMaxBackoff {
-		wait = s.ClientMaxBackoff
-	}
-	timer := time.NewTimer(wait)
+	timer := time.NewTimer(backoffWait(s, attempt))
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
@@ -316,6 +304,19 @@ func sleepBackoff(ctx context.Context, s Settings, attempt int) error {
 	case <-timer.C:
 		return nil
 	}
+}
+
+// backoffWait is how long the retry after a failed attempt waits: the minimum
+// backoff doubled once per earlier attempt, capped at the maximum.
+func backoffWait(s Settings, attempt int) time.Duration {
+	wait := s.ClientMinBackoff
+	for i := 0; i < attempt && wait < s.ClientMaxBackoff; i++ {
+		wait *= 2
+	}
+	if wait > s.ClientMaxBackoff {
+		wait = s.ClientMaxBackoff
+	}
+	return wait
 }
 
 // excerpt bounds an error body so a Loki page of HTML does not become the whole

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -109,7 +110,7 @@ func dialProvider(t *testing.T, apiEndpoint string) *mcp.ClientSession {
 	// if one were, it would fail here.
 	cmd.Dir = t.TempDir()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
 	client := mcp.NewClient(&mcp.Implementation{Name: "k8s-logs-test", Version: "v1"}, nil)
@@ -122,7 +123,9 @@ func dialProvider(t *testing.T, apiEndpoint string) *mcp.ClientSession {
 	return session
 }
 
-// TestStdioRoundTripListsTheToolAndReturnsAValidatedResult.
+// TestStdioRoundTripListsTheToolAndReturnsAValidatedResult: the child lists
+// the tool with both schemas, and a collect returns a complete envelope carrying
+// only the envelope's fields and every log node type.
 func TestStdioRoundTripListsTheToolAndReturnsAValidatedResult(t *testing.T) {
 	api := newStubAPI(t)
 	session := dialProvider(t, api.URL)
@@ -132,10 +135,6 @@ func TestStdioRoundTripListsTheToolAndReturnsAValidatedResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	tool := toolByName(t, tools.Tools, k8slogs.ToolName)
-	if tool.Name != k8slogs.ToolName {
-		t.Fatalf("the served tool is %q; the config entry's `tool` field must name it, and it names %q",
-			tool.Name, k8slogs.ToolName)
-	}
 	if tool.InputSchema == nil || tool.OutputSchema == nil {
 		t.Fatal("the tool advertises no schema; the client's gate checks both at registration and at collect")
 	}
@@ -178,36 +177,6 @@ func TestStdioRoundTripListsTheToolAndReturnsAValidatedResult(t *testing.T) {
 	}
 }
 
-// TestTheResultCarriesOnlyEnvelopeFields — a field the envelope does not name
-// is an error on the way in, not a silent drop, so it is caught here by
-// decoding the payload with unknown fields refused.
-func TestTheResultCarriesOnlyEnvelopeFields(t *testing.T) {
-	api := newStubAPI(t)
-	session := dialProvider(t, api.URL)
-
-	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
-		Name:      k8slogs.ToolName,
-		Arguments: map[string]any{"id": "dev-window", "params": map[string]any{"namespaces": []string{"dev"}}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := json.Marshal(res.StructuredContent)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dec := json.NewDecoder(strings.NewReader(string(raw)))
-	dec.DisallowUnknownFields()
-	var strict struct {
-		Nodes        []framework.Node `json:"nodes"`
-		Edges        []framework.Edge `json:"edges"`
-		WalkComplete bool             `json:"walk_complete"`
-	}
-	if err := dec.Decode(&strict); err != nil {
-		t.Fatalf("the result carries a field the contract envelope does not name: %v\n%s", err, raw)
-	}
-}
-
 // TestAnInvalidCollectIsAToolErrorNotAnEmptySuccess — the walk's refusals reach
 // the caller as errors, and never as a successful collect that found nothing.
 // An empty complete result would assert that the source really is empty, and
@@ -247,7 +216,9 @@ func TestAnInvalidCollectIsAToolErrorNotAnEmptySuccess(t *testing.T) {
 	}
 }
 
-// decodePayload reads the contract envelope out of a tool result.
+// decodePayload reads the contract envelope out of a tool result, refusing a
+// field the envelope does not name: such a field is an error on the way in, not
+// a silent drop.
 func decodePayload(t *testing.T, res *mcp.CallToolResult) struct {
 	Nodes        []framework.Node `json:"nodes"`
 	Edges        []framework.Edge `json:"edges"`
@@ -263,8 +234,10 @@ func decodePayload(t *testing.T, res *mcp.CallToolResult) struct {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		t.Fatalf("the tool result does not decode as the contract envelope: %v\n%s", err, raw)
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&out); err != nil {
+		t.Fatalf("the tool result does not decode as the contract envelope, or carries a field it does not name: %v\n%s", err, raw)
 	}
 	return out
 }

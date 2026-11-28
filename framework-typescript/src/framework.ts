@@ -60,7 +60,7 @@ export type JsonSchema = Record<string, unknown>;
  * modifier, and the distinction is one the client's own contract tests assert.
  */
 export interface CollectorNode {
-  /** Stable identifier for the node within the graph. */
+  /** A non-empty stable identifier for the node within the graph; the host refuses an empty or whitespace-only id. */
   id: string;
   /** Node type. A node with an empty type fails the collect loud. */
   type: string;
@@ -160,8 +160,8 @@ export interface Collector<P> {
    * it then emits, discovered at the operator's first collect rather than at the
    * author's first build.
    *
-   * THE TWO LLM AXES ARE A SUGGESTION. Declare what the collector is worth; the
-   * operator's flags decide what is paid for.
+   * THE EMBED AXIS IS A SUGGESTION. Declare what the collector is worth; the
+   * operator's flag decides what is paid for.
    */
   describe(): Declaration;
   /**

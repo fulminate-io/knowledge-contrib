@@ -44,7 +44,7 @@ func walkConfigMaps(ctx context.Context, c clientBundle, w *walkResult) error {
 // defeated by the most ordinary Secret in any cluster: one created with
 // `kubectl apply` carries the whole submitted manifest, data block included, in
 // an annotation, and the value reached both the node body and a metadata value.
-// The graph a collect lands in is summarized, embedded and synced, so that is a
+// The graph a collect lands in is indexed, embedded and synced, so that is a
 // credential in a searchable, replicated store. Now nothing reaches the node
 // except the fields secret.go names one by one.
 func walkSecrets(ctx context.Context, c clientBundle, w *walkResult) error {

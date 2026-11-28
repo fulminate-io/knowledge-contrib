@@ -157,8 +157,8 @@ var envClasses = []string{EnvClassNotCarried, EnvClassPath, EnvClassSecret, EnvC
 // point, and is why they are validated against nothing here: only the collector
 // knows its vocabulary.
 type Declaration struct {
-	// Behavior is the graph-level behavior this collector suggests. All three
-	// booleans are pointers and all three must be set: an omitted one is refused
+	// Behavior is the graph-level behavior this collector suggests. Both
+	// booleans are pointers and both must be set: an omitted one is refused
 	// rather than defaulted, because a silent false and a declared false are
 	// different statements about a collector.
 	Behavior BehaviorDeclaration `json:"behavior"`
@@ -180,31 +180,29 @@ type Declaration struct {
 	Context ForeignContextDeclaration `json:"context,omitempty"`
 }
 
-// BehaviorDeclaration is the behavior half. The three booleans are POINTERS so
+// BehaviorDeclaration is the behavior half. The two booleans are POINTERS so
 // "declared false" stays distinguishable from "never said", and [Declaration]
 // refuses a document that never said.
+//
+// There is no summarizer opt-in: a collector that wants its nodes summarized
+// sets [Node.Summary] itself.
 type BehaviorDeclaration struct {
-	// Summarizable is a SUGGESTION the add prints and does not apply.
-	Summarizable *bool `json:"summarizable"`
-	// Embeddable is a SUGGESTION, on the same terms.
+	// Embeddable is a SUGGESTION the add prints and does not apply.
 	Embeddable *bool `json:"embeddable"`
-	// Syncable costs no LLM call and is written into the entry as declared.
+	// Syncable costs no provider call and is written into the entry as declared.
 	Syncable *bool `json:"syncable"`
-	// The three field lists name the node fields and metadata keys each text is
+	// The two field lists name the node fields and metadata keys each text is
 	// composed from, in order. An empty list means the client's own defaults.
-	EmbedFields     []string `json:"embed_fields,omitempty"`
-	SummarizeFields []string `json:"summarize_fields,omitempty"`
-	Bm25Fields      []string `json:"bm25_fields,omitempty"`
+	EmbedFields []string `json:"embed_fields,omitempty"`
+	Bm25Fields  []string `json:"bm25_fields,omitempty"`
 }
 
 // NodeTypeOverrideDeclaration is one node type's override of the graph-level
 // behavior. An unset key means inherit.
 type NodeTypeOverrideDeclaration struct {
-	Summarizable    *bool    `json:"summarizable,omitempty"`
-	Embeddable      *bool    `json:"embeddable,omitempty"`
-	EmbedFields     []string `json:"embed_fields,omitempty"`
-	SummarizeFields []string `json:"summarize_fields,omitempty"`
-	Bm25Fields      []string `json:"bm25_fields,omitempty"`
+	Embeddable  *bool    `json:"embeddable,omitempty"`
+	EmbedFields []string `json:"embed_fields,omitempty"`
+	Bm25Fields  []string `json:"bm25_fields,omitempty"`
 }
 
 // EnvDeclaration is one environment variable a collector reads.
@@ -249,10 +247,10 @@ type EnvDeclaration struct {
 // client's own gate would apply, checked on this side so the author sees them in
 // their own test run.
 func (d Declaration) validate() error {
-	if d.Behavior.Summarizable == nil || d.Behavior.Embeddable == nil || d.Behavior.Syncable == nil {
+	if d.Behavior.Embeddable == nil || d.Behavior.Syncable == nil {
 		return fmt.Errorf(
-			"framework: the declaration's behavior must set summarizable, embeddable and syncable explicitly; " +
-				"an omitted one is not a default, it is a collector that never said (the two LLM axes are a suggestion the operator's flags override)")
+			"framework: the declaration's behavior must set embeddable and syncable explicitly; " +
+				"an omitted one is not a default, it is a collector that never said (embeddable is a suggestion the operator's flag overrides)")
 	}
 	if d.NodeTypes == nil {
 		return fmt.Errorf(

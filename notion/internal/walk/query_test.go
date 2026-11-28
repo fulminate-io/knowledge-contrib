@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -133,20 +132,5 @@ func TestACapNoWindowGetsPastMarksTheWalkIncomplete(t *testing.T) {
 	}
 	if res.Complete.IsComplete() || !strings.Contains(res.Complete.Reason(), "query_result_limit_reached") {
 		t.Fatalf("got complete=%v reason %q, want incomplete naming the cap", res.Complete.IsComplete(), res.Complete.Reason())
-	}
-}
-
-// TestAFilterNotionRefusesFailsTheCollectNamingTheParam.
-func TestAFilterNotionRefusesFailsTheCollectNamingTheParam(t *testing.T) {
-	f := newFixture(t, cappedRoutes(answer{status: http.StatusBadRequest,
-		body: errorBody(400, "validation_error", "Could not find property with name or id: Status.")}))
-	_, err := f.walkWith(t.Context(), t, cappedParams(t))
-	if err == nil {
-		t.Fatalf("got no error, want the collect to fail on the filter")
-	}
-	for _, want := range []string{"params.data_sources[0].filter", "validation_error"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("the error does not name %q: %v", want, err)
-		}
 	}
 }

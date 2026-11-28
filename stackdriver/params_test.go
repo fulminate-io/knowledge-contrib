@@ -78,15 +78,13 @@ func TestParamsRefusals(t *testing.T) {
 	}
 }
 
-// TestParamsDefaults covers what an omitted field means, which is the other half
-// of every refusal above.
+// TestParamsDefaults covers what an omitted range and severity mean, which is
+// the other half of every refusal above; what an omitted bound means is a row of
+// TestTheBoundIsTheCallersAndOnlyTheCallers.
 func TestParamsDefaults(t *testing.T) {
 	q, err := params{Project: "p"}.toQuery()
 	if err != nil {
 		t.Fatalf("the minimal params were refused: %v", err)
-	}
-	if q.MaxEntries != 0 {
-		t.Errorf("bound = %d, want 0, which is the unbounded read an omitted field means", q.MaxEntries)
 	}
 	if !q.StartTime.IsZero() || !q.EndTime.IsZero() {
 		t.Errorf("an omitted range produced bounds %v..%v", q.StartTime, q.EndTime)
@@ -96,38 +94,39 @@ func TestParamsDefaults(t *testing.T) {
 	}
 }
 
-// TestTheModuleImposesNoBoundOfItsOwn is the inversion of a test this file used
-// to carry, which asserted that an omitted bound became a real number.
-//
-// COLLECTOR TRAFFIC CARRIES NO CAP, so a module-side default and a module-side
-// ceiling are both this process deciding how much of the operator's own logs
-// they may have. This asserts the absence directly rather than only through the
-// drain: no positive value is reachable from params that name no bound, at any
-// combination of the other fields.
-func TestTheModuleImposesNoBoundOfItsOwn(t *testing.T) {
-	for _, in := range []params{
-		{Project: "p"},
-		{Project: "p", Filter: "severity >= ERROR"},
-		{Project: "p", Start: "2026-09-07T12:00:00Z", End: "2026-09-07T13:00:00Z"},
-		{Project: "p", SeverityMin: "ERROR", TextFilter: "timeout"},
+// TestTheBoundIsTheCallersAndOnlyTheCallers resolves params to a query and
+// requires the bound the caller named, at any size, and no bound at all when the
+// caller named none, whatever the other fields. Collector traffic carries no
+// cap, so a module-side default or ceiling would be this process deciding how
+// much of the operator's own logs they may have; an explicit bound is the caller
+// bounding their own request, and the named rows are the control that shows the
+// zeros are an absent default rather than an ignored input.
+func TestTheBoundIsTheCallersAndOnlyTheCallers(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   params
+		want int
+	}{
+		{name: "no bound named", in: params{Project: "p"}},
+		{name: "no bound named, with a filter", in: params{Project: "p", Filter: "severity >= ERROR"}},
+		{name: "no bound named, with a range",
+			in: params{Project: "p", Start: "2026-09-07T12:00:00Z", End: "2026-09-07T13:00:00Z"}},
+		{name: "no bound named, with a severity and a text filter",
+			in: params{Project: "p", SeverityMin: "ERROR", TextFilter: "timeout"}},
+		{name: "a bound of 1", in: params{Project: "p", MaxEntries: new(1)}, want: 1},
+		{name: "a bound of 5000", in: params{Project: "p", MaxEntries: new(5000)}, want: 5000},
+		{name: "a bound of 200001", in: params{Project: "p", MaxEntries: new(200001)}, want: 200001},
+		{name: "a bound of 10000000", in: params{Project: "p", MaxEntries: new(10000000)}, want: 10000000},
 	} {
-		q, err := in.toQuery()
-		if err != nil {
-			t.Fatalf("%+v was refused: %v", in, err)
-		}
-		if q.MaxEntries != 0 {
-			t.Errorf("%+v produced the bound %d; the module imposes none", in, q.MaxEntries)
-		}
-	}
-
-	// SAME-RUN CONTROL: the field still WORKS when the caller names it, so the
-	// zeros above are an absent default rather than an ignored input.
-	q, err := params{Project: "p", MaxEntries: new(7)}.toQuery()
-	if err != nil {
-		t.Fatalf("a named bound was refused: %v", err)
-	}
-	if q.MaxEntries != 7 {
-		t.Fatalf("a named bound of 7 became %d", q.MaxEntries)
+		t.Run(tc.name, func(t *testing.T) {
+			q, err := tc.in.toQuery()
+			if err != nil {
+				t.Fatalf("%+v was refused: %v", tc.in, err)
+			}
+			if q.MaxEntries != tc.want {
+				t.Errorf("%+v produced the bound %d, want %d", tc.in, q.MaxEntries, tc.want)
+			}
+		})
 	}
 }
 

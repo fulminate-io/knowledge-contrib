@@ -156,159 +156,157 @@ func homeArm(t *testing.T, name, value string, present bool) string {
 	return ""
 }
 
+// TestNoDeclaredNameTellsEmptyApartFromAbsent sweeps the declared names for one
+// whose empty value behaves differently from its absence, and measures the claim
+// the module comment about AWS_PROFILE rests on: empty and absent both select the
+// default profile (an empty profile is what the shared-config loader reads as
+// `default`), while a value that is neither selects that profile, which is the
+// same-run control.
 func TestNoDeclaredNameTellsEmptyApartFromAbsent(t *testing.T) {
-	// THE TARGET IS NAMED, not taken from the runner. The declared set differs by
-	// target — POSIX carries HOME and Windows carries USERPROFILE — so a sweep
-	// taking the host's own OS measures a different denominator on a different
-	// machine.
-	const target = TargetPOSIX
-	declared := DeclaredEnv(target)
-	if len(declared) == 0 {
-		t.Fatalf("this collector declares no names for %s; the sweep would pass vacuously", target)
-	}
-	clearDeclared(t, declared)
+	t.Run("Sweep", func(t *testing.T) {
+		// THE TARGET IS NAMED, not taken from the runner. The declared set differs by
+		// target — POSIX carries HOME and Windows carries USERPROFILE — so a sweep
+		// taking the host's own OS measures a different denominator on a different
+		// machine.
+		const target = TargetPOSIX
+		declared := DeclaredEnv(target)
+		if len(declared) == 0 {
+			t.Fatalf("this collector declares no names for %s; the sweep would pass vacuously", target)
+		}
+		clearDeclared(t, declared)
 
-	envBaseline := envConfigOutcome(t)
+		envBaseline := envConfigOutcome(t)
 
-	var differ []string
-	for _, name := range declared {
-		if isHomeName(name) {
-			if homeArm(t, name, "", false) != homeArm(t, name, "", true) {
+		var differ []string
+		for _, name := range declared {
+			if isHomeName(name) {
+				if homeArm(t, name, "", false) != homeArm(t, name, "", true) {
+					differ = append(differ, name)
+				}
+				continue
+			}
+			os.Setenv(name, "")
+			got := envConfigOutcome(t)
+			os.Unsetenv(name)
+			if got != envBaseline {
 				differ = append(differ, name)
 			}
-			continue
 		}
-		os.Setenv(name, "")
-		got := envConfigOutcome(t)
-		os.Unsetenv(name)
-		if got != envBaseline {
-			differ = append(differ, name)
+		slices.Sort(differ)
+		if len(differ) != 0 {
+			t.Errorf(`%d of %d declared names tell present-and-empty apart from absent: %v
+	this collector's worked entry renders the defaulted ${NAME:-} form for every declared name, so a discriminating name means an operator who copies that entry gets a broken collect; either the name is marked empty_sensitive in describe_env.go and the entry stops showing the defaulted form for it, or the reader that started discriminating is the defect`, len(differ), len(declared), differ)
 		}
-	}
-	slices.Sort(differ)
-	if len(differ) != 0 {
-		t.Errorf(`%d of %d declared names tell present-and-empty apart from absent: %v
-this collector's worked entry renders the defaulted ${NAME:-} form for every declared name, so a discriminating name means an operator who copies that entry gets a broken collect; either the name is marked empty_sensitive in describe_env.go and the entry stops showing the defaulted form for it, or the reader that started discriminating is the defect`, len(differ), len(declared), differ)
-	}
 
-	// AND THE DECLARATION AGREES, which is the half the installer reads. The two
-	// sides are derived from different places: the sweep above from the resolver,
-	// this from describe_env.go.
-	var marked []string
-	for _, e := range describedEnvironment() {
-		if e.EmptySensitive {
-			marked = append(marked, e.Name)
+		// AND THE DECLARATION AGREES, which is the half the installer reads. The two
+		// sides are derived from different places: the sweep above from the resolver,
+		// this from describe_env.go.
+		var marked []string
+		for _, e := range describedEnvironment() {
+			if e.EmptySensitive {
+				marked = append(marked, e.Name)
+			}
 		}
-	}
-	if len(marked) != 0 {
-		t.Errorf("no declared name was measured to discriminate, but the declaration marks %v", marked)
-	}
+		if len(marked) != 0 {
+			t.Errorf("no declared name was measured to discriminate, but the declaration marks %v", marked)
+		}
 
-	// THE PER-CHAIN-STEP CONTROLS. Each is a NON-EMPTY value that must move the
-	// outcome, in this run, through the same instrument the sweep used.
-	t.Run("controls", func(t *testing.T) {
-		dir := t.TempDir()
-		for _, tc := range []struct {
-			step string
-			set  map[string]string
-		}{
-			{
-				// The ENVIRONMENT PROVIDER step. The two halves are set together
-				// because the provider requires both to produce a credential; the
-				// assertion downstream reads their LENGTHS, never their values.
-				step: "environment credential provider",
-				set: map[string]string{
-					"AWS_ACCESS_KEY_ID":     "AKIAIOSFODNN7EXAMPL",
-					"AWS_SECRET_ACCESS_KEY": "0123456789012345678901234567890123456789",
+		// THE PER-CHAIN-STEP CONTROLS. Each is a NON-EMPTY value that must move the
+		// outcome, in this run, through the same instrument the sweep used.
+		t.Run("controls", func(t *testing.T) {
+			dir := t.TempDir()
+			for _, tc := range []struct {
+				step string
+				set  map[string]string
+			}{
+				{
+					// The ENVIRONMENT PROVIDER step. The two halves are set together
+					// because the provider requires both to produce a credential; the
+					// assertion downstream reads their LENGTHS, never their values.
+					step: "environment credential provider",
+					set: map[string]string{
+						"AWS_ACCESS_KEY_ID":     "AKIAIOSFODNN7EXAMPL",
+						"AWS_SECRET_ACCESS_KEY": "0123456789012345678901234567890123456789",
+					},
 				},
-			},
-			{step: "region selector", set: map[string]string{"AWS_REGION": "eu-west-2"}},
-			{step: "shared-config profile", set: map[string]string{"AWS_PROFILE": "a-profile"}},
-			{
-				step: "shared-credentials file",
-				set:  map[string]string{"AWS_SHARED_CREDENTIALS_FILE": filepath.Join(dir, "credentials")},
-			},
-			{
-				// WEB IDENTITY TAKES BOTH NAMES, so the control observes the step
-				// rather than one field of it.
-				step: "web identity",
-				set: map[string]string{
-					"AWS_ROLE_ARN":                "arn:aws:iam::000000000000:role/example",
-					"AWS_WEB_IDENTITY_TOKEN_FILE": filepath.Join(dir, "token"),
+				{step: "region selector", set: map[string]string{"AWS_REGION": "eu-west-2"}},
+				{step: "shared-config profile", set: map[string]string{"AWS_PROFILE": "a-profile"}},
+				{
+					step: "shared-credentials file",
+					set:  map[string]string{"AWS_SHARED_CREDENTIALS_FILE": filepath.Join(dir, "credentials")},
 				},
-			},
-			{
-				step: "container credential endpoint",
-				set:  map[string]string{"AWS_CONTAINER_CREDENTIALS_FULL_URI": "http://169.254.170.2/v2/credentials/x"},
-			},
-		} {
-			t.Run(tc.step, func(t *testing.T) {
-				for k, v := range tc.set {
-					os.Setenv(k, v)
-				}
-				got := envConfigOutcome(t)
-				for k := range tc.set {
-					os.Unsetenv(k)
-				}
-				if got == envBaseline {
-					t.Errorf("control: the %s step did not move when its names were set to real values; "+
-						"the sweep's zero for that step is unexplained", tc.step)
+				{
+					// WEB IDENTITY TAKES BOTH NAMES, so the control observes the step
+					// rather than one field of it.
+					step: "web identity",
+					set: map[string]string{
+						"AWS_ROLE_ARN":                "arn:aws:iam::000000000000:role/example",
+						"AWS_WEB_IDENTITY_TOKEN_FILE": filepath.Join(dir, "token"),
+					},
+				},
+				{
+					step: "container credential endpoint",
+					set:  map[string]string{"AWS_CONTAINER_CREDENTIALS_FULL_URI": "http://169.254.170.2/v2/credentials/x"},
+				},
+			} {
+				t.Run(tc.step, func(t *testing.T) {
+					for k, v := range tc.set {
+						os.Setenv(k, v)
+					}
+					got := envConfigOutcome(t)
+					for k := range tc.set {
+						os.Unsetenv(k)
+					}
+					if got == envBaseline {
+						t.Errorf("control: the %s step did not move when its names were set to real values; "+
+							"the sweep's zero for that step is unexplained", tc.step)
+					}
+				})
+			}
+
+			// The home arm's own control, through its own reader in the same child
+			// instrument the sweep used.
+			t.Run("home directory", func(t *testing.T) {
+				if homeArm(t, "HOME", dir, true) == homeArm(t, "HOME", "", false) {
+					t.Error("control: HOME set to a real directory did not move os.UserHomeDir; " +
+						"the sweep's zero for that name is unexplained")
 				}
 			})
-		}
-
-		// The home arm's own control, through its own reader in the same child
-		// instrument the sweep used.
-		t.Run("home directory", func(t *testing.T) {
-			if homeArm(t, "HOME", dir, true) == homeArm(t, "HOME", "", false) {
-				t.Error("control: HOME set to a real directory did not move os.UserHomeDir; " +
-					"the sweep's zero for that name is unexplained")
-			}
 		})
 	})
-}
 
-// TestTheAWSProfileNameSelectsTheDefaultProfileWhetherEmptyOrAbsent is the
-// measurement the module comment about AWS_PROFILE rests on, driven on its own
-// because the comment makes a claim about WHAT THE SDK DOES rather than about
-// two strings being equal.
-//
-// The claim is that empty and absent both select the DEFAULT profile — not that
-// the SDK ignores the name. An empty AWS_PROFILE leaves the resolved profile
-// empty, and an empty profile is what the shared-config loader reads as
-// `default`; an absent one does the same. A value that is neither selects that
-// profile, which is the same-run control.
-func TestTheAWSProfileNameSelectsTheDefaultProfileWhetherEmptyOrAbsent(t *testing.T) {
-	clearDeclared(t, DeclaredEnv(TargetPOSIX))
+	t.Run("AWSProfileSelectsTheDefault", func(t *testing.T) {
+		clearDeclared(t, DeclaredEnv(TargetPOSIX))
 
-	absent, err := config.NewEnvConfig()
-	if err != nil {
-		t.Fatalf("resolving with AWS_PROFILE absent: %v", err)
-	}
-	os.Setenv("AWS_PROFILE", "")
-	empty, err := config.NewEnvConfig()
-	os.Unsetenv("AWS_PROFILE")
-	if err != nil {
-		t.Fatalf("resolving with AWS_PROFILE present and empty: %v", err)
-	}
-	if absent.SharedConfigProfile != empty.SharedConfigProfile {
-		t.Errorf("AWS_PROFILE absent resolves the profile %q and present-and-empty resolves %q; "+
-			"the module comment says both select the default", absent.SharedConfigProfile, empty.SharedConfigProfile)
-	}
-	if absent.SharedConfigProfile != "" {
-		t.Errorf("with AWS_PROFILE absent the resolved profile is %q, not empty; "+
-			"the claim that an empty value selects the default rests on an empty resolved profile meaning `default`",
-			absent.SharedConfigProfile)
-	}
-	// The same-run known positive: a real value DOES select that profile, so the
-	// row above is not passing on a resolver that reads nothing.
-	os.Setenv("AWS_PROFILE", "some-other-profile")
-	set, err := config.NewEnvConfig()
-	os.Unsetenv("AWS_PROFILE")
-	if err != nil {
-		t.Fatalf("resolving with AWS_PROFILE set: %v", err)
-	}
-	if set.SharedConfigProfile != "some-other-profile" {
-		t.Errorf("control: AWS_PROFILE set to a real name resolved the profile %q", set.SharedConfigProfile)
-	}
+		absent, err := config.NewEnvConfig()
+		if err != nil {
+			t.Fatalf("resolving with AWS_PROFILE absent: %v", err)
+		}
+		os.Setenv("AWS_PROFILE", "")
+		empty, err := config.NewEnvConfig()
+		os.Unsetenv("AWS_PROFILE")
+		if err != nil {
+			t.Fatalf("resolving with AWS_PROFILE present and empty: %v", err)
+		}
+		if absent.SharedConfigProfile != empty.SharedConfigProfile {
+			t.Errorf("AWS_PROFILE absent resolves the profile %q and present-and-empty resolves %q; "+
+				"the module comment says both select the default", absent.SharedConfigProfile, empty.SharedConfigProfile)
+		}
+		if absent.SharedConfigProfile != "" {
+			t.Errorf("with AWS_PROFILE absent the resolved profile is %q, not empty; "+
+				"the claim that an empty value selects the default rests on an empty resolved profile meaning `default`",
+				absent.SharedConfigProfile)
+		}
+		// The same-run known positive: a real value DOES select that profile, so the
+		// row above is not passing on a resolver that reads nothing.
+		os.Setenv("AWS_PROFILE", "some-other-profile")
+		set, err := config.NewEnvConfig()
+		os.Unsetenv("AWS_PROFILE")
+		if err != nil {
+			t.Fatalf("resolving with AWS_PROFILE set: %v", err)
+		}
+		if set.SharedConfigProfile != "some-other-profile" {
+			t.Errorf("control: AWS_PROFILE set to a real name resolved the profile %q", set.SharedConfigProfile)
+		}
+	})
 }

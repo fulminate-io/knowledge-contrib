@@ -5,6 +5,7 @@ package k8slogs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -64,65 +65,46 @@ func TestNoLineLengthCeiling(t *testing.T) {
 	}
 }
 
-// TestAByteBoundIsTruncationONLYWhenItWasReached — the arm that used to infer.
+// TestABoundIsTruncationONLYWhenItWasReached — the arm that used to infer.
 //
 // An earlier revision reported EVERY read carrying a byte bound as truncated,
 // whether or not the bound was reached, so an operator who set a generous bound
 // made every collect incomplete forever and the server's deletion phase never
-// ran again. Both cells are asserted here, and they are each other's control.
-func TestAByteBoundIsTruncationONLYWhenItWasReached(t *testing.T) {
+// ran again. Each bound, bytes and lines, has a generous cell and a reached
+// cell, and they are each other's control; a subtest per cell keeps each
+// bound's assertion from riding on the other's.
+func TestABoundIsTruncationONLYWhenItWasReached(t *testing.T) {
 	body := stamped(fixtureBase, "one", "two")
 	src := Source{Namespace: "dev", Pod: "api-1", Container: "api"}
+	generousBytes, reachedBytes := int64(len(body)*10), int64(len(body))
+	generousLines, reachedLines := int64(50), int64(2)
 
-	generous := int64(len(body) * 10)
-	res, err := scanLog(context.Background(), strings.NewReader(body), src, nil,
-		ReadOptions{LimitBytes: &generous})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Truncated {
-		t.Fatalf("a %d-byte read under a %d-byte bound reported itself truncated. Truncation is MEASURED "+
-			"against what the read returned, never inferred from a bound being present",
-			len(body), generous)
-	}
-
-	reached := int64(len(body))
-	cut, err := scanLog(context.Background(), strings.NewReader(body), src, nil,
-		ReadOptions{LimitBytes: &reached})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !cut.Truncated {
-		t.Fatalf("a read that delivered its whole %d-byte bound did not report itself truncated; "+
-			"under-reporting incompleteness lets the server treat what the walk did not carry as gone",
-			reached)
-	}
-}
-
-// TestALineBoundIsTruncationONLYWhenItWasReached is the same pair for the line
-// arm, kept separate so neither bound's assertion rides on the other's.
-func TestALineBoundIsTruncationONLYWhenItWasReached(t *testing.T) {
-	body := stamped(fixtureBase, "one", "two")
-	src := Source{Namespace: "dev", Pod: "api-1", Container: "api"}
-
-	generous := int64(50)
-	res, err := scanLog(context.Background(), strings.NewReader(body), src, nil,
-		ReadOptions{TailLines: &generous})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Truncated {
-		t.Fatalf("a two-line read under a %d-line bound reported itself truncated", generous)
-	}
-
-	reached := int64(2)
-	cut, err := scanLog(context.Background(), strings.NewReader(body), src, nil,
-		ReadOptions{TailLines: &reached})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !cut.Truncated {
-		t.Fatal("a read that returned as many lines as its bound asked for did not report itself truncated")
+	for _, tc := range []struct {
+		name          string
+		opts          ReadOptions
+		wantTruncated bool
+		why           string
+	}{
+		{name: "bytes-generous", opts: ReadOptions{LimitBytes: &generousBytes}, wantTruncated: false,
+			why: fmt.Sprintf("a %d-byte read under a %d-byte bound reported itself truncated. Truncation is MEASURED "+
+				"against what the read returned, never inferred from a bound being present", len(body), generousBytes)},
+		{name: "bytes-reached", opts: ReadOptions{LimitBytes: &reachedBytes}, wantTruncated: true,
+			why: fmt.Sprintf("a read that delivered its whole %d-byte bound did not report itself truncated; "+
+				"under-reporting incompleteness lets the server treat what the walk did not carry as gone", reachedBytes)},
+		{name: "lines-generous", opts: ReadOptions{TailLines: &generousLines}, wantTruncated: false,
+			why: fmt.Sprintf("a two-line read under a %d-line bound reported itself truncated", generousLines)},
+		{name: "lines-reached", opts: ReadOptions{TailLines: &reachedLines}, wantTruncated: true,
+			why: "a read that returned as many lines as its bound asked for did not report itself truncated"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := scanLog(context.Background(), strings.NewReader(body), src, nil, tc.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Truncated != tc.wantTruncated {
+				t.Fatal(tc.why)
+			}
+		})
 	}
 }
 

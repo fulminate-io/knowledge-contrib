@@ -44,16 +44,6 @@ func namespacedNode(namespace, kind, name string, meta map[string]string) framew
 	return node(resourceID(namespace, kind, name), kind, m)
 }
 
-// edgeTypes reduces an edge slice to the multiset of its type strings, which is
-// what most assertions here are about.
-func edgeTypes(edges []framework.Edge) []string {
-	out := make([]string, 0, len(edges))
-	for _, e := range edges {
-		out = append(out, e.Type)
-	}
-	return out
-}
-
 // findEdge returns the first edge of the given type, or the zero Edge when the
 // slice carries none.
 func findEdge(edges []framework.Edge, typ string) framework.Edge {

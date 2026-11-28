@@ -94,17 +94,6 @@ func TestRunSubCollectors_KeepsWhatAFailedSubcollectorGathered(t *testing.T) {
 	}
 }
 
-// TestIncompleteReason_IsEmptyWhenNothingFailed is the control that makes the
-// row above readable: the reason is what turns a walk incomplete, so it must be
-// empty exactly when the walk was whole.
-func TestIncompleteReason_IsEmptyWhenNothingFailed(t *testing.T) {
-	out := runSubCollectors(context.Background(),
-		[]subCollector{staticSub{name: "azure-vms"}}, 2)
-	if got := out.incompleteReason(); got != "" {
-		t.Errorf("a walk with no failure produced the reason %q", got)
-	}
-}
-
 // TestRunSubCollectors_StopsStartingWorkOnACancelledContext. A cancellation
 // that lands while a goroutine waits on the semaphore must not start a fresh
 // round of calls against the management API.

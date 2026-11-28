@@ -64,6 +64,7 @@ var EnvDispositions = map[string]string{
 	"MSI_SECRET":                          framework.EnvClassSecret,
 	"NO_PROXY":                            framework.EnvClassSelector,
 	"PATH":                                framework.EnvClassPath,
+	"ProgramData":                         framework.EnvClassNotCarried,
 	"REGION_NAME":                         framework.EnvClassSelector,
 	"SSL_CERT_DIR":                        framework.EnvClassSelector,
 	"SSL_CERT_FILE":                       framework.EnvClassSelector,

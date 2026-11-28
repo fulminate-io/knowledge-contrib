@@ -25,7 +25,7 @@ import { packageRoot } from "./helpers.js";
 // neighbours in exactly the environment entry under test.
 function declarationWith(environment: Parameters<typeof renderDeclaration>[0]["environment"]) {
   return renderDeclaration({
-    behavior: { summarizable: false, embeddable: false, syncable: true },
+    behavior: { embeddable: false, syncable: true },
     nodeTypes: [],
     edgeTypes: [],
     environment,

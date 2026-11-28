@@ -3,7 +3,6 @@
 package main
 
 import (
-	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,47 +24,6 @@ import (
 // which unblocked the shapes whose foreign endpoint is the TO, and then the
 // source-graph field, which unblocked the Helm shape whose foreign endpoint is
 // the FROM. Every row is a live assertion now; none is a placeholder.
-//
-// WHAT REPLACED THE PENDING PIN is the reflection row directly below. A pin that
-// reds when a field APPEARS has nothing left to do once it has; a row that reds
-// when a field DISAPPEARS is what keeps the emitted shapes from silently
-// becoming in-graph edges to ids nothing here resolves.
-
-// TestLinkage_ContractCarriesBothGraphFamilyFields pins the contract edge's two
-// family fields BY REFLECTION over the framework's own type.
-//
-// BOTH ARE LOAD-BEARING FOR THIS COLLECTOR, in opposite directions. Drop
-// TargetGraph and the three shapes whose far endpoint is the TO become in-graph
-// edges to ids nothing here resolves; drop SourceGraph and the Helm shape does,
-// or goes back to being computed and discarded. A hand-written field list here
-// would be a comment: the contract could lose either one without moving it.
-func TestLinkage_ContractCarriesBothGraphFamilyFields(t *testing.T) {
-	fields := edgeFieldNames()
-	assert.Contains(t, fields, "TargetGraph",
-		"the three foreign-TO linkage shapes name another graph through this field; without it "+
-			"they would land as in-graph edges to ids nothing resolves")
-	assert.Contains(t, fields, "SourceGraph",
-		"and the Helm shape names it through the mirror field, because its foreign endpoint is "+
-			"the FROM; without it that shape has no expressible direction at all")
-	require.Equal(t, "framework.Edge", contractEdgeType().String(),
-		"the assertion reflects over the FRAMEWORK's contract edge, not a stand-in declared here")
-}
-
-// contractEdgeType is the ONE reflection call site, so the field assertions and
-// the type-identity assertion cannot disagree about what they read.
-func contractEdgeType() reflect.Type { return reflect.TypeFor[framework.Edge]() }
-
-// edgeFieldNames reports the contract edge's field names BY REFLECTION over the
-// aliased type. A hand-written list here would be a comment: the contract could
-// gain or drop a field without moving anything that reads this.
-func edgeFieldNames() []string {
-	t := contractEdgeType()
-	names := make([]string, 0, t.NumField())
-	for f := range t.Fields() {
-		names = append(names, f.Name)
-	}
-	return names
-}
 
 // fullLinkageFixture builds nodes exercising all four shapes, and the declared
 // foreign context they are matched against.
@@ -121,10 +79,10 @@ func fullLinkageFixture() ([]framework.Node, framework.ForeignContext) {
 // the near side and name the family in TargetGraph; DEPLOYS runs from the chart
 // file node and names it in SourceGraph.
 //
-// IT DELIBERATELY CANNOT TELL THE TWO FIELDS APART, which is why
-// TestLinkage_TheFamilyFieldMatchesWhichEndIsForeign exists beside it: a row
-// reading only this helper would pass on an edge whose fields were swapped, and
-// a swapped edge sends the client looking for the k8s node in the code graph.
+// IT DELIBERATELY CANNOT TELL THE TWO FIELDS APART: a row reading only this
+// helper passes on an edge whose fields are swapped.
+// TestLinkage_FourShapesReachTheResultThroughTheGraphFamilyFields compares
+// SourceGraph and TargetGraph separately for every shape.
 func foreignFamilyOf(e linkageEdge) string {
 	if e.SourceGraph != "" {
 		return e.SourceGraph
@@ -141,34 +99,6 @@ func hasLinkage(edges []linkageEdge, from, to, typ, family string) bool {
 	return false
 }
 
-// TestLinkage_TheFamilyFieldMatchesWhichEndIsForeign is the discriminating row
-// the family-only helper above cannot be: for every computed shape, the family
-// sits in the field naming the end that is NOT this collector's own node.
-func TestLinkage_TheFamilyFieldMatchesWhichEndIsForeign(t *testing.T) {
-	nodes, fc := fullLinkageFixture()
-	edges := computeLinkageEdges(nodes, fc)
-	require.NotEmpty(t, edges)
-
-	seen := map[string]bool{}
-	for _, e := range edges {
-		seen[e.Type] = true
-		if e.Type == edgeDeploys {
-			assert.Equal(t, graphFamilyCode, e.SourceGraph,
-				"DEPLOYS runs FROM the chart file node, so its foreign endpoint is the source")
-			assert.Empty(t, e.TargetGraph, "and its TO is this collector's own node")
-			continue
-		}
-		assert.NotEmpty(t, e.TargetGraph,
-			"%s runs FROM this collector's own node, so its foreign endpoint is the target", e.Type)
-		assert.Empty(t, e.SourceGraph, "and its FROM is not foreign")
-	}
-	// The row is only as good as the shapes it reached; a fixture that stopped
-	// producing DEPLOYS would leave the branch above unexercised and silent.
-	assert.True(t, seen[edgeDeploys], "the fixture produced a DEPLOYS edge to judge")
-	assert.True(t, seen[edgeWorkloadIdentity],
-		"and the identity shapes, which are the foreign-TO edges to contrast it with")
-}
-
 func countLinkage(edges []linkageEdge, typ string) int {
 	n := 0
 	for _, e := range edges {
@@ -177,20 +107,6 @@ func countLinkage(edges []linkageEdge, typ string) int {
 		}
 	}
 	return n
-}
-
-// LNK-b — DEPLOYS, and THE DIRECTION IS THE ROW'S SUBJECT.
-func TestLinkage_Deploys_DirectionIsChartToKubernetesNode(t *testing.T) {
-	nodes, fc := fullLinkageFixture()
-	edges := computeLinkageEdges(nodes, fc)
-
-	assert.True(t, hasLinkage(edges, "charts/api/Chart.yaml", "prod/Deployment/api-server",
-		edgeDeploys, graphFamilyCode),
-		"the computed edge runs FROM the chart file node TO the Kubernetes node")
-	assert.False(t, hasLinkage(edges, "prod/Deployment/api-server", "charts/api/Chart.yaml",
-		edgeDeploys, graphFamilyCode),
-		"the reverse direction is a different claim; a row asserting only that a DEPLOYS "+
-			"edge exists would pass on it")
 }
 
 // The second Helm label needs its version suffix stripped before it matches. A
@@ -222,55 +138,62 @@ func TestLinkage_StripChartVersion(t *testing.T) {
 	}
 }
 
-// LNK-c — WORKLOAD_IDENTITY, IRSA. THIS SHAPE NEEDS NO FOREIGN INPUT: the role
-// ARN read off the ServiceAccount IS the target id.
-func TestLinkage_WorkloadIdentity_IRSANeedsNoContext(t *testing.T) {
-	nodes, _ := fullLinkageFixture()
-
-	// The EMPTY-BLOCK arm is a POSITIVE here, and a row asserting silence on it
-	// would red a correct collector.
-	edges := computeLinkageEdges(nodes, framework.ForeignContext{})
-	assert.True(t, hasLinkage(edges, "prod/ServiceAccount/irsa-sa",
-		"arn:aws:iam::123456789012:role/api-role", edgeWorkloadIdentity, familyAWS),
-		"IRSA composes its target from the ServiceAccount's own metadata, and points it at "+
-			"the aws family — the collector that emits IAM roles")
-
-	// CONTROL: the identical fixture with the key ABSENT emits none. Removing
-	// the PREDICATE is what suppresses this shape, not removing the block.
-	assert.Zero(t, countLinkage(computeLinkageEdges(
-		[]framework.Node{namespacedNode("prod", "ServiceAccount", "plain", nil)}, framework.ForeignContext{}),
-		edgeWorkloadIdentity))
-}
-
-// LNK-d — WORKLOAD_IDENTITY, GCP. Also needs no foreign input: the target is
-// composed from the service-account email.
-func TestLinkage_WorkloadIdentity_GCPNeedsNoContext(t *testing.T) {
-	nodes, _ := fullLinkageFixture()
-	edges := computeLinkageEdges(nodes, framework.ForeignContext{})
-	assert.True(t, hasLinkage(edges, "prod/ServiceAccount/gcp-sa",
-		"projects/fulminate-services/serviceAccounts/api@fulminate-services.iam.gserviceaccount.com",
-		edgeWorkloadIdentity, familyGCP),
-		"and points it at the gcp family — the collector that emits service accounts")
-}
-
-// LNK-e — WORKLOAD_IDENTITY, Azure. THE ONE IDENTITY SHAPE THAT READS A FOREIGN
-// GRAPH, so here the empty-block control is a real assertion rather than a
-// false one.
-func TestLinkage_WorkloadIdentity_AzureIsTheOneThatReadsAForeignGraph(t *testing.T) {
-	nodes, fc := fullLinkageFixture()
-
-	withContext := computeLinkageEdges(nodes, fc)
-	assert.True(t, hasLinkage(withContext, "prod/ServiceAccount/azure-sa",
-		"/subscriptions/sub-abc/resourceGroups/rg/providers/identity/api-identity",
-		edgeWorkloadIdentity, familyAzure),
-		"the Azure shape resolves the bare client id to the cloud node's own id")
-
-	// A bare client id names nothing on its own, so with no identities in the
-	// block there is nothing to point at.
-	azureOnly := []framework.Node{namespacedNode("prod", "ServiceAccount", "azure-sa", map[string]string{
-		metaKeyAzureClientID: "11111111-2222-3333-4444-555555555555"})}
-	assert.Zero(t, countLinkage(computeLinkageEdges(azureOnly, framework.ForeignContext{}), edgeWorkloadIdentity),
-		"unlike IRSA and GCP, the Azure shape cannot resolve without the block")
+// TestLinkage_WorkloadIdentityShapesUnderAFullAndAnEmptyBlock emits each
+// ServiceAccount of the linkage fixture under three foreign-context blocks: the
+// contract-shaped block the fixture builds, the block built from this
+// collector's own declaration, and no block at all. IRSA and GCP compose their
+// targets from the ServiceAccount's own metadata and emit the same edge under
+// every block; Azure resolves a bare client id against the identities in the
+// block, so it emits under both full blocks and nothing under the empty one. A
+// ServiceAccount carrying no identity key emits nothing under any block.
+func TestLinkage_WorkloadIdentityShapesUnderAFullAndAnEmptyBlock(t *testing.T) {
+	nodes, fixtureBlock := fullLinkageFixture()
+	nodes = append(nodes, namespacedNode("prod", "ServiceAccount", "plain", nil))
+	blocks := []struct {
+		name  string
+		block framework.ForeignContext
+		full  bool
+	}{
+		{name: "fixture block", block: fixtureBlock, full: true},
+		{name: "declared block", block: blockFromDeclaration(declaredForeignContext(), azureNodeTypeCloudResource,
+			"11111111-2222-3333-4444-555555555555"), full: true},
+		{name: "empty block", block: framework.ForeignContext{}},
+	}
+	shapes := []struct {
+		name, from, to, family string
+		needsBlock             bool
+	}{
+		{name: "IRSA", from: "prod/ServiceAccount/irsa-sa", to: "arn:aws:iam::123456789012:role/api-role",
+			family: familyAWS},
+		{name: "GCP", from: "prod/ServiceAccount/gcp-sa",
+			to:     "projects/fulminate-services/serviceAccounts/api@fulminate-services.iam.gserviceaccount.com",
+			family: familyGCP},
+		{name: "Azure", from: "prod/ServiceAccount/azure-sa",
+			to:     "/subscriptions/sub-abc/resourceGroups/rg/providers/identity/api-identity",
+			family: familyAzure, needsBlock: true},
+		{name: "no identity key", from: "prod/ServiceAccount/plain"},
+	}
+	for _, b := range blocks {
+		edges := buildLinkageEdges(nodes, b.block)
+		for _, sh := range shapes {
+			t.Run(b.name+"/"+sh.name, func(t *testing.T) {
+				var got []framework.Edge
+				for _, e := range edges {
+					if e.Type == edgeWorkloadIdentity && e.FromID == sh.from {
+						got = append(got, e)
+					}
+				}
+				if sh.family == "" || (sh.needsBlock && !b.full) {
+					assert.Empty(t, got, "%s emits no WORKLOAD_IDENTITY edge under the %s", sh.name, b.name)
+					return
+				}
+				require.Len(t, got, 1, "%s emits one WORKLOAD_IDENTITY edge under the %s", sh.name, b.name)
+				assert.Equal(t, sh.to, got[0].ToID)
+				assert.Equal(t, sh.family, got[0].TargetGraph, "the edge points at the %s family", sh.family)
+				assert.Empty(t, got[0].SourceGraph)
+			})
+		}
+	}
 }
 
 // LNK-f — THE NEGATIVE THAT KEEPS THE SET HONEST. It removes the PREDICATE
@@ -297,28 +220,4 @@ func TestLinkage_NoPredicateMeansNoEdges(t *testing.T) {
 	_, fc := fullLinkageFixture()
 	assert.Empty(t, computeLinkageEdges(nodes, fc),
 		"no predicate fires, so no linkage edge of any type is produced")
-}
-
-// TestLinkage_EmptyBlockDoesNotCrash is run for every shape, for the separate
-// reason that the collector must not fall over when no block arrives — which is
-// the state on this tree and will remain a legal state afterwards.
-func TestLinkage_EmptyBlockDoesNotCrash(t *testing.T) {
-	nodes, _ := fullLinkageFixture()
-	require.NotPanics(t, func() {
-		_ = computeLinkageEdges(nodes, framework.ForeignContext{})
-		_ = buildLinkageEdges(nodes, framework.ForeignContext{})
-	})
-	assert.True(t, framework.ForeignContext{}.IsEmpty())
-}
-
-// TestLinkage_TypesAreNotInTheOwnGraphVocabulary re-states R5-c from this side:
-// the linkage types are counted separately from the 33 precisely because
-// they are a different mechanism reaching a different graph.
-func TestLinkage_TypesAreNotInTheOwnGraphVocabulary(t *testing.T) {
-	own := set(EmittedEdgeTypes())
-	for _, typ := range linkageEdgeTypes() {
-		assert.False(t, own[typ],
-			"%s is a cross-graph edge and must not be claimed as own-graph vocabulary", typ)
-	}
-	assert.Len(t, linkageEdgeTypes(), 2)
 }

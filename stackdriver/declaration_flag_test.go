@@ -56,32 +56,32 @@ func flagArm(t *testing.T, correlationEnabled bool) ([]framework.Node, []framewo
 	return res.Nodes, res.Edges
 }
 
-func TestTheDeclaredResolutionsReachTheGraphWithCorrelationDisabled(t *testing.T) {
-	nodes, edges := flagArm(t, false)
+// TestTheCorrelationFlagGatesOnlyTheCorrelationHalf walks the declared-block
+// fixture with correlation disabled and enabled. Disabled, the walk still emits
+// the proxy nodes and EMITTED_BY edges the declared block paid for (the
+// resolutions are computed outside the correlation conditional, and this
+// module's declaration justifies its own read cost on that property) and emits
+// no CORRELATES_WITH edge. Enabled, the fixture produces a CORRELATES_WITH edge,
+// which is what makes the disabled zero a property of the flag rather than of a
+// fixture that correlates nothing, and the proxy and EMITTED_BY counts do not
+// move: the resolutions are not the flag's to gate.
+func TestTheCorrelationFlagGatesOnlyTheCorrelationHalf(t *testing.T) {
+	offNodes, offEdges := flagArm(t, false)
+	onNodes, onEdges := flagArm(t, true)
 
-	if got := countNodeType(nodes, nodeTypeProxy); got == 0 {
+	if got := countNodeType(offNodes, nodeTypeProxy); got == 0 {
 		t.Error("with correlation DISABLED the walk emitted no proxy node. The resolutions are " +
 			"computed outside the correlation conditional precisely so this arm keeps working, and " +
 			"this module's declaration justifies its own read cost on that property")
 	}
-	if got := countEdgeType(edges, edgeTypeEmittedBy); got == 0 {
+	if got := countEdgeType(offEdges, edgeTypeEmittedBy); got == 0 {
 		t.Error("with correlation DISABLED the walk emitted no EMITTED_BY edge, so every resolution " +
 			"the declared block paid for was dropped")
 	}
-	// THE HALF THAT IS SUPPOSED TO BE GATED, asserted here so the row above is a
-	// statement about the resolutions rather than about the flag doing nothing.
-	if got := countEdgeType(edges, edgeTypeCorrelatesWith); got != 0 {
+	if got := countEdgeType(offEdges, edgeTypeCorrelatesWith); got != 0 {
 		t.Errorf("with correlation DISABLED the walk emitted %d CORRELATES_WITH edge(s); that half "+
 			"IS gated on the flag", got)
 	}
-}
-
-// TestTheCorrelationHalfIsTheOnlyThingTheFlagGates is the same run's control. It
-// is what makes the zero above a property of the flag rather than of a fixture
-// that correlates nothing.
-func TestTheCorrelationHalfIsTheOnlyThingTheFlagGates(t *testing.T) {
-	offNodes, offEdges := flagArm(t, false)
-	onNodes, onEdges := flagArm(t, true)
 
 	if got := countEdgeType(onEdges, edgeTypeCorrelatesWith); got == 0 {
 		t.Fatal("control: with correlation ENABLED this fixture must produce a CORRELATES_WITH edge, " +

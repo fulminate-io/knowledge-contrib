@@ -101,36 +101,6 @@ func TestSeam_TheAzureDeclarationYieldsTheWorkloadIdentityEdge(t *testing.T) {
 			"is what this collector shipped doing")
 }
 
-// TestSeam_TheIRSAAndGCPShapesAreUnaffectedByTheForeignBlock is the
-// no-regression row. Two of the four shapes compose their targets from the
-// service account's own metadata and read no foreign context, so they must emit
-// identically under a full block and under none.
-func TestSeam_TheIRSAAndGCPShapesAreUnaffectedByTheForeignBlock(t *testing.T) {
-	nodes, _ := fullLinkageFixture()
-	full := blockFromDeclaration(declaredForeignContext(), azureNodeTypeCloudResource,
-		"11111111-2222-3333-4444-555555555555")
-
-	withBlock := countEdgesByType(buildLinkageEdges(nodes, full))
-	withNone := countEdgesByType(buildLinkageEdges(nodes, framework.ForeignContext{}))
-
-	// THE THREE WORKLOAD-IDENTITY SHAPES SHARE ONE EDGE TYPE and differ by the
-	// family they target, so the count is keyed on the PAIR. Counting by type
-	// alone would let a lost Azure edge hide behind an IRSA one.
-	for _, family := range []string{familyAWS, familyGCP} {
-		key := edgeWorkloadIdentity + "->" + family
-		assert.Equalf(t, withNone[key], withBlock[key],
-			"the %s workload-identity shape reads no foreign context, so the block must not change "+
-				"what it emits", family)
-		assert.NotZerof(t, withBlock[key], "and the fixture must actually exercise the %s shape", family)
-	}
-
-	// THE CONTROL that makes the equalities above about those two shapes rather
-	// than about a block that changes nothing: the Azure shape DOES move.
-	azure := edgeWorkloadIdentity + "->" + familyAzure
-	assert.NotEqual(t, withNone[azure], withBlock[azure],
-		"control: the Azure workload-identity shape is the one the block feeds")
-}
-
 func countWorkloadIdentityEdges(edges []framework.Edge) int {
 	return countEdgesByType(edges)[edgeWorkloadIdentity+"->"+familyAzure]
 }

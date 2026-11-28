@@ -39,15 +39,15 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 M = [
  ("template id is truncated", "internal/logpipe/drain.go",
   'return fmt.Sprintf("%x", h[:16])', 'return fmt.Sprintf("%x", h[:])',
-  "./internal/logpipe/", "TestTemplateIDIsTruncatedAndBare"),
+  "./internal/logpipe/", "TestEmittedTemplateValues|TestParityFixtureDerivedValues"),
 
  ("template id recomputed on broaden", "internal/logpipe/drain.go",
   "\ttpl.ID = TemplateID(pattern)\n", "",
-  "./internal/logpipe/", "TestTemplateIDMovesWhenThePatternBroadens"),
+  "./internal/logpipe/", "TestEmittedTemplateValues|TestParityFixtureDerivedValues"),
 
  ("template alias recomputed on broaden", "internal/logpipe/drain.go",
   "\ttpl.Alias = TemplateAliasFor(tpl)\n\tif vars != nil", "\tif vars != nil",
-  "./internal/logpipe/", "TestTemplateAliasIsRecomputedAfterAMerge"),
+  "./internal/logpipe/", "TestEmittedTemplateValues|TestParityFixtureDerivedValues"),
 
  ("unset severity ranks below TRACE", "internal/logpipe/severity.go",
   "\tif sev == \"\" {\n\t\treturn -1\n\t}", "\tif sev == \"\" {\n\t\treturn 0\n\t}",
@@ -153,12 +153,12 @@ M = [
 
  ("template SymbolName falls back to the pattern", "internal/logpipe/graph.go",
   "\tsymbol := alias\n\tif symbol == \"\" {\n\t\tsymbol = t.Pattern\n\t}", "\tsymbol := alias",
-  "./internal/logpipe/", "TestTemplateAliasFallsBackToThePattern"),
+  "./internal/logpipe/", "TestParityFixtureDerivedValues"),
 
  ("stream node carries every label", "internal/logpipe/graph.go",
   "\tfor k, v := range s.Labels {\n\t\tmeta[\"label:\"+k] = v\n\t}",
   "\tfor k, v := range s.LowCardLabels {\n\t\tmeta[\"label:\"+k] = v\n\t}",
-  "./internal/logpipe/", "TestStreamNodeCarriesEveryLabelIncludingTheHighCardinalityHalf"),
+  "./internal/logpipe/", "TestFingerprintUsesOnlyTheLowCardinalityLabels"),
 
  ("proxy id convention", "internal/logpipe/proxy.go",
   'return "proxy:cloud:" + account + ":" + resourceID', 'return account + "/" + resourceID',
@@ -166,11 +166,11 @@ M = [
 
  ("dangling EMITTED_BY is refused", "internal/logpipe/proxy.go",
   "\t\tif knownLabels != nil {", "\t\tif false {",
-  "./internal/logpipe/", "TestResolutionNamingAnUnknownLabelIsRefused"),
+  "./internal/logpipe/", "TestABadResolutionIsRefused"),
 
  ("incomplete resolution is refused", "internal/logpipe/proxy.go",
   "\t\tif r.Account == \"\" || r.ResourceID == \"\" {", "\t\tif false {",
-  "./internal/logpipe/", "TestResolutionWithNoAccountIsRefused"),
+  "./internal/logpipe/", "TestABadResolutionIsRefused"),
 
  ("proxy emission order is stated", "internal/logpipe/proxy.go",
   "\tsorted := sortedResolutions(resolutions)", "\tsorted := resolutions",
@@ -227,7 +227,7 @@ M = [
 
  ("ordinary lines are not consolidated", "internal/logpipe/consolidator_gostack.go",
   "\tif norm[0] == '{' || norm[0] == '[' {\n\t\treturn false\n\t}", "",
-  "./internal/logpipe/", "TestEachStackFrameRejectionDiscriminates|TestOrdinaryLinesAreNotConsolidated"),
+  "./internal/logpipe/", "TestEachStackFrameRejectionDiscriminates"),
 
  ("an unlabelled entry is refused", "internal/logpipe/pipeline.go",
   "\t\tif len(e.Labels) == 0 {", "\t\tif len(e.Labels) < 0 {",
@@ -235,11 +235,11 @@ M = [
 
  ("the pod key sorts into the alias pair", "internal/k8slogs/labels.go",
   'LabelPod = "container_pod"', 'LabelPod = "pod"',
-  "./internal/k8slogs/", "TestTwoPodsGetDifferentReadableNames|TestStreamAliasDiscriminatesTwoPods"),
+  "./internal/k8slogs/", "TestTwoPodsGetDifferentReadableNames"),
 
  ("the cluster keys sort below the pod key", "internal/k8slogs/labels.go",
   'LabelCluster = "kube_cluster"', 'LabelCluster = "cluster"',
-  "./internal/k8slogs/", "TestClusterKeysDoNotDisplaceThePodFromTheName"),
+  "./internal/k8slogs/", "TestTwoPodsGetDifferentReadableNames"),
 
  ("empty label values are omitted", "internal/k8slogs/labels.go",
   "\t\tif pair[1] == \"\" {\n\t\t\tcontinue\n\t\t}", "",
@@ -291,17 +291,17 @@ M = [
  ("truncation is measured, not inferred from a byte bound", "internal/k8slogs/podlog.go",
   "\treturn opts.LimitBytes != nil \u0026\u0026 *opts.LimitBytes > 0 \u0026\u0026 bytesRead >= *opts.LimitBytes",
   "\t_ = bytesRead\n\treturn opts.LimitBytes != nil \u0026\u0026 *opts.LimitBytes > 0",
-  "./internal/k8slogs/", "TestAByteBoundIsTruncationONLYWhenItWasReached"),
+  "./internal/k8slogs/", "TestABoundIsTruncationONLYWhenItWasReached"),
 
  ("a byte bound that WAS reached is truncation", "internal/k8slogs/podlog.go",
   "\treturn opts.LimitBytes != nil \u0026\u0026 *opts.LimitBytes > 0 \u0026\u0026 bytesRead >= *opts.LimitBytes",
   "\t_ = bytesRead\n\treturn false",
-  "./internal/k8slogs/", "TestAByteBoundIsTruncationONLYWhenItWasReached"),
+  "./internal/k8slogs/", "TestABoundIsTruncationONLYWhenItWasReached"),
 
  ("a line bound that WAS reached is truncation", "internal/k8slogs/podlog.go",
   "\tif opts.TailLines != nil \u0026\u0026 *opts.TailLines > 0 \u0026\u0026 int64(lines) >= *opts.TailLines {",
   "\tif false {",
-  "./internal/k8slogs/", "TestALineBoundIsTruncationONLYWhenItWasReached"),
+  "./internal/k8slogs/", "TestABoundIsTruncationONLYWhenItWasReached"),
 
  ("an unbounded read is not truncated", "internal/k8slogs/podlog.go",
   "\tresult.Truncated = boundEngaged(opts, lines, bytesRead)", "\tresult.Truncated = true",
@@ -327,7 +327,7 @@ M = [
  ("a pod's broken credentials get the in-cluster message", "internal/k8slogs/kubeconfig.go",
   "\tif _, inPod := os.LookupEnv(EnvKubernetesServiceHost); inPod {",
   "\tif _, inPod := os.LookupEnv(EnvKubernetesServiceHost); inPod \u0026\u0026 false {",
-  "./internal/k8slogs/", "TestAPodWithBrokenCredentialsGetsTheInClusterMessage"),
+  "./internal/k8slogs/", "TestTheServiceHostNameTellsEmptyApartFromAbsent"),
 
  ("a cancelled container read fails the collect", "internal/k8slogs/collector.go",
   "\t\t\t\t\tif ctxErr := ctx.Err(); ctxErr != nil {\n\t\t\t\t\t\treturn nil, nil, err\n\t\t\t\t\t}",
@@ -341,7 +341,7 @@ M = [
 
  ("the python header truncation holds its shape", "internal/logpipe/consolidator_python.go",
   "const pythonHeaderLimit = 120", "const pythonHeaderLimit = 12",
-  "./internal/logpipe/", "TestThePythonHeaderTruncationHoldsItsShape"),
+  "./internal/logpipe/", "TestPythonTracebackMergesOnItsHeaderAlone"),
 
  ("the README ships the generated entry", "internal/k8slogs/env.go",
   '\t\t"tool":    ToolName,', '\t\t"tool":    ToolName + "_v2",',
@@ -356,8 +356,8 @@ M = [
   "./internal/k8slogs/", "TestInClusterConfigIsReturnedAndNotFallenThroughFrom"),
 
  ("the in-cluster failure is its own message", "internal/k8slogs/kubeconfig.go",
-  '"k8s-logs: the in-cluster credentials did not resolve (%v); "+',
-  '"k8s-logs: no kubeconfig and the in-cluster credentials did not resolve (%v); "+',
+  '"k8s-logs: the in-cluster credentials did not resolve; "+',
+  '"k8s-logs: no kubeconfig and the in-cluster credentials did not resolve; "+',
   "./internal/k8slogs/", "TestInClusterFailureIsDistinguishableFromTheCombinedMessage"),
 
  ("the GKE context parse", "internal/k8slogs/kubeconfig.go",
@@ -366,32 +366,32 @@ M = [
 
  ("the windows environment arm", "internal/k8slogs/env.go",
   "\t\tnames = append(names, EnvHomeDrive, EnvHomePath, EnvUserProfile, EnvSystemRoot)", "",
-  "./internal/k8slogs/", "TestEnvTablePerTargetOS|TestWindowsAddsTheHomeFallbacksAndTheSpawnRoot"),
+  "./internal/k8slogs/", "TestEnvTablePerTargetOS"),
 
  ("an unknown target OS is refused", "internal/k8slogs/env.go",
   "\tdefault:\n\t\treturn nil, fmt.Errorf(", "\tdefault:\n\t\t_ = targetOS\n\tcase \"unreachable\":\n\t\treturn nil, fmt.Errorf(",
   "./internal/k8slogs/", "TestUnknownTargetOSIsRefused"),
 
  ("chunk content is excluded graph-wide", "internal/k8slogs/env.go",
-  'GraphBM25Fields      = []string{"symbol_name", "description", "summary"}',
-  'GraphBM25Fields      = []string{"symbol_name", "description", "summary", "content"}',
-  "./internal/k8slogs/", "TestBehaviorDeclaresAllThreeAndExcludesChunkContent"),
+  'GraphBM25Fields  = []string{"symbol_name", "description"}',
+  'GraphBM25Fields  = []string{"symbol_name", "description", "content"}',
+  "./internal/k8slogs/", "TestBehaviorDeclaresBothAndExcludesChunkContent"),
 
  ("the entry declares syncable", "internal/k8slogs/env.go",
-  '\t\t\t\t\t"syncable":         true,\n', "",
-  "./internal/k8slogs/", "TestBehaviorDeclaresAllThreeAndExcludesChunkContent"),
+  '\t\t\t\t\t"syncable":     true,\n', "",
+  "./internal/k8slogs/", "TestBehaviorDeclaresBothAndExcludesChunkContent"),
 
- ("the entry declares summarizable and embeddable", "internal/k8slogs/env.go",
-  '\t\t\t\t\t"summarizable":     true,\n\t\t\t\t\t"embeddable":       true,\n', "",
-  "./internal/k8slogs/", "TestBehaviorDeclaresAllThreeAndExcludesChunkContent"),
+ ("the entry declares embeddable", "internal/k8slogs/env.go",
+  '\t\t\t\t\t"embeddable":   true,\n', "",
+  "./internal/k8slogs/", "TestBehaviorDeclaresBothAndExcludesChunkContent"),
 
  ("the log-chunk override", "internal/k8slogs/env.go",
   '\t\t"log-chunk": map[string]any{\n\t\t\t"embeddable":  false,\n\t\t\t"bm25_fields": []string{"symbol_name"},\n\t\t},',
   "",
-  "./internal/k8slogs/", "TestBehaviorDeclaresAllThreeAndExcludesChunkContent"),
+  "./internal/k8slogs/", "TestBehaviorDeclaresBothAndExcludesChunkContent"),
 
- ("env values are ${VAR} references", "internal/k8slogs/env.go",
-  '\t\tenv[n] = "${" + n + "}"', '\t\tenv[n] = "/home/operator/.kube/config"',
+ ("no env value is a bare ${VAR} reference", "internal/k8slogs/env.go",
+  '\tcase EnvKubeconfig:\n\t\treturn "/home/you/.kube/config"', '\tcase EnvKubeconfig:\n\t\treturn "${" + EnvKubeconfig + "}"',
   "./internal/k8slogs/", "TestExampleEntryHasTheShapeTheLoaderRequires|TestTheREADMEShipsTheGeneratedEntry"),
 
  ("the walk reports incompleteness", "internal/k8slogs/collector.go",
@@ -412,12 +412,12 @@ M = [
  ("a container that could not be read makes the walk incomplete", "internal/k8slogs/collector.go",
   "\t\t\t\t\tincomplete = append(incomplete, fmt.Sprintf(\n\t\t\t\t\t\t\"container %s of pod %s/%s could not be read: %v\", src.Container, src.Namespace, src.Pod, err))",
   "\t\t\t\t\t_ = err",
-  "./internal/k8slogs/", "TestReadOutcomeDenied|TestReadOutcomePodGoneMidRead|TestReadOutcomeContainerRestarted|TestReadOutcomeStreamErrorMidRead"),
+  "./internal/k8slogs/", "TestReadOutcomeDenied|TestReadOutcomeStreamErrorMidRead"),
 
  ("a mid-body stream failure is an error, not a silent break", "internal/k8slogs/podlog.go",
   "\t\t\treturn result, fmt.Errorf(\n\t\t\t\t\"k8s-logs: the log stream of container %s in pod %s/%s failed after %d lines: %w\",\n\t\t\t\tsrc.Container, src.Namespace, src.Pod, lines, readErr)",
   "\t\t\tbreak",
-  "./internal/k8slogs/", "TestAPartialStreamIsNotPassedOffAsWhole|TestReadOutcomeStreamErrorMidRead"),
+  "./internal/k8slogs/", "TestReadOutcomeStreamErrorMidRead|TestTheStreamIsClosedOnBothPaths"),
 
  ("an empty container does NOT make the walk incomplete", "internal/k8slogs/collector.go",
   "\t\t\t\tif read.SkippedLines > 0 {",
@@ -458,17 +458,17 @@ M = [
  ("a typed nil never reaches the detector", "internal/k8slogs/collector.go",
   "\t\tif resolver := cloud.Correlation(streams); resolver != nil {\n\t\t\topts.Resolver = resolver\n\t\t\topts.Oracle = resolver\n\t\t}",
   "\t\tresolver := cloud.Correlation(streams)\n\t\topts.Resolver = resolver\n\t\topts.Oracle = resolver",
-  "./internal/k8slogs/", "TestACloudSliceThatResolvesNothingLeavesTheDetectorUnreached"),
+  "./internal/k8slogs/", "TestAWalkWithACloudContextEmitsAConfirmedCorrelation"),
 
  ("a nil chunk is projected, not dropped", "internal/logpipe/correlate.go",
   "\t\tif c == nil {\n\t\t\tout = append(out, nil)\n\t\t\tcontinue\n\t\t}",
   "\t\tif c == nil {\n\t\t\tcontinue\n\t\t}",
-  "./internal/logpipe/", "TestANilChunkAndANilStreamAreProjectedRatherThanDropped"),
+  "./internal/logpipe/", "TestANilElementIsProjectedRatherThanDropped"),
 
  ("a nil stream is projected, not dropped", "internal/logpipe/correlate.go",
   "\t\tif s == nil {\n\t\t\tout = append(out, nil)\n\t\t\tcontinue\n\t\t}",
   "\t\tif s == nil {\n\t\t\tcontinue\n\t\t}",
-  "./internal/logpipe/", "TestANilChunkAndANilStreamAreProjectedRatherThanDropped"),
+  "./internal/logpipe/", "TestANilElementIsProjectedRatherThanDropped"),
 
  # --- THE COMMON CORRELATION MODULE: the projection and the two cloud answers ---
  ("only a confirmed correlation becomes an edge", "internal/logpipe/pipeline.go",
@@ -509,7 +509,7 @@ M = [
  ("a nil element is projected, not dropped", "internal/logpipe/correlate.go",
   "\t\tif t == nil {\n\t\t\tout = append(out, nil)\n\t\t\tcontinue\n\t\t}",
   "\t\tif t == nil {\n\t\t\tcontinue\n\t\t}",
-  "./internal/logpipe/", "TestANilTemplateIsProjectedRatherThanDropped"),
+  "./internal/logpipe/", "TestANilElementIsProjectedRatherThanDropped"),
 
  # --- THE LANDING REBASE: the declared context block's route ---
  ("the declared context block reaches the walk", "internal/k8slogs/collector.go",
@@ -540,8 +540,9 @@ def run(pkg, pattern):
     # -v so the runner's own PASS/FAIL lines are readable: `go test -run` with a
     # pattern that matches NOTHING exits 0, so a mutation whose test name has
     # since been renamed would read as an unobserved-but-green declaration.
+    # -tags policing compiles the tests behind that tag, the go.mod pin among them.
     return subprocess.run(
-        ["go", "test", "-v", pkg, "-run", pattern],
+        ["go", "test", "-v", "-tags", "policing", pkg, "-run", pattern],
         cwd=ROOT, capture_output=True, text=True)
 
 

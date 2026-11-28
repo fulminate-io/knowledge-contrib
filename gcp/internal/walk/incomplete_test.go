@@ -4,6 +4,7 @@ package walk_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -26,168 +27,131 @@ import (
 // differently, and what they share is that a COMPLETE assertion would let the
 // receiving server treat what the walk did not carry as gone.
 //
-// The cases live in their own file because they are one subject read together;
-// the file they were split from carries the walk's ordinary behavior.
+// The cases are one table because they are one subject read together; the
+// file they were split from carries the walk's ordinary behavior.
 
-// A REFUSED enumeration makes the walk incomplete, and this is the row that
-// separates data loss from an honest partial read.
+// TestWalkCompletenessMatrix drives the walk over a good enumeration and the
+// three outcomes in every combination the verdict distinguishes. The rows that
+// matter most are the ones where part of the project went unseen: a partial
+// read reported as complete is what lets a server treat what this walk could
+// not see as deleted.
 //
-// A refusal is not a failure: the API answered, and it answered "not for you".
+// A REFUSAL is not a failure: the API answered, and it answered "not for you".
 // Reporting it as a clean empty enumeration would let the walk assert COMPLETE,
-// and a complete walk is what lets the receiving server treat everything the
-// walk did not carry as gone. A role revoked between two collects would then
-// delete a whole service's resources with the second collect reporting success.
-func TestARefusedEnumerationMakesTheWalkIncomplete(t *testing.T) {
+// and a role revoked between two collects would then delete a whole service's
+// resources with the second collect reporting success. A PARTIAL READ is about
+// the provider: it answered, and said part of the answer is missing; treating it
+// as clean is what lets the next full-replace collect delete a zone that was
+// merely unreachable. Every enumeration being refused or partially read is an
+// incomplete walk, not an error: the provider answered every time. Every
+// enumeration FAILING is an error, not an empty success. The reason names the
+// enumeration and keeps the causes apart, because an operator fixes a refusal by
+// granting a role, a failure by looking at a service, and a partial read is
+// usually the provider's and transient. A page an enumeration returned with its
+// refusal or partial read still lands.
+func TestWalkCompletenessMatrix(t *testing.T) {
 	good := staticSub("good", gcpgraph.Result{Resources: []gcpgraph.Resource{
 		{ID: "id-a", Name: "a", ResourceType: gcpgraph.ResourceTypeInstance},
 	}})
-	refused := collect.Subcollector{
-		Name: "caches",
-		Run: func(context.Context, string) (gcpgraph.Result, error) {
-			return gcpgraph.Result{}, fmt.Errorf("%w: caches: forbidden", collect.ErrDenied)
-		},
-	}
-
-	got, err := walk.Collector{Enumerations: fixedEnumerations(good, refused)}.
-		Walk(t.Context(), "gcp-instance", walk.Params{Project: "proj-a"}, framework.ForeignContext{})
-	if err != nil {
-		t.Fatalf("a refused enumeration failed the whole walk: %v", err)
-	}
-	if got.Complete.IsComplete() {
-		t.Fatal("a walk containing a REFUSED enumeration asserted COMPLETE; the server " +
-			"would treat everything that enumeration would have carried as deleted")
-	}
-	if !strings.Contains(got.Complete.Reason(), "caches") {
-		t.Errorf("the incomplete reason does not name the refused enumeration: %q",
-			got.Complete.Reason())
-	}
-	// The reason distinguishes the two causes, because an operator fixes a
-	// refusal by granting a role and a failure by looking at a service.
-	if !strings.Contains(got.Complete.Reason(), "refused") {
-		t.Errorf("the incomplete reason does not say the enumeration was refused rather than "+
-			"broken: %q", got.Complete.Reason())
-	}
-	// Everything else still lands.
-	if len(got.Nodes) != 1 {
-		t.Errorf("the successful enumeration's nodes were dropped: got %d", len(got.Nodes))
-	}
-}
-
-// A PARTIALLY READ enumeration makes the walk incomplete on the same terms as a
-// refusal, and this is the second half of the same data-loss story.
-//
-// A refusal is about the credential. A partial read is about the provider: it
-// answered, and said part of the answer is missing. The walk cares about the one
-// thing they share — this run did not see part of the project — so it may not
-// claim to have seen all of it. Treating a partial read as clean is what lets
-// the next full-replace collect delete a zone that was merely unreachable.
-func TestAPartiallyReadEnumerationMakesTheWalkIncomplete(t *testing.T) {
-	good := staticSub("good", gcpgraph.Result{Resources: []gcpgraph.Resource{
-		{ID: "id-a", Name: "a", ResourceType: gcpgraph.ResourceTypeInstance},
-	}})
-	partial := collect.Subcollector{
-		Name: "instances",
-		Run: func(context.Context, string) (gcpgraph.Result, error) {
-			return gcpgraph.Result{Resources: []gcpgraph.Resource{
-					{ID: "id-b", Name: "b", ResourceType: gcpgraph.ResourceTypeDisk},
-				}},
-				fmt.Errorf("%w: instances: the provider did not read zones/europe-west1-b",
-					collect.ErrPartial)
-		},
-	}
-
-	got, err := walk.Collector{Enumerations: fixedEnumerations(good, partial)}.
-		Walk(t.Context(), "gcp-instance", walk.Params{Project: "proj-a"}, framework.ForeignContext{})
-	if err != nil {
-		t.Fatalf("a partially read enumeration failed the whole walk: %v", err)
-	}
-	if got.Complete.IsComplete() {
-		t.Fatal("a walk containing a PARTIALLY READ enumeration asserted COMPLETE; the next " +
-			"full-replace collect would delete the scope the provider merely could not reach")
-	}
-	if !strings.Contains(got.Complete.Reason(), "zones/europe-west1-b") {
-		t.Errorf("the incomplete reason does not name the unread scope: %q", got.Complete.Reason())
-	}
-	// The three causes are kept apart in the reason, because the operator's next
-	// action differs: a partial read is usually the provider's and transient.
-	if !strings.Contains(got.Complete.Reason(), "answered only in part") {
-		t.Errorf("the reason does not distinguish a partial read from a refusal or a failure: %q",
-			got.Complete.Reason())
-	}
-	// Both enumerations' resources land: a partial answer is still an answer.
-	if len(got.Nodes) != 2 {
-		t.Errorf("Walk(good, partial) = %d nodes, want 2 — the partial enumeration's own page was dropped", len(got.Nodes))
-	}
-}
-
-// Every enumeration partially read is an incomplete walk, not an error: the
-// provider answered every time.
-func TestEveryEnumerationPartiallyReadIsAnIncompleteWalkNotAnError(t *testing.T) {
-	partial := func(name string) collect.Subcollector {
+	outcomeSub := func(name string, page []gcpgraph.Resource, err error) collect.Subcollector {
 		return collect.Subcollector{
 			Name: name,
 			Run: func(context.Context, string) (gcpgraph.Result, error) {
-				return gcpgraph.Result{}, fmt.Errorf("%w: %s: unreachable", collect.ErrPartial, name)
+				return gcpgraph.Result{Resources: page}, err
 			},
 		}
 	}
-	got, err := walk.Collector{Enumerations: fixedEnumerations(partial("a"), partial("b"))}.
-		Walk(t.Context(), "gcp-instance", walk.Params{Project: "proj-a"}, framework.ForeignContext{})
-	if err != nil {
-		t.Fatalf("a wholly partial project failed the collect: %v", err)
-	}
-	if got.Complete.IsComplete() {
-		t.Fatal("a project the provider answered only in part was reported as a complete walk")
-	}
-}
-
-// A refusal that still returned a partial page keeps the page. An aggregated
-// enumeration commonly refuses one scope out of dozens.
-func TestARefusedEnumerationKeepsWhatItAlreadyRead(t *testing.T) {
-	partial := collect.Subcollector{
-		Name: "disks",
-		Run: func(context.Context, string) (gcpgraph.Result, error) {
-			return gcpgraph.Result{Resources: []gcpgraph.Resource{
-					{ID: "id-d", Name: "d", ResourceType: gcpgraph.ResourceTypeDisk},
-				}},
-				fmt.Errorf("%w: disks: one zone refused", collect.ErrDenied)
-		},
-	}
-	got, err := walk.Collector{Enumerations: fixedEnumerations(partial)}.
-		Walk(t.Context(), "gcp-instance", walk.Params{Project: "proj-a"}, framework.ForeignContext{})
-	if err != nil {
-		t.Fatalf("Walk: %v", err)
-	}
-	if len(got.Nodes) != 1 {
-		t.Errorf("the partially refused enumeration's page was discarded: got %d nodes",
-			len(got.Nodes))
-	}
-	if got.Complete.IsComplete() {
-		t.Error("a partial refusal asserted a complete walk")
-	}
-}
-
-// Every enumeration being REFUSED is not the same as every one FAILING. The
-// collect succeeded and the answer is "you may read nothing here", which is a
-// real and reportable state rather than a broken run.
-func TestEveryEnumerationRefusedIsAnIncompleteWalkNotAnError(t *testing.T) {
 	refused := func(name string) collect.Subcollector {
-		return collect.Subcollector{
-			Name: name,
-			Run: func(context.Context, string) (gcpgraph.Result, error) {
-				return gcpgraph.Result{}, fmt.Errorf("%w: %s: forbidden", collect.ErrDenied, name)
-			},
-		}
+		return outcomeSub(name, nil, fmt.Errorf("%w: %s: forbidden", collect.ErrDenied, name))
 	}
-	got, err := walk.Collector{Enumerations: fixedEnumerations(refused("a"), refused("b"))}.
-		Walk(t.Context(), "gcp-instance", walk.Params{Project: "proj-a"}, framework.ForeignContext{})
-	if err != nil {
-		t.Fatalf("a fully refused project failed the collect: %v", err)
+	partial := func(name string) collect.Subcollector {
+		return outcomeSub(name, nil, fmt.Errorf("%w: %s: unreachable", collect.ErrPartial, name))
 	}
-	if got.Complete.IsComplete() {
-		t.Fatal("a project this credential may read nothing of was reported as a complete walk")
-	}
-	if len(got.Nodes) != 0 {
-		t.Errorf("Walk(fully refused project) = %d nodes from a fully refused project", len(got.Nodes))
+
+	for _, row := range []struct {
+		name string
+		subs []collect.Subcollector
+		// wantErrIn, when set, is what the walk's error must name; the walk must
+		// then fail.
+		wantErrIn    string
+		wantComplete bool
+		wantNodes    int
+		wantReasonIn []string
+	}{{
+		name:         "a_clean_walk_is_complete",
+		subs:         []collect.Subcollector{good},
+		wantComplete: true,
+		wantNodes:    1,
+	}, {
+		name:         "an_empty_project_is_complete_and_empty",
+		subs:         []collect.Subcollector{staticSub("empty", gcpgraph.Result{})},
+		wantComplete: true,
+	}, {
+		name:         "one_failure_is_incomplete_and_still_returns_what_was_read",
+		subs:         []collect.Subcollector{good, failingSub("broken", errors.New("the backend went away"))},
+		wantNodes:    1,
+		wantReasonIn: []string{"broken"},
+	}, {
+		name:      "every_failure_is_an_error_not_an_empty_success",
+		subs:      []collect.Subcollector{failingSub("one", errors.New("down")), failingSub("two", errors.New("down"))},
+		wantErrIn: "every enumeration",
+	}, {
+		name:         "a_refused_enumeration_makes_the_walk_incomplete",
+		subs:         []collect.Subcollector{good, refused("caches")},
+		wantNodes:    1,
+		wantReasonIn: []string{"caches", "refused"},
+	}, {
+		name: "a_partially_read_enumeration_makes_the_walk_incomplete",
+		subs: []collect.Subcollector{good, outcomeSub("instances",
+			[]gcpgraph.Resource{{ID: "id-b", Name: "b", ResourceType: gcpgraph.ResourceTypeDisk}},
+			fmt.Errorf("%w: instances: the provider did not read zones/europe-west1-b", collect.ErrPartial))},
+		wantNodes:    2,
+		wantReasonIn: []string{"zones/europe-west1-b", "answered only in part"},
+	}, {
+		name: "a_refused_enumeration_keeps_what_it_already_read",
+		subs: []collect.Subcollector{outcomeSub("disks",
+			[]gcpgraph.Resource{{ID: "id-d", Name: "d", ResourceType: gcpgraph.ResourceTypeDisk}},
+			fmt.Errorf("%w: disks: one zone refused", collect.ErrDenied))},
+		wantNodes: 1,
+	}, {
+		name: "every_enumeration_partially_read_is_incomplete_not_an_error",
+		subs: []collect.Subcollector{partial("a"), partial("b")},
+	}, {
+		name: "every_enumeration_refused_is_incomplete_not_an_error",
+		subs: []collect.Subcollector{refused("a"), refused("b")},
+	}} {
+		t.Run(row.name, func(t *testing.T) {
+			got, err := walk.Collector{Enumerations: fixedEnumerations(row.subs...)}.
+				Walk(t.Context(), "gcp-instance", walk.Params{Project: "proj-a"}, framework.ForeignContext{})
+			if row.wantErrIn != "" {
+				if err == nil {
+					t.Fatal("a walk that read nothing at all reported success")
+				}
+				if !strings.Contains(err.Error(), row.wantErrIn) {
+					t.Errorf("error %q does not name %q", err, row.wantErrIn)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("the walk failed rather than reporting what it read: %v", err)
+			}
+			if got.Complete.IsComplete() != row.wantComplete {
+				t.Fatalf("the walk asserted complete=%v, want %v (reason %q); a walk that did not "+
+					"see all of the project and says it did lets the server treat the rest as deleted",
+					got.Complete.IsComplete(), row.wantComplete, got.Complete.Reason())
+			}
+			if len(got.Nodes) != row.wantNodes {
+				t.Errorf("Walk = %d nodes, want %d; a page an enumeration did read was dropped or invented",
+					len(got.Nodes), row.wantNodes)
+			}
+			if row.wantComplete && len(got.Edges) != 0 {
+				t.Errorf("Walk = %d edges from enumerations that carried none", len(got.Edges))
+			}
+			for _, want := range row.wantReasonIn {
+				if !strings.Contains(got.Complete.Reason(), want) {
+					t.Errorf("the incomplete reason does not name %q: %q", want, got.Complete.Reason())
+				}
+			}
+		})
 	}
 }

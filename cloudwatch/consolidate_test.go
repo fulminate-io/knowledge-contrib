@@ -29,7 +29,10 @@ func goStackFragments(n int, base time.Time) []*LogTemplate {
 }
 
 // TestGoStackGroupOfThreeMergesAndTwoDoesNot pins the group-size boundary the
-// consolidator's own selection sets.
+// consolidator's own selection sets, and that the merged survivor carries an id
+// hashed from its pattern and an alias: the built-in path built it with no id,
+// which landed it under the empty key, made it unusable as a re-pointing target
+// and orphaned every fragment it absorbed.
 func TestGoStackGroupOfThreeMergesAndTwoDoesNot(t *testing.T) {
 	base := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 
@@ -50,15 +53,6 @@ func TestGoStackGroupOfThreeMergesAndTwoDoesNot(t *testing.T) {
 	if got.Templates[0].Count != 3 {
 		t.Errorf("the merged template's count is %d, want the sum 3", got.Templates[0].Count)
 	}
-}
-
-// TestMergedTemplateHasAnID is HALF THE DIVERGENCE from the built-in path,
-// whose merged template is built with no id — which lands it under the empty
-// key, makes it unusable as a re-pointing target, and orphans every fragment it
-// absorbed.
-func TestMergedTemplateHasAnID(t *testing.T) {
-	base := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	got := (&goStackConsolidator{}).Consolidate(goStackFragments(3, base))
 	merged := got.Templates[0]
 	if merged.ID == "" {
 		t.Fatal("the merged template has no id")

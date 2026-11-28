@@ -74,118 +74,54 @@ func TestDNSRecordTargetsResolvesEveryResourceHoldingTheAddress(t *testing.T) {
 	}
 }
 
-// The cell that closes the RECORD-TYPE axis: a hostname-valued record has no
-// address to resolve and yields nothing.
-func TestDNSRecordTargetsIgnoresAHostnameValuedRecord(t *testing.T) {
-	got, err := resolve.DNSRecordTargets(gcpgraph.Result{Resources: []gcpgraph.Resource{
-		instanceResource(t, vmWeb, "web", gcpcontent.Instance{
-			NetworkInterfaces: []gcpcontent.NetworkInterface{{ExternalIP: "34.1.2.3"}},
-		}),
-		recordSet(t, "CNAME", []string{"other.example.com."}),
-	}})
-	if err != nil {
-		t.Fatalf("DNSRecordTargets: %v", err)
-	}
-	if len(got.Relations) != 0 {
-		t.Errorf("a CNAME produced %d edges, want 0: %v", len(got.Relations), edgeKeys(got.Relations))
-	}
-}
-
-// The record-type filter needs a case where the filter is the ONLY thing
-// stopping an edge. A hostname-valued record has nothing in the index to match,
-// so removing the filter changes nothing and the CNAME case above proves the
-// filter is present rather than that it decides anything. A TXT record whose
-// data happens to BE an address a resource holds is the cell that separates
-// them: the index would answer, and only the type filter declines.
-func TestDNSRecordTargetsIgnoresANonAddressRecordWhoseDataIsAnAddress(t *testing.T) {
-	got, err := resolve.DNSRecordTargets(gcpgraph.Result{Resources: []gcpgraph.Resource{
-		instanceResource(t, vmWeb, "web", gcpcontent.Instance{
-			NetworkInterfaces: []gcpcontent.NetworkInterface{{ExternalIP: "34.1.2.3"}},
-		}),
-		recordSet(t, "TXT", []string{"34.1.2.3"}),
-	}})
-	if err != nil {
-		t.Fatalf("DNSRecordTargets: %v", err)
-	}
-	if len(got.Relations) != 0 {
-		t.Errorf("a TXT record whose data is an address produced %d edges, want 0: %v",
-			len(got.Relations), edgeKeys(got.Relations))
-	}
-	// The same-run known positive: the identical data on an A record DOES
-	// resolve, so the zero above is the type filter deciding and not an index
-	// that could never have answered.
-	control, err := resolve.DNSRecordTargets(gcpgraph.Result{Resources: []gcpgraph.Resource{
-		instanceResource(t, vmWeb, "web", gcpcontent.Instance{
-			NetworkInterfaces: []gcpcontent.NetworkInterface{{ExternalIP: "34.1.2.3"}},
-		}),
-		recordSet(t, "A", []string{"34.1.2.3"}),
-	}})
-	if err != nil {
-		t.Fatalf("DNSRecordTargets(control): %v", err)
-	}
-	if !hasEdge(control.Relations, recordID, vmWeb, gcpgraph.EdgeRoutesTo) {
-		t.Fatal("the control did not resolve; the zero above proves nothing")
-	}
-}
-
-func TestDNSRecordTargetsHandlesAAAAAndTrailingDots(t *testing.T) {
-	got, err := resolve.DNSRecordTargets(gcpgraph.Result{Resources: []gcpgraph.Resource{
-		instanceResource(t, vmWeb, "web", gcpcontent.Instance{
-			NetworkInterfaces: []gcpcontent.NetworkInterface{{ExternalIP: "2001:db8::1"}},
-		}),
-		recordSet(t, "AAAA", []string{"2001:db8::1."}),
-	}})
-	if err != nil {
-		t.Fatalf("DNSRecordTargets: %v", err)
-	}
-	if !hasEdge(got.Relations, recordID, vmWeb, gcpgraph.EdgeRoutesTo) {
-		t.Errorf("an AAAA record with a trailing dot did not resolve: %v", edgeKeys(got.Relations))
-	}
-}
-
-// A value that is not an address is not indexed, so a record whose rdata is
-// garbage matches nothing rather than matching a resource by string equality.
-func TestDNSRecordTargetsIgnoresANonAddressValue(t *testing.T) {
-	got, err := resolve.DNSRecordTargets(gcpgraph.Result{Resources: []gcpgraph.Resource{
-		instanceResource(t, vmWeb, "web", gcpcontent.Instance{
-			NetworkInterfaces: []gcpcontent.NetworkInterface{{ExternalIP: "not-an-address"}},
-		}),
-		recordSet(t, "A", []string{"not-an-address"}),
-	}})
-	if err != nil {
-		t.Fatalf("DNSRecordTargets: %v", err)
-	}
-	if len(got.Relations) != 0 {
-		t.Errorf("a non-address value resolved to %d edges, want 0: %v",
-			len(got.Relations), edgeKeys(got.Relations))
-	}
-}
-
-// The INTERNAL address of an instance is not in the index: the built-in address
-// index carries external addresses only, and a private address is not what a
-// public record resolves to.
-func TestDNSRecordTargetsDoesNotIndexInternalAddresses(t *testing.T) {
-	got, err := resolve.DNSRecordTargets(gcpgraph.Result{Resources: []gcpgraph.Resource{
-		instanceResource(t, vmWeb, "web", gcpcontent.Instance{
-			NetworkInterfaces: []gcpcontent.NetworkInterface{{NetworkIP: "10.0.0.5"}},
-		}),
-		recordSet(t, "A", []string{"10.0.0.5"}),
-	}})
-	if err != nil {
-		t.Fatalf("DNSRecordTargets: %v", err)
-	}
-	if len(got.Relations) != 0 {
-		t.Errorf("an internal address resolved to %d edges, want 0: %v",
-			len(got.Relations), edgeKeys(got.Relations))
-	}
-}
-
-func TestDNSRecordTargetsFailsLoudlyOnCorruptContent(t *testing.T) {
-	_, err := resolve.DNSRecordTargets(gcpgraph.Result{Resources: []gcpgraph.Resource{{
-		ID: recordID, Name: "a.example.com.", ResourceType: gcpgraph.ResourceTypeDNSRecordSet,
-		Content: []byte("{not json"),
-	}}})
-	if err == nil {
-		t.Fatal("a record set with undecodable content was skipped silently")
+// TestDNSRecordTargetsOneRecordAgainstOneInstance pairs one instance interface
+// with one record and requires either the ROUTES_TO edge from the record to the
+// instance or no edge at all. The TXT row is the one the record-type filter
+// alone decides: its data is the instance's external address, and the A row
+// with the same data is its known positive. The CNAME row has nothing in the
+// address index to match, the not-an-address row is declined by the parse
+// guard, and the internal-address row by the external-only index.
+func TestDNSRecordTargetsOneRecordAgainstOneInstance(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		nic      gcpcontent.NetworkInterface
+		recType  string
+		rrdatas  []string
+		wantEdge bool
+	}{
+		{name: "hostname-valued CNAME", nic: gcpcontent.NetworkInterface{ExternalIP: "34.1.2.3"},
+			recType: "CNAME", rrdatas: []string{"other.example.com."}},
+		{name: "TXT whose data is the address", nic: gcpcontent.NetworkInterface{ExternalIP: "34.1.2.3"},
+			recType: "TXT", rrdatas: []string{"34.1.2.3"}},
+		{name: "A with the same data", nic: gcpcontent.NetworkInterface{ExternalIP: "34.1.2.3"},
+			recType: "A", rrdatas: []string{"34.1.2.3"}, wantEdge: true},
+		{name: "AAAA with a trailing dot", nic: gcpcontent.NetworkInterface{ExternalIP: "2001:db8::1"},
+			recType: "AAAA", rrdatas: []string{"2001:db8::1."}, wantEdge: true},
+		{name: "not an address", nic: gcpcontent.NetworkInterface{ExternalIP: "not-an-address"},
+			recType: "A", rrdatas: []string{"not-an-address"}},
+		{name: "internal address", nic: gcpcontent.NetworkInterface{NetworkIP: "10.0.0.5"},
+			recType: "A", rrdatas: []string{"10.0.0.5"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resolve.DNSRecordTargets(gcpgraph.Result{Resources: []gcpgraph.Resource{
+				instanceResource(t, vmWeb, "web", gcpcontent.Instance{
+					NetworkInterfaces: []gcpcontent.NetworkInterface{tc.nic},
+				}),
+				recordSet(t, tc.recType, tc.rrdatas),
+			}})
+			if err != nil {
+				t.Fatalf("DNSRecordTargets: %v", err)
+			}
+			if tc.wantEdge {
+				if !hasEdge(got.Relations, recordID, vmWeb, gcpgraph.EdgeRoutesTo) {
+					t.Errorf("a %s record did not resolve to the instance: %v", tc.name, edgeKeys(got.Relations))
+				}
+				return
+			}
+			if len(got.Relations) != 0 {
+				t.Errorf("a %s record produced %d edges, want 0: %v",
+					tc.name, len(got.Relations), edgeKeys(got.Relations))
+			}
+		})
 	}
 }

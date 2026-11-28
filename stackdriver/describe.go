@@ -8,7 +8,7 @@ import "github.com/fulminate-io/knowledge-contrib/framework"
 // contract's required describe tool.
 //
 // ITS BEHAVIOR USED TO LIVE IN THE README ALONE, where nothing could compare it
-// to anything. The three booleans below are that block, moved to where the
+// to anything. The two booleans below are that block, moved to where the
 // collector is and served to the client that writes the entry.
 
 // Describe declares this collector: its suggested behavior, its vocabulary and
@@ -16,9 +16,8 @@ import "github.com/fulminate-io/knowledge-contrib/framework"
 func (c *Collector) Describe() framework.Declaration {
 	return framework.Declaration{
 		Behavior: framework.BehaviorDeclaration{
-			Summarizable: new(true),
-			Embeddable:   new(true),
-			Syncable:     new(true),
+			Embeddable: new(true),
+			Syncable:   new(true),
 		},
 		NodeTypes: []string{
 			nodeTypeLogTemplate, nodeTypeLogStream, nodeTypeLogChunk, nodeTypeLogLabel, nodeTypeProxy,

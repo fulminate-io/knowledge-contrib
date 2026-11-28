@@ -22,8 +22,8 @@ import (
 // json.Marshaler of its own — and the failure mode of that change is neither a
 // compile error nor a red test. It is a node emitted with an EMPTY content, in
 // production, silently: indistinguishable downstream from a resource the
-// provider said nothing about, sent to a summarizer as nothing and indexed as
-// nothing, on a collect that reported success.
+// provider said nothing about, embedded as nothing and indexed as nothing, on a
+// collect that reported success.
 //
 // SO A RESOURCE WHOSE DETAIL CANNOT BE RENDERED IS REFUSED RATHER THAN
 // FLATTENED. The failure is recorded against the enumeration's own scope, which

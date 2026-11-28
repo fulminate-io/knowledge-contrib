@@ -3,7 +3,6 @@
 package resolve_test
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/fulminate-io/knowledge-contrib/gcp/internal/gcpcontent"
@@ -131,57 +130,6 @@ func TestFirewallIngressSourceRangesYieldsCIDREdgeOnly(t *testing.T) {
 	}
 }
 
-// Cell (ii): the tag index.
-func TestFirewallIngressSourceTagsYieldsInstanceToInstance(t *testing.T) {
-	got, err := resolve.Firewall(gcpgraph.Result{Resources: []gcpgraph.Resource{
-		webInstance(t), bastionInstance(t),
-		firewallResource(t, "allow-bastion", gcpcontent.Firewall{
-			Name: "allow-bastion", Network: vpc, Direction: "INGRESS",
-			TargetTags: []string{"web"}, SourceTags: []string{"bastion"},
-			Allowed: allowTCP443(),
-		}),
-	}})
-	if err != nil {
-		t.Fatalf("Firewall: %v", err)
-	}
-	if !hasEdge(got.Relations, vmWeb, vmBast, gcpgraph.EdgeAllowsIngressFrom) {
-		t.Fatalf("no instance-to-instance ALLOWS_INGRESS_FROM through the tag index: %v",
-			edgeKeys(got.Relations))
-	}
-	if len(got.Relations) != 1 {
-		t.Errorf("Firewall(tag-matched rule) = %d edges, want 1: %v", len(got.Relations), edgeKeys(got.Relations))
-	}
-	for _, r := range got.Relations {
-		if r.Type == gcpgraph.EdgeAllowsEgressTo {
-			t.Error("an INGRESS rule produced an ALLOWS_EGRESS_TO edge")
-		}
-	}
-}
-
-// Cell (iii): the service-account index. A separate case from (ii) because it is
-// a separate index, and a mutation that empties one must red only one.
-func TestFirewallIngressSourceServiceAccountsYieldsInstanceToInstance(t *testing.T) {
-	got, err := resolve.Firewall(gcpgraph.Result{Resources: []gcpgraph.Resource{
-		webInstance(t), bastionInstance(t),
-		firewallResource(t, "allow-bastion-sa", gcpcontent.Firewall{
-			Name: "allow-bastion-sa", Network: vpc, Direction: "INGRESS",
-			TargetServiceAccounts: []string{"web@proj-a.iam.gserviceaccount.com"},
-			SourceServiceAccounts: []string{"bastion@proj-a.iam.gserviceaccount.com"},
-			Allowed:               allowTCP443(),
-		}),
-	}})
-	if err != nil {
-		t.Fatalf("Firewall: %v", err)
-	}
-	if !hasEdge(got.Relations, vmWeb, vmBast, gcpgraph.EdgeAllowsIngressFrom) {
-		t.Fatalf("no instance-to-instance ALLOWS_INGRESS_FROM through the account index: %v",
-			edgeKeys(got.Relations))
-	}
-	if len(got.Relations) != 1 {
-		t.Errorf("Firewall(account-matched rule) = %d edges, want 1: %v", len(got.Relations), edgeKeys(got.Relations))
-	}
-}
-
 // Cell (iv): the ONLY cell that observes ALLOWS_EGRESS_TO at all.
 func TestFirewallEgressDestinationRangesYieldsEgressEdgeOnly(t *testing.T) {
 	got, err := resolve.Firewall(gcpgraph.Result{Resources: []gcpgraph.Resource{
@@ -207,112 +155,84 @@ func TestFirewallEgressDestinationRangesYieldsEgressEdgeOnly(t *testing.T) {
 	}
 }
 
-// Cell (v): the closing negative. An EGRESS rule naming source tags or accounts
-// yields NO instance-to-instance edge, because the egress arm never consults the
-// source index at all. Stated as its own case so its absence reads as parity
-// rather than as something this module forgot.
-func TestFirewallEgressWithSourceTagsYieldsNoInstanceToInstanceEdge(t *testing.T) {
-	got, err := resolve.Firewall(gcpgraph.Result{Resources: []gcpgraph.Resource{
-		webInstance(t), bastionInstance(t),
-		firewallResource(t, "egress-with-sources", gcpcontent.Firewall{
-			Name: "egress-with-sources", Network: vpc, Direction: "EGRESS",
-			TargetTags: []string{"web"},
-			SourceTags: []string{"bastion"},
-			// No destinationRanges: the egress arm has nothing else to emit.
-			Allowed: allowTCP443(),
-		}),
-	}})
-	if err != nil {
-		t.Fatalf("Firewall: %v", err)
-	}
-	if len(got.Relations) != 0 {
-		t.Errorf("an EGRESS rule carrying source tags produced %d edges, want 0: %v",
-			len(got.Relations), edgeKeys(got.Relations))
-	}
-}
-
-func TestFirewallSkipsDisabledAndDenyOnlyRules(t *testing.T) {
+// TestFirewallRuleYieldsExactlyItsEdges runs one rule per row against the web
+// instance (and the bastion where the row needs a second instance) and requires
+// exactly the listed edges: cells (ii) and (iii) resolve through the tag and the
+// service-account index, cell (v) is an EGRESS rule with source tags and no
+// destination ranges, and the rest are rules that must yield nothing, including
+// one whose target and source both match one instance.
+func TestFirewallRuleYieldsExactlyItsEdges(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		fw   gcpcontent.Firewall
+		name    string
+		bastion bool
+		rule    gcpcontent.Firewall
+		want    []edgeKey
 	}{
-		{name: "disabled", fw: gcpcontent.Firewall{
-			Name: "off", Network: vpc, Direction: "INGRESS", Disabled: true,
-			SourceRanges: []string{"0.0.0.0/0"}, Allowed: allowTCP443(),
-		}},
-		{name: "deny only", fw: gcpcontent.Firewall{
-			Name: "deny", Network: vpc, Direction: "INGRESS",
-			SourceRanges: []string{"0.0.0.0/0"},
-			Denied:       []gcpcontent.FirewallRule{{Protocol: "tcp"}},
-		}},
+		{
+			name: "ingress source tags", bastion: true,
+			rule: gcpcontent.Firewall{
+				Name: "allow-bastion", Network: vpc, Direction: "INGRESS",
+				TargetTags: []string{"web"}, SourceTags: []string{"bastion"},
+				Allowed: allowTCP443(),
+			},
+			want: []edgeKey{{vmWeb, vmBast, gcpgraph.EdgeAllowsIngressFrom}},
+		},
+		{
+			name: "ingress source service accounts", bastion: true,
+			rule: gcpcontent.Firewall{
+				Name: "allow-bastion-sa", Network: vpc, Direction: "INGRESS",
+				TargetServiceAccounts: []string{"web@proj-a.iam.gserviceaccount.com"},
+				SourceServiceAccounts: []string{"bastion@proj-a.iam.gserviceaccount.com"},
+				Allowed:               allowTCP443(),
+			},
+			want: []edgeKey{{vmWeb, vmBast, gcpgraph.EdgeAllowsIngressFrom}},
+		},
+		{
+			name: "egress with source tags", bastion: true,
+			rule: gcpcontent.Firewall{
+				Name: "egress-with-sources", Network: vpc, Direction: "EGRESS",
+				TargetTags: []string{"web"},
+				SourceTags: []string{"bastion"},
+				Allowed:    allowTCP443(),
+			},
+		},
+		{
+			name: "disabled",
+			rule: gcpcontent.Firewall{
+				Name: "off", Network: vpc, Direction: "INGRESS", Disabled: true,
+				SourceRanges: []string{"0.0.0.0/0"}, Allowed: allowTCP443(),
+			},
+		},
+		{
+			name: "deny only",
+			rule: gcpcontent.Firewall{
+				Name: "deny", Network: vpc, Direction: "INGRESS",
+				SourceRanges: []string{"0.0.0.0/0"},
+				Denied:       []gcpcontent.FirewallRule{{Protocol: "tcp"}},
+			},
+		},
+		{
+			name: "target and source match one instance",
+			rule: gcpcontent.Firewall{
+				Name: "self", Network: vpc, Direction: "INGRESS",
+				TargetTags: []string{"web"}, SourceTags: []string{"web"},
+				Allowed: allowTCP443(),
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := resolve.Firewall(gcpgraph.Result{Resources: []gcpgraph.Resource{
-				webInstance(t), firewallResource(t, tc.fw.Name, tc.fw),
-			}})
+			resources := []gcpgraph.Resource{webInstance(t)}
+			if tc.bastion {
+				resources = append(resources, bastionInstance(t))
+			}
+			resources = append(resources, firewallResource(t, tc.rule.Name, tc.rule))
+			got, err := resolve.Firewall(gcpgraph.Result{Resources: resources})
 			if err != nil {
 				t.Fatalf("Firewall: %v", err)
 			}
-			if len(got.Relations) != 0 {
-				t.Errorf("a %s rule produced %d edges, want 0", tc.name, len(got.Relations))
+			if !sameEdges(got.Relations, tc.want) {
+				t.Errorf("Firewall(%s rule) = %v, want exactly %v", tc.name, edgeKeys(got.Relations), tc.want)
 			}
 		})
-	}
-}
-
-// TestFirewallNeverEmitsASelfEdge pins the guard that keeps an instance matching
-// both the target and the source set from pointing at itself.
-func TestFirewallNeverEmitsASelfEdge(t *testing.T) {
-	got, err := resolve.Firewall(gcpgraph.Result{Resources: []gcpgraph.Resource{
-		webInstance(t),
-		firewallResource(t, "self", gcpcontent.Firewall{
-			Name: "self", Network: vpc, Direction: "INGRESS",
-			TargetTags: []string{"web"}, SourceTags: []string{"web"},
-			Allowed: allowTCP443(),
-		}),
-	}})
-	if err != nil {
-		t.Fatalf("Firewall: %v", err)
-	}
-	for _, r := range got.Relations {
-		if r.From == r.To {
-			t.Errorf("a rule whose target and source both match one instance emitted a self edge: %+v", r)
-		}
-	}
-	if len(got.Relations) != 0 {
-		t.Errorf("Firewall(self-matching rule) = %d edges, want 0: %v", len(got.Relations), edgeKeys(got.Relations))
-	}
-}
-
-// TestFirewallFailsLoudlyOnCorruptContent is the fail-loud arm. The internal
-// provider hook logs a decode failure and returns nil; a collector module does
-// not inherit that posture, because a resolver that cannot read its input has
-// produced an incomplete graph and the caller must be able to say so.
-func TestFirewallFailsLoudlyOnCorruptContent(t *testing.T) {
-	_, err := resolve.Firewall(gcpgraph.Result{Resources: []gcpgraph.Resource{{
-		ID:           "https://www.googleapis.com/compute/v1/projects/proj-a/global/firewalls/broken",
-		Name:         "broken",
-		ResourceType: gcpgraph.ResourceTypeFirewall,
-		Content:      []byte("{not json"),
-	}}})
-	if err == nil {
-		t.Fatal("a firewall rule with undecodable content was skipped silently")
-	}
-	if !strings.Contains(err.Error(), "broken") {
-		t.Errorf("error %q does not name the rule it could not read", err)
-	}
-}
-
-// TestFirewallOnAnEmptyWalkIsEmpty is the same-run control for every zero above:
-// with no firewalls at all the resolver returns nothing and no error, so a zero
-// in the cases above is a measured zero rather than a resolver that never ran.
-func TestFirewallOnAnEmptyWalkIsEmpty(t *testing.T) {
-	got, err := resolve.Firewall(gcpgraph.Result{})
-	if err != nil {
-		t.Fatalf("Firewall(empty): %v", err)
-	}
-	if len(got.Relations) != 0 || len(got.Resources) != 0 {
-		t.Errorf("an empty walk derived %d relations and %d resources",
-			len(got.Relations), len(got.Resources))
 	}
 }

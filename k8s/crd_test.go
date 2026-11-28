@@ -206,64 +206,73 @@ func TestCRD_ClusterScopedEdgeTargets(t *testing.T) {
 		"prod/Certificate/tls2", "prod/Issuer/internal", edgeIssuedBy))
 }
 
-// TestCRD_InstanceKindComesFromTheInstance is R5-e. The definition's name is a
-// plural resource name qualified by its group; the instances carry the Kind.
+// TestCRD_InstanceKindComesFromTheInstance walks one custom resource per row
+// and requires the instance's node under the instance's own Kind, carrying the
+// definition's group, beside the definition's own node under its declared
+// kind. In the second row the instance's Kind differs from the definition's
+// declared kind, so only reading the instance gives the right id; a cluster
+// mid-migration, or one whose definition was edited after instances existed,
+// serves such objects. In the third the instance carries no Kind and falls back
+// to the definition's, so it still becomes a node. The first row lists its
+// instance from the fake's tracker; the other two from a reactor, because the
+// dynamic fake files an object under the resource its own kind names.
 func TestCRD_InstanceKindComesFromTheInstance(t *testing.T) {
-	crd := crdFor("cert-manager.io", "v1", "certificates", "Certificate", true)
-	gvr := schema.GroupVersionResource{Group: "cert-manager.io", Version: "v1", Resource: "certificates"}
-	listKinds := emptyDynamic()
-	listKinds[gvr] = "CertificateList"
-	instance := customResource("cert-manager.io/v1", "Certificate", "prod", "tls", nil)
+	for _, tc := range []struct {
+		name             string
+		walk             func(t *testing.T) []framework.Node
+		wantID, wantKind string
+		notID            string
+		group            string
+		defID, defKind   string
+	}{
+		{
+			name: "instance and definition name one kind",
+			walk: func(t *testing.T) []framework.Node {
+				crd := crdFor("cert-manager.io", "v1", "certificates", "Certificate", true)
+				gvr := schema.GroupVersionResource{Group: "cert-manager.io", Version: "v1", Resource: "certificates"}
+				listKinds := emptyDynamic()
+				listKinds[gvr] = "CertificateList"
+				instance := customResource("cert-manager.io/v1", "Certificate", "prod", "tls", nil)
+				nodes, _, _ := runWalk(t, newFakeBundle(t, nil, []runtime.Object{crd}, listKinds, instance))
+				return nodes
+			},
+			wantID: "prod/Certificate/tls", wantKind: "Certificate", group: "cert-manager.io",
+			defID: "CustomResourceDefinition/certificates.cert-manager.io", defKind: "Certificate",
+		},
+		{
+			name: "instance kind differs from the declared kind",
+			walk: func(t *testing.T) []framework.Node {
+				return walkOneCustomResource(t, "DeclaredKind", "InstanceKind")
+			},
+			wantID: "prod/InstanceKind/w1", wantKind: "InstanceKind", notID: "prod/DeclaredKind/w1",
+			group: "example.com", defID: "CustomResourceDefinition/widgets.example.com", defKind: "DeclaredKind",
+		},
+		{
+			name: "instance with no kind",
+			walk: func(t *testing.T) []framework.Node {
+				return walkOneCustomResource(t, "Widget", "")
+			},
+			wantID: "prod/Widget/w1", wantKind: "Widget",
+			group: "example.com", defID: "CustomResourceDefinition/widgets.example.com", defKind: "Widget",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nodes := tc.walk(t)
 
-	nodes, _, _ := runWalk(t, newFakeBundle(t, nil, []runtime.Object{crd}, listKinds, instance))
+			got := nodeByID(t, nodes, tc.wantID)
+			assert.Equal(t, tc.wantKind, got.Metadata["resource_type"],
+				"the kind is the INSTANCE's own, falling back to the definition's only when it has none")
+			assert.Equal(t, tc.group, got.Metadata["crd_group"])
+			if tc.notID != "" {
+				for _, n := range nodes {
+					assert.NotEqual(t, tc.notID, n.ID, "no node is minted under the definition's declared kind")
+				}
+			}
 
-	got := nodeByID(t, nodes, "prod/Certificate/tls")
-	assert.Equal(t, "Certificate", got.Metadata["resource_type"],
-		"the kind is the INSTANCE's Kind, not the definition's name")
-	assert.Equal(t, "cert-manager.io", got.Metadata["crd_group"])
-
-	// And the definition itself is a node too, under its own kind.
-	def := nodeByID(t, nodes, "CustomResourceDefinition/certificates.cert-manager.io")
-	assert.Equal(t, "Certificate", def.Metadata["crd_kind"])
-}
-
-// TestCRD_InstanceKindDiffersFromTheDefinitionsDeclaredKind is T3-3.
-//
-// THE ROW ABOVE SEPARATES THE INSTANCE KIND FROM THE DEFINITION'S NAME AND NOT
-// FROM ITS DECLARED KIND, because its fixture spells both "Certificate" —
-// substituting crd.Spec.Names.Kind for the instance's own Kind left it green.
-// Here the two differ, so only reading the INSTANCE gives the right answer.
-//
-// THE CASE IS REAL RATHER THAN CONTRIVED: a definition's declared kind is what
-// the API server will serve, and a cluster mid-migration, or one whose
-// definition was edited after instances existed, serves objects whose Kind is
-// not the one the current definition declares.
-//
-// IT IS STAGED WITH A REACTOR, NOT WITH THE TRACKER. The dynamic fake derives a
-// GVR from an object's own apiVersion and kind, so an instance whose kind is
-// not the definition's plural cannot be put in the tracker under the resource
-// the walk lists. A reactor answers the list the walk actually makes.
-func TestCRD_InstanceKindDiffersFromTheDefinitionsDeclaredKind(t *testing.T) {
-	nodes := walkOneCustomResource(t, "DeclaredKind", "InstanceKind")
-
-	got := nodeByID(t, nodes, "prod/InstanceKind/w1")
-	assert.Equal(t, "InstanceKind", got.Metadata["resource_type"],
-		"the kind is the INSTANCE's own, not the definition's declared kind")
-	for _, n := range nodes {
-		assert.NotEqual(t, "prod/DeclaredKind/w1", n.ID,
-			"no node is minted under the definition's declared kind")
+			def := nodeByID(t, nodes, tc.defID)
+			assert.Equal(t, tc.defKind, def.Metadata["crd_kind"], "the definition is a node under its declared kind")
+		})
 	}
-}
-
-// TestCRD_InstanceWithNoKindFallsBackToTheDefinition covers the fallback arm,
-// which had no test at all. An object still has to become a node under some
-// kind, or it vanishes from a walk that claims to have enumerated it.
-func TestCRD_InstanceWithNoKindFallsBackToTheDefinition(t *testing.T) {
-	nodes := walkOneCustomResource(t, "Widget", "")
-
-	got := nodeByID(t, nodes, "prod/Widget/w1")
-	assert.Equal(t, "Widget", got.Metadata["resource_type"],
-		"an instance with no kind falls back to the definition's declared kind")
 }
 
 // walkOneCustomResource runs a whole walk over one custom resource definition

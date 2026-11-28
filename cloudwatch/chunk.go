@@ -159,9 +159,9 @@ func entryTimeRange(entries []LogEntry) (time.Time, time.Time) {
 // the wire as JSON, and encoding/json replaces every invalid UTF-8 byte in a Go
 // string with the replacement rune, so a compressed block arrives corrupted and
 // NO error is returned on the way out or back. Second, lifecycle: this graph is
-// summarized, embedded and text-indexed, where the built-in log graph is none
-// of those, so a compressed blob would be fed to a summarizer and an embedder
-// as garbage. Compression was a storage choice of a graph nobody indexed; the
+// embedded and text-indexed, where the built-in log graph was neither, so a
+// compressed blob would be fed to the embedder and the text index as garbage.
+// Compression was a storage choice of a graph nobody indexed; the
 // produced VOCABULARY is what parity names.
 //
 // THE PER-ENTRY TIMESTAMP IS CARRIED EXPLICITLY because it is the only

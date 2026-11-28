@@ -27,7 +27,11 @@ func goPanicEntries() []logEntry {
 	return out
 }
 
-// TestGoStackFragmentsCollapseToOneCriticalTemplate is the fold itself.
+// TestGoStackFragmentsCollapseToOneCriticalTemplate is the fold itself, and the
+// first of the three divergences from the knowledge client's own pipeline: the
+// merged template carries an id hashed from its own pattern, the same on a
+// second run, where the client's has none and lands under a store-generated id
+// that differs between collects.
 func TestGoStackFragmentsCollapseToOneCriticalTemplate(t *testing.T) {
 	raw := clusterOnly(goPanicEntries())
 	folded, _ := processEntries(goPanicEntries(), defaultDrainConfig())
@@ -42,18 +46,6 @@ func TestGoStackFragmentsCollapseToOneCriticalTemplate(t *testing.T) {
 	}
 	if merged.Severity != severityCritical {
 		t.Errorf("the merged template is %s, want %s", merged.Severity, severityCritical)
-	}
-}
-
-// TestTheMergedTemplateCarriesAComputedID is the first of the three divergences
-// from the knowledge client's own pipeline, whose merged template has no id at
-// all and therefore lands under a store-generated one that differs between
-// collects.
-func TestTheMergedTemplateCarriesAComputedID(t *testing.T) {
-	folded, _ := processEntries(goPanicEntries(), defaultDrainConfig())
-	merged := findByPattern(folded, goStackMergedPattern)
-	if merged == nil {
-		t.Fatalf("no merged template: %s", patternsOf(folded))
 	}
 	if merged.ID == "" {
 		t.Fatalf("the merged template has an empty id")

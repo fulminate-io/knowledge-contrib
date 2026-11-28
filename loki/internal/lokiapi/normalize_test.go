@@ -56,8 +56,10 @@ func TestTimestampIsParsedFromNanoseconds(t *testing.T) {
 	}
 }
 
-// TestSeverityPrecedenceIsTheReverseOfTheCheckOrder is the inversion cell.
-// The stream label is READ FIRST and WINS LAST.
+// TestSeverityPrecedenceIsTheReverseOfTheCheckOrder is the inversion cell:
+// the stream label is READ FIRST and WINS LAST. The key rows cover the two key
+// lists, each of the three stream labels and each of the three JSON keys, and
+// an empty-valued label, which is not a severity and falls through.
 func TestSeverityPrecedenceIsTheReverseOfTheCheckOrder(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -101,6 +103,13 @@ func TestSeverityPrecedenceIsTheReverseOfTheCheckOrder(t *testing.T) {
 			line:   `{"level":"debug","message":"ERROR upstream refused"}`,
 			want:   logpipe.SeverityDebug,
 		},
+		{name: "the stream label level is read", labels: map[string]string{"level": "warn"}, line: "plain line", want: logpipe.SeverityWarn},
+		{name: "the stream label severity is read", labels: map[string]string{"severity": "warn"}, line: "plain line", want: logpipe.SeverityWarn},
+		{name: "the stream label detected_level is read", labels: map[string]string{"detected_level": "warn"}, line: "plain line", want: logpipe.SeverityWarn},
+		{name: "the JSON key level is read", line: `{"level":"warn","message":"m"}`, want: logpipe.SeverityWarn},
+		{name: "the JSON key severity is read", line: `{"severity":"warn","message":"m"}`, want: logpipe.SeverityWarn},
+		{name: "the JSON key lvl is read", line: `{"lvl":"warn","message":"m"}`, want: logpipe.SeverityWarn},
+		{name: "an empty level label falls through to the seed", labels: map[string]string{"level": ""}, line: "plain line", want: logpipe.SeverityInfo},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -112,29 +121,9 @@ func TestSeverityPrecedenceIsTheReverseOfTheCheckOrder(t *testing.T) {
 	}
 }
 
-// TestSeverityIsReadFromEachOfItsLabelAndJSONKeys covers the two key lists.
-func TestSeverityIsReadFromEachOfItsLabelAndJSONKeys(t *testing.T) {
-	for _, key := range []string{"level", "severity", "detected_level"} {
-		e := NormalizeEntry(map[string]string{key: "warn"}, "0", "plain line")
-		if e.Severity != logpipe.SeverityWarn {
-			t.Fatalf("the stream label %q was not read: severity = %q", key, e.Severity)
-		}
-	}
-	for _, key := range []string{"level", "severity", "lvl"} {
-		e := NormalizeEntry(nil, "0", `{"`+key+`":"warn","message":"m"}`)
-		if e.Severity != logpipe.SeverityWarn {
-			t.Fatalf("the JSON key %q was not read: severity = %q", key, e.Severity)
-		}
-	}
-	// An empty-valued label is not a severity and must fall through.
-	e := NormalizeEntry(map[string]string{"level": ""}, "0", "plain line")
-	if e.Severity != logpipe.SeverityInfo {
-		t.Fatalf("an empty level label produced severity %q, want the seed", e.Severity)
-	}
-}
-
 // TestMessageExtractionByLineShape covers the JSON and plain-text arms and the
-// field-name list.
+// field-name list, and the order the field names are tried in: `message` before
+// every other name, then `msg`.
 func TestMessageExtractionByLineShape(t *testing.T) {
 	cases := []struct {
 		name, line, want string
@@ -147,6 +136,8 @@ func TestMessageExtractionByLineShape(t *testing.T) {
 		{name: "a JSON array is not structured and is kept whole", line: `["a","b"]`, want: `["a","b"]`},
 		{name: "malformed JSON is kept whole rather than dropped", line: `{"message": `, want: `{"message": `},
 		{name: "an empty line stays empty", line: "", want: ""},
+		{name: "message is tried before every other name", line: `{"body":"last","log":"fifth","textPayload":"fourth","event":"third","msg":"second","message":"first"}`, want: "first"},
+		{name: "msg is tried before log and body", line: `{"body":"last","log":"fifth","msg":"second"}`, want: "second"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -155,17 +146,6 @@ func TestMessageExtractionByLineShape(t *testing.T) {
 				t.Fatalf("message = %q, want %q", e.Message, tc.want)
 			}
 		})
-	}
-}
-
-// TestMessageFieldPriorityOrder pins the order the field names are tried in.
-func TestMessageFieldPriorityOrder(t *testing.T) {
-	line := `{"body":"last","log":"fifth","textPayload":"fourth","event":"third","msg":"second","message":"first"}`
-	if e := NormalizeEntry(nil, "0", line); e.Message != "first" {
-		t.Fatalf("message = %q, want %q; `message` is tried before every other name", e.Message, "first")
-	}
-	if e := NormalizeEntry(nil, "0", `{"body":"last","log":"fifth","msg":"second"}`); e.Message != "second" {
-		t.Fatalf("message = %q, want %q", e.Message, "second")
 	}
 }
 

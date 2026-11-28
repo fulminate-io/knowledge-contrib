@@ -58,61 +58,61 @@ func TestAReviewerThatCannotBeDecodedFailsTheEnumeration(t *testing.T) {
 	}
 }
 
-// TestAReviewerOfAnUnmodeledKindIsSkippedWithoutFailing is the other side of the
-// split: a kind this collector does not model is not an error, and nothing is
-// invented for it.
-func TestAReviewerOfAnUnmodeledKindIsSkippedWithoutFailing(t *testing.T) {
-	repos, actions := fixtureAPI()
-	repos.environments["acme/api"] = pages[gogithub.Environment]{{{
-		ID:   new(int64(fixtureEnvironmentID)),
-		Name: new(fixtureEnvironment),
-		ProtectionRules: []*gogithub.ProtectionRule{{
-			Type: new("required_reviewers"),
-			Reviewers: []*gogithub.RequiredReviewer{
+// TestAReviewerItCannotPointAtIsSkippedWithoutFailing is the other side of the
+// split: a reviewer of a kind this collector does not model, and a user with no
+// login or a team with no slug, which name nothing, are not errors, and nothing
+// is invented for them. Each row carries the identified reviewer beside them as
+// its known positive: the walk skipped one rather than read none.
+func TestAReviewerItCannotPointAtIsSkippedWithoutFailing(t *testing.T) {
+	for _, arm := range []struct {
+		name      string
+		reviewers []*gogithub.RequiredReviewer
+		banned    []string
+		kept      string
+		keptType  string
+	}{
+		{
+			name: "unmodeled-kind",
+			reviewers: []*gogithub.RequiredReviewer{
 				{Type: new("App"), Reviewer: &gogithub.User{Login: new("bot")}},
 				{Type: new("User"), Reviewer: &gogithub.User{Login: new("ada")}},
 			},
-		}},
-	}}}
-
-	got := runOne(t, repos, actions, "github-environments")
-	ids := resourceIDs(got)
-	if _, minted := ids["github:acme/User/bot"]; minted {
-		t.Error("a reviewer of an unmodeled kind was minted as a user node")
-	}
-	// The known positive: the reviewer beside it, of a kind this collector DOES
-	// model, was still read — so this is a walk that skipped one rather than one
-	// that read none.
-	if ids["github:acme/User/ada"] != ghgraph.ResourceTypeUser {
-		t.Error("the modeled reviewer beside it was dropped too")
-	}
-}
-
-// TestAReviewerWithNoIdentityIsSkippedWithoutFailing. A user with no login and a
-// team with no slug name nothing, so there is nothing to point at.
-func TestAReviewerWithNoIdentityIsSkippedWithoutFailing(t *testing.T) {
-	repos, actions := fixtureAPI()
-	repos.environments["acme/api"] = pages[gogithub.Environment]{{{
-		ID:   new(int64(fixtureEnvironmentID)),
-		Name: new(fixtureEnvironment),
-		ProtectionRules: []*gogithub.ProtectionRule{{
-			Type: new("required_reviewers"),
-			Reviewers: []*gogithub.RequiredReviewer{
+			banned:   []string{"github:acme/User/bot"},
+			kept:     "github:acme/User/ada",
+			keptType: ghgraph.ResourceTypeUser,
+		},
+		{
+			name: "no-identity",
+			reviewers: []*gogithub.RequiredReviewer{
 				{Type: new("User"), Reviewer: &gogithub.User{}},
 				{Type: new("Team"), Reviewer: &gogithub.Team{}},
 				{Type: new("Team"), Reviewer: &gogithub.Team{Slug: new("platform")}},
 			},
-		}},
-	}}}
+			banned:   []string{"github:acme/User/", "github:acme/Team/"},
+			kept:     "github:acme/Team/platform",
+			keptType: ghgraph.ResourceTypeTeam,
+		},
+	} {
+		repos, actions := fixtureAPI()
+		repos.environments["acme/api"] = pages[gogithub.Environment]{{{
+			ID:   new(int64(fixtureEnvironmentID)),
+			Name: new(fixtureEnvironment),
+			ProtectionRules: []*gogithub.ProtectionRule{{
+				Type:      new("required_reviewers"),
+				Reviewers: arm.reviewers,
+			}},
+		}}}
 
-	got := runOne(t, repos, actions, "github-environments")
-	for _, res := range got.Resources {
-		if res.ID == "github:acme/User/" || res.ID == "github:acme/Team/" {
-			t.Errorf("a reviewer with no identity minted %q", res.ID)
+		got := runOne(t, repos, actions, "github-environments")
+		ids := resourceIDs(got)
+		for _, banned := range arm.banned {
+			if _, minted := ids[banned]; minted {
+				t.Errorf("%s: a reviewer this collector cannot point at minted %q", arm.name, banned)
+			}
 		}
-	}
-	if resourceIDs(got)["github:acme/Team/platform"] != ghgraph.ResourceTypeTeam {
-		t.Error("the identified reviewer beside them was dropped too")
+		if ids[arm.kept] != arm.keptType {
+			t.Errorf("%s: the identified reviewer %q beside it was dropped too", arm.name, arm.kept)
+		}
 	}
 }
 

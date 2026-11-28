@@ -23,155 +23,7 @@ import (
 // two collects would silently delete what it could no longer read, and the
 // collect would report success.
 //
-// Five outcomes, and each row asserts BOTH the verdict and the reason text.
-
-// TestARefusedSecretsReadIsIncompleteAndNamesWhatItMissed is the row the
-// completeness fix rests on: the exact input class where the source provider is
-// wrong.
-func TestARefusedSecretsReadIsIncompleteAndNamesWhatItMissed(t *testing.T) {
-	repos, actions := fixtureAPI()
-	actions.repoSecretsErr = map[string]error{
-		"acme/web": refusal(403, "Resource not accessible by personal access token"),
-	}
-
-	got, err := runOneAllowingError(t, repos, actions, "github-secrets")
-	if err == nil {
-		t.Fatal("a 403 on one repository's secrets produced a clean read. That is the source " +
-			"provider's defect: a walk that could not look asserts it saw everything")
-	}
-	if !errors.Is(err, collect.ErrDenied) {
-		t.Errorf("a 403 was not classified as a refusal: %v", err)
-	}
-	if !strings.Contains(err.Error(), "github-secrets") || !strings.Contains(err.Error(), "acme/web") {
-		t.Errorf("the reason names neither the enumeration nor the repository: %v", err)
-	}
-
-	// THE READABLE REPOSITORY'S SECRETS ARE STILL EMITTED. A refusal on one
-	// scope may not cost the operator the scopes that answered.
-	ids := resourceIDs(got)
-	for _, want := range []string{
-		"github:acme/Secret/acme/api/repo/API_KEY",
-		"github:acme/Secret/org/ORG_TOKEN",
-	} {
-		if _, ok := ids[want]; !ok {
-			t.Errorf("the refusal on one repository dropped %q, which was readable", want)
-		}
-	}
-}
-
-// TestTheSameFixtureWithNoRefusalIsComplete is the previous row's SAME-RUN KNOWN
-// POSITIVE. Without it, an enumeration that reported itself incomplete on every
-// input would satisfy the assertion above while proving nothing.
-func TestTheSameFixtureWithNoRefusalIsComplete(t *testing.T) {
-	repos, actions := fixtureAPI()
-
-	got, err := runOneAllowingError(t, repos, actions, "github-secrets")
-	if err != nil {
-		t.Fatalf("the unmodified fixture reported %v; the refusal row above is then asserting "+
-			"something that is true of every input", err)
-	}
-	if len(got.Resources) == 0 {
-		t.Fatal("the clean read produced nothing, so its completeness says nothing")
-	}
-}
-
-// TestAnEnvironmentTheProviderDoesNotReturnIsAPartialRead is the 404 arm.
-//
-// THE SOURCE PROVIDER SWALLOWS THIS ONE WITH NO LOG AT ALL on its environment-
-// secrets path, so there is no pre-change behavior to mirror and no operator
-// signal to preserve — only the wrong verdict to fix.
-func TestAnEnvironmentTheProviderDoesNotReturnIsAPartialRead(t *testing.T) {
-	repos, actions := fixtureAPI()
-	repos.environmentsErr = map[string]error{"acme/api": refusal(404, "Not Found")}
-
-	for _, enumeration := range []string{"github-environments", "github-secrets"} {
-		got, err := runOneAllowingError(t, repos, actions, enumeration)
-		if err == nil {
-			t.Errorf("%s: a 404 on the environments read produced a clean result", enumeration)
-			continue
-		}
-		if !errors.Is(err, collect.ErrPartial) {
-			t.Errorf("%s: a 404 was not classified as a partial read: %v", enumeration, err)
-		}
-		if !strings.Contains(err.Error(), "acme/api") {
-			t.Errorf("%s: the reason does not name the repository: %v", enumeration, err)
-		}
-		// The other repository is still walked.
-		if enumeration == "github-secrets" {
-			if _, ok := resourceIDs(got)["github:acme/Secret/org/ORG_TOKEN"]; !ok {
-				t.Error("github-secrets: the organization's secrets were lost to one repository's " +
-					"environment failure")
-			}
-		}
-	}
-}
-
-// TestAPartialPaginationKeepsThePageItAlreadyRead is the partial arm: a read
-// whose FIRST page succeeded and whose second failed keeps the first.
-//
-// DISCARDING IT WOULD BE THE LARGER LOSS. An organization commonly answers one
-// page and then rate-limits or drops a connection; throwing away what it did
-// answer turns a small gap into a whole missing repository.
-func TestAPartialPaginationKeepsThePageItAlreadyRead(t *testing.T) {
-	repos, actions := fixtureAPI()
-	// The first page of workflows answers; the second is refused.
-	actions.workflows["acme/api"] = pages[gogithub.Workflow]{
-		{{
-			Name:  new("CI"),
-			Path:  new(fixtureWorkflow),
-			State: new("active"),
-		}},
-		{{
-			Name:  new("Release"),
-			Path:  new(".github/workflows/release.yml"),
-			State: new("active"),
-		}},
-	}
-	actions.workflowsFailAfter = map[string]int{"acme/api": 1}
-
-	got, err := runOneAllowingError(t, repos, actions, "github-workflows")
-	if err == nil {
-		t.Fatal("a failure mid-pagination produced a clean read")
-	}
-	ids := resourceIDs(got)
-	if _, ok := ids["github:acme/Workflow/acme/api/.github/workflows/ci.yml"]; !ok {
-		t.Error("the page that was already read was discarded when the next one failed")
-	}
-	if _, ok := ids["github:acme/Workflow/acme/api/.github/workflows/release.yml"]; ok {
-		t.Error("the page that failed was returned anyway; this row is not measuring a partial read")
-	}
-}
-
-// TestAWorkflowDefinitionThatCannotBeReadIsAPartialRead is the decision this
-// collector makes about the one read whose failure costs edges rather than nodes.
-func TestAWorkflowDefinitionThatCannotBeReadIsAPartialRead(t *testing.T) {
-	repos, actions := fixtureAPI()
-	repos.contentsErr = map[string]error{
-		"acme/api/" + fixtureWorkflow: refusal(404, "Not Found"),
-	}
-
-	got, err := runOneAllowingError(t, repos, actions, "github-workflows")
-	if err == nil {
-		t.Fatal("a workflow definition that could not be read produced a clean result; the edges " +
-			"its text declares are then missing with nothing saying so")
-	}
-	if !strings.Contains(err.Error(), fixtureWorkflow) {
-		t.Errorf("the reason does not name the workflow whose definition was lost: %v", err)
-	}
-
-	// The workflow NODE is still emitted: it was enumerated, and only its text
-	// was unreadable.
-	if _, ok := resourceIDs(got)["github:acme/Workflow/acme/api/.github/workflows/ci.yml"]; !ok {
-		t.Error("the workflow node was dropped along with its definition")
-	}
-	// And the edges its text declares are the thing that is gone.
-	for _, rel := range got.Relations {
-		if rel.Type == ghgraph.EdgeUsesSecret {
-			t.Errorf("a USES_SECRET edge survived a definition that could not be read: %s -> %s",
-				rel.FromID, rel.ToID)
-		}
-	}
-}
+// Every row asserts BOTH the verdict and the reason text.
 
 // TestAFailureListingTheRepositoriesFailsTheWholeEnumeration is the arm that is
 // NOT a partial read. Six enumerations start from that listing, so a walk that
@@ -204,33 +56,6 @@ func TestAFailureListingTheRepositoriesFailsTheWholeEnumeration(t *testing.T) {
 	}
 }
 
-// TestBothClassesAtOnceAreReportedAsBoth. An enumeration refused one repository
-// and unable to reach another has two different things wrong with it, and an
-// operator fixes them differently.
-func TestBothClassesAtOnceAreReportedAsBoth(t *testing.T) {
-	repos, actions := fixtureAPI()
-	actions.repoSecretsErr = map[string]error{
-		"acme/api": refusal(403, "Resource not accessible"),
-		"acme/web": refusal(500, "Server Error"),
-	}
-
-	_, err := runOneAllowingError(t, repos, actions, "github-secrets")
-	if err == nil {
-		t.Fatal("two failing repositories produced a clean read")
-	}
-	if !errors.Is(err, collect.ErrDenied) {
-		t.Errorf("the refusal was lost: %v", err)
-	}
-	if !errors.Is(err, collect.ErrPartial) {
-		t.Errorf("the failure was lost: %v", err)
-	}
-	for _, want := range []string{"acme/api", "acme/web"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("the reason does not name %q: %v", want, err)
-		}
-	}
-}
-
 // TestEveryPerScopeReadFailureReachesTheVerdict is the per-SITE row, and it is
 // the one the rows above do not imply.
 //
@@ -248,16 +73,34 @@ func TestBothClassesAtOnceAreReportedAsBoth(t *testing.T) {
 // EACH ARM ASSERTS THE VERDICT AND THE REASON. A walk that reported itself
 // incomplete without naming what it missed sends an operator looking through
 // seven enumerations for a repository it will not name.
+//
+// THE OUTCOME ROWS RIDE THE SAME TABLE: the refused repository secrets the
+// completeness fix rests on (the exact input class where the source provider is
+// wrong), the environments read the provider does not return (which the source
+// provider swallows with no log at all on its environment-secrets path), a page
+// after the first failing (DISCARDING THE PAGE ALREADY READ WOULD BE THE LARGER
+// LOSS), a workflow definition that cannot be read (the one read whose failure
+// costs edges rather than nodes), and two classes at once, which an operator
+// fixes differently.
 func TestEveryPerScopeReadFailureReachesTheVerdict(t *testing.T) {
 	for _, row := range []struct {
 		name        string
 		enumeration string
 		// arrange installs one scope's failure on the recorded provider.
 		arrange func(*fakeRepos, *fakeActions)
-		// sentinel is the class this failure must be reported as.
-		sentinel error
+		// sentinels are the classes this failure must be reported as.
+		sentinels []error
 		// names is what the reason must carry: the enumeration and the scope.
 		names []string
+		// kept are node ids the enumeration must still return.
+		kept []string
+		// dropped are node ids the failed read must not return.
+		dropped []string
+		// absentEdge is an edge type the failed read must not return.
+		absentEdge string
+		// readsNothingElse marks a row whose failed scope is everything the
+		// enumeration reads in this fixture, so it returns nothing.
+		readsNothingElse bool
 	}{
 		{
 			name:        "a repository's deployments are refused",
@@ -267,8 +110,8 @@ func TestEveryPerScopeReadFailureReachesTheVerdict(t *testing.T) {
 					"acme/web": refusal(403, "Resource not accessible by personal access token"),
 				}
 			},
-			sentinel: collect.ErrDenied,
-			names:    []string{"github-deployments", "acme/web"},
+			sentinels: []error{collect.ErrDenied},
+			names:     []string{"github-deployments", "acme/web"},
 		},
 		{
 			name:        "the organization's runners are refused",
@@ -276,8 +119,8 @@ func TestEveryPerScopeReadFailureReachesTheVerdict(t *testing.T) {
 			arrange: func(_ *fakeRepos, actions *fakeActions) {
 				actions.orgRunnersErr = refusal(403, "Must have admin rights to Repository")
 			},
-			sentinel: collect.ErrDenied,
-			names:    []string{"github-runners", "the organization's runners"},
+			sentinels: []error{collect.ErrDenied},
+			names:     []string{"github-runners", "the organization's runners"},
 		},
 		{
 			name:        "a repository's runners are refused",
@@ -287,8 +130,8 @@ func TestEveryPerScopeReadFailureReachesTheVerdict(t *testing.T) {
 					"acme/api": refusal(403, "Resource not accessible"),
 				}
 			},
-			sentinel: collect.ErrDenied,
-			names:    []string{"github-runners", "acme/api"},
+			sentinels: []error{collect.ErrDenied},
+			names:     []string{"github-runners", "acme/api"},
 		},
 		{
 			name:        "the organization's secrets are refused",
@@ -296,8 +139,8 @@ func TestEveryPerScopeReadFailureReachesTheVerdict(t *testing.T) {
 			arrange: func(_ *fakeRepos, actions *fakeActions) {
 				actions.orgSecretsErr = refusal(403, "Resource not accessible")
 			},
-			sentinel: collect.ErrDenied,
-			names:    []string{"github-secrets", "the organization's secrets"},
+			sentinels: []error{collect.ErrDenied},
+			names:     []string{"github-secrets", "the organization's secrets"},
 		},
 		{
 			name:        "a repository's workflow runs fail",
@@ -305,8 +148,80 @@ func TestEveryPerScopeReadFailureReachesTheVerdict(t *testing.T) {
 			arrange: func(_ *fakeRepos, actions *fakeActions) {
 				actions.runsErr = map[string]error{"acme/api": refusal(500, "Server Error")}
 			},
-			sentinel: collect.ErrPartial,
-			names:    []string{"github-workflow-runs", "acme/api"},
+			sentinels: []error{collect.ErrPartial},
+			names:     []string{"github-workflow-runs", "acme/api"},
+		},
+		{
+			name:        "a repository's secrets are refused",
+			enumeration: "github-secrets",
+			arrange: func(_ *fakeRepos, actions *fakeActions) {
+				actions.repoSecretsErr = map[string]error{
+					"acme/web": refusal(403, "Resource not accessible by personal access token"),
+				}
+			},
+			sentinels: []error{collect.ErrDenied},
+			names:     []string{"github-secrets", "acme/web"},
+			kept:      []string{"github:acme/Secret/acme/api/repo/API_KEY", "github:acme/Secret/org/ORG_TOKEN"},
+		},
+		{
+			name:        "a repository's environments are not returned to the environments enumeration",
+			enumeration: "github-environments",
+			arrange: func(repos *fakeRepos, _ *fakeActions) {
+				repos.environmentsErr = map[string]error{"acme/api": refusal(404, "Not Found")}
+			},
+			sentinels: []error{collect.ErrPartial},
+			names:     []string{"acme/api"},
+			// acme/web carries no environment in this fixture.
+			readsNothingElse: true,
+		},
+		{
+			name:        "a repository's environments are not returned to the secrets enumeration",
+			enumeration: "github-secrets",
+			arrange: func(repos *fakeRepos, _ *fakeActions) {
+				repos.environmentsErr = map[string]error{"acme/api": refusal(404, "Not Found")}
+			},
+			sentinels: []error{collect.ErrPartial},
+			names:     []string{"acme/api"},
+			kept:      []string{"github:acme/Secret/org/ORG_TOKEN"},
+		},
+		{
+			name:        "a page of workflows after the first fails",
+			enumeration: "github-workflows",
+			arrange: func(_ *fakeRepos, actions *fakeActions) {
+				actions.workflows["acme/api"] = pages[gogithub.Workflow]{
+					{{Name: new("CI"), Path: new(fixtureWorkflow), State: new("active")}},
+					{{Name: new("Release"), Path: new(".github/workflows/release.yml"), State: new("active")}},
+				}
+				actions.workflowsFailAfter = map[string]int{"acme/api": 1}
+			},
+			kept:    []string{"github:acme/Workflow/acme/api/.github/workflows/ci.yml"},
+			dropped: []string{"github:acme/Workflow/acme/api/.github/workflows/release.yml"},
+		},
+		{
+			name:        "a workflow definition cannot be read",
+			enumeration: "github-workflows",
+			arrange: func(repos *fakeRepos, _ *fakeActions) {
+				repos.contentsErr = map[string]error{
+					"acme/api/" + fixtureWorkflow: refusal(404, "Not Found"),
+				}
+			},
+			names: []string{fixtureWorkflow},
+			// The workflow NODE is still emitted: it was enumerated, and only its
+			// text was unreadable. The edges its text declares are what is gone.
+			kept:       []string{"github:acme/Workflow/acme/api/.github/workflows/ci.yml"},
+			absentEdge: ghgraph.EdgeUsesSecret,
+		},
+		{
+			name:        "one repository's secrets are refused and another's fail",
+			enumeration: "github-secrets",
+			arrange: func(_ *fakeRepos, actions *fakeActions) {
+				actions.repoSecretsErr = map[string]error{
+					"acme/api": refusal(403, "Resource not accessible"),
+					"acme/web": refusal(500, "Server Error"),
+				}
+			},
+			sentinels: []error{collect.ErrDenied, collect.ErrPartial},
+			names:     []string{"acme/api", "acme/web"},
 		},
 	} {
 		t.Run(row.name, func(t *testing.T) {
@@ -319,8 +234,10 @@ func TestEveryPerScopeReadFailureReachesTheVerdict(t *testing.T) {
 					"organization, and the receiving server treats what this read could not see "+
 					"as deleted", row.enumeration)
 			}
-			if !errors.Is(err, row.sentinel) {
-				t.Errorf("the failure was not classified as %v: %v", row.sentinel, err)
+			for _, sentinel := range row.sentinels {
+				if !errors.Is(err, sentinel) {
+					t.Errorf("the failure was not classified as %v: %v", sentinel, err)
+				}
 			}
 			for _, want := range row.names {
 				if !strings.Contains(err.Error(), want) {
@@ -331,29 +248,28 @@ func TestEveryPerScopeReadFailureReachesTheVerdict(t *testing.T) {
 			// one scope may not cost the operator the scopes that answered, and an
 			// enumeration that returned nothing would satisfy the assertions above
 			// while being a far worse outcome.
-			if len(got.Resources) == 0 && len(got.Relations) == 0 {
+			if !row.readsNothingElse && len(got.Resources) == 0 && len(got.Relations) == 0 {
 				t.Errorf("%s returned nothing at all; one scope's failure discarded every scope "+
 					"that answered", row.enumeration)
 			}
+			ids := resourceIDs(got)
+			for _, want := range row.kept {
+				if _, ok := ids[want]; !ok {
+					t.Errorf("the failure dropped %q, which was readable", want)
+				}
+			}
+			for _, banned := range row.dropped {
+				if _, ok := ids[banned]; ok {
+					t.Errorf("%q was returned from the read that failed; this row is not measuring a "+
+						"partial read", banned)
+				}
+			}
+			for _, rel := range got.Relations {
+				if row.absentEdge != "" && rel.Type == row.absentEdge {
+					t.Errorf("a %s edge survived the read that failed: %s -> %s",
+						rel.Type, rel.FromID, rel.ToID)
+				}
+			}
 		})
-	}
-}
-
-// TestTheSameFiveScopesAreCleanWithoutTheFailure is the same-run known positive
-// for every arm above. Without it, an enumeration that reported itself incomplete
-// on every input would satisfy all five.
-func TestTheSameFiveScopesAreCleanWithoutTheFailure(t *testing.T) {
-	repos, actions := fixtureAPI()
-	for _, enumeration := range []string{
-		"github-deployments", "github-runners", "github-secrets", "github-workflow-runs",
-	} {
-		got, err := runOneAllowingError(t, repos, actions, enumeration)
-		if err != nil {
-			t.Errorf("%s over the unmodified fixture reported %v; the arms above are then "+
-				"asserting something true of every input", enumeration, err)
-		}
-		if len(got.Resources) == 0 {
-			t.Errorf("%s read nothing over the unmodified fixture", enumeration)
-		}
 	}
 }

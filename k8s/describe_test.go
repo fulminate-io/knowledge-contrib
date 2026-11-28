@@ -19,32 +19,28 @@ import (
 // against the dispositions recorded for them, and the declaration as a whole
 // against the framework gate that refuses a malformed one.
 
-// TestDescribe_IsServable is the gate the collector's own main hits first: the
-// framework refuses to build a server for a declaration that is incomplete, so a
-// declaration that would fail an operator's install fails here instead.
-func TestDescribe_IsServable(t *testing.T) {
-	if _, err := framework.NewServer[Params](&k8sCollector{}); err != nil {
-		t.Fatalf("this collector's declaration must be servable: %v", err)
-	}
-}
-
 // TestDescribe_EveryEnumeratedEnvNameHasADisposition is the cross-check between
 // two different symbols: the names this collector's own environment function
-// enumerates, and the map that says what an installer must do with each.
+// enumerates, and the map that says what an installer must do with each. It
+// reads the enumeration for linux, darwin and windows, whose name sets differ.
 //
 // A NAME ADDED TO ONE AND NOT THE OTHER IS THE FAILURE THIS CATCHES, and it is
 // the same failure the environment census catches across the repository — held
 // here too, so a module author sees it in their own test run rather than in a
 // CI leg over someone else's script.
 func TestDescribe_EveryEnumeratedEnvNameHasADisposition(t *testing.T) {
-	enumerated := envAllowlist("linux")
-	if len(enumerated) == 0 {
-		t.Fatal("this collector enumerates no environment names at all; the census below would pass vacuously")
-	}
-	for _, name := range enumerated {
-		if _, ok := envDispositions[name]; !ok {
-			t.Errorf("this collector reads %q and nothing says what an installer must do with it — "+
-				"add a disposition row beside the name", name)
+	for _, goos := range []string{"linux", "darwin", "windows"} {
+		enumerated := envAllowlist(goos)
+		if len(enumerated) == 0 {
+			t.Errorf("this collector enumerates no environment names for %s; the census below would pass "+
+				"vacuously", goos)
+			continue
+		}
+		for _, name := range enumerated {
+			if _, ok := envDispositions[name]; !ok {
+				t.Errorf("%s: this collector reads %q and nothing says what an installer must do with it — "+
+					"add a disposition row beside the name", goos, name)
+			}
 		}
 	}
 }

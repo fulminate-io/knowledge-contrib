@@ -21,12 +21,10 @@ import (
 func (c *Collector) Describe() framework.Declaration {
 	return framework.Declaration{
 		Behavior: framework.BehaviorDeclaration{
-			Summarizable:    new(true),
-			Embeddable:      new(true),
-			Syncable:        new(true),
-			Bm25Fields:      GraphBM25Fields,
-			EmbedFields:     GraphEmbedFields,
-			SummarizeFields: GraphSummarizeFields,
+			Embeddable:  new(true),
+			Syncable:    new(true),
+			Bm25Fields:  GraphBM25Fields,
+			EmbedFields: GraphEmbedFields,
 		},
 		NodeTypeOverrides: map[string]framework.NodeTypeOverrideDeclaration{
 			logpipe.NodeLogChunk: {

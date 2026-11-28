@@ -7,25 +7,25 @@
   "properties": {
     "nodes": {
       "type": "array",
-      "description": "The nodes this collect produced. id and type are required on every node; the remaining fields of the node vocabulary are optional and documented in docs/guides/tools/custom_collector.md.",
+      "description": "The nodes this collect produced. id and type are required on every node, and id is a non-empty stable identifier of the node within the graph: the host refuses an empty id or one that is only whitespace. The remaining fields of the node vocabulary are optional and documented in docs/guides/tools/custom_collector.md.",
       "items": {
         "type": "object",
         "required": ["id", "type"],
         "properties": {
-          "id": { "type": "string" },
+          "id": { "type": "string", "minLength": 1 },
           "type": { "type": "string" }
         }
       }
     },
     "edges": {
       "type": "array",
-      "description": "The edges this collect produced. Endpoints are referenced by node id. An edge naming NEITHER source_graph nor target_graph is an edge of this collect's own graph. An edge naming ONE of them has that endpoint in another graph and is resolved into the linkage graph instead; it is never written into this collect's own graph. An edge naming BOTH fails the collect: one resolution reaches one foreign family, so an edge with a foreign node at each end names a relationship this contract cannot resolve.",
+      "description": "The edges this collect produced. Endpoints are referenced by node id, and from_id and to_id are each non-empty: the host refuses an empty endpoint or one that is only whitespace. An edge naming NEITHER source_graph nor target_graph is an edge of this collect's own graph. An edge naming ONE of them has that endpoint in another graph and is resolved into the linkage graph instead; it is never written into this collect's own graph. An edge naming BOTH fails the collect: one resolution reaches one foreign family, so an edge with a foreign node at each end names a relationship this contract cannot resolve.",
       "items": {
         "type": "object",
         "required": ["from_id", "to_id", "type"],
         "properties": {
-          "from_id": { "type": "string" },
-          "to_id": { "type": "string" },
+          "from_id": { "type": "string", "minLength": 1 },
+          "to_id": { "type": "string", "minLength": 1 },
           "type": { "type": "string" },
           "source_graph": {
             "type": "string",

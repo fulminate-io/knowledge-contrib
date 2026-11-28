@@ -243,7 +243,7 @@ func fixture() ([]*wirelogs.LogTemplate, []*wirelogs.LogStream, []*wirelogs.LogC
 
 	resolutions := []wirelogs.ResolvedProxyEntry{
 		{LabelKey: "service", LabelValue: "api", Account: "acct", ResourceID: "res-api"},
-		{LabelKey: "namespace", LabelValue: "prod", Account: "acct", ResourceID: "res-api"},
+		{LabelKey: "namespace_name", LabelValue: "prod", Account: "acct", ResourceID: "res-api"},
 		{LabelKey: "service", LabelValue: "worker", Account: "acct", ResourceID: "res-worker"},
 	}
 

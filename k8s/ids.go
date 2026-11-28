@@ -50,7 +50,7 @@ func annotationsInto(meta, annotations map[string]string) {
 // marshalJSON renders an object as the node's Content.
 //
 // AN ERROR IS RETURNED, NOT SWALLOWED. A node whose content silently became the
-// empty string is a node whose body downstream summarization and embedding
+// empty string is a node whose body downstream indexing and embedding
 // would read as an empty document, and the walk would still assert a complete
 // enumeration over it. The repository's standing rule is that bad input errors
 // and nothing degrades silently.

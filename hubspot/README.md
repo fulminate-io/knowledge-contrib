@@ -97,6 +97,10 @@ carries `list_id` and `object_type_id`.
 Node ids are `hubspot:<object type>:<record id>` (a contact and a company with
 the same record id are two nodes) and `hubspot:list:<list id>`.
 
+A node carries no `summary`. Summaries are a collector's own to write, and
+there is no summarizer to opt into; this collector writes none, so a node is
+embedded and keyword-indexed from its name and its `content`.
+
 ## Register by hand
 
 ```bash

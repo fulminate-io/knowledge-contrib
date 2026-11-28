@@ -58,20 +58,12 @@ func TestProxy_ExposedBy_DedupesTwoIngressEntriesForOneLoadBalancer(t *testing.T
 		"the evidence names which lookup key matched, so a mis-linkage is auditable")
 }
 
-func TestProxy_ExposedBy_ServiceWithNoLoadBalancerEmitsNothing(t *testing.T) {
-	svc := namespacedNode("prod", "Service", "internal", map[string]string{"service_type": "ClusterIP"})
-	nodes, edges := buildProxyFamilies([]framework.Node{svc}, "")
-	assert.Zero(t, countEdges(edges, edgeExposedBy))
-	assert.Empty(t, nodes, "no edge means no proxy was minted either")
-}
-
 // === PXY-b: RUNS_IN_CLUSTER ===
 
 func TestProxy_RunsInCluster_OneEdgePerResourceAndNoSelfOrProxyEdges(t *testing.T) {
 	// A Service with a load balancer, so the EXPOSED_BY family mints a proxy
-	// into the same result. That proxy must NOT then gain a RUNS_IN_CLUSTER
-	// edge of its own: it stands for a resource in another graph, which has its
-	// own cluster relationship over there.
+	// into the same result. Exactly one RUNS_IN_CLUSTER edge per input node
+	// leaves no edge for that proxy or the cluster proxy to start.
 	nodes := []framework.Node{
 		node("Namespace/prod", "Namespace", nil),
 		namespacedNode("prod", "Pod", "api-1", nil),
@@ -89,23 +81,6 @@ func TestProxy_RunsInCluster_OneEdgePerResourceAndNoSelfOrProxyEdges(t *testing.
 	for _, n := range nodes {
 		assert.True(t, hasEdge(edges, n.ID, clusterProxyID, edgeRunsInCluster), "node %s", n.ID)
 	}
-	for _, e := range edges {
-		if e.Type != edgeRunsInCluster {
-			continue
-		}
-		assert.NotEqual(t, clusterProxyID, e.FromID, "the cluster proxy must not run in itself")
-		assert.NotContains(t, e.FromID, "proxy:", "a proxy must not gain a RUNS_IN_CLUSTER edge")
-	}
-}
-
-func TestProxy_RunsInCluster_UnresolvableContextEmitsNothing(t *testing.T) {
-	nodes := []framework.Node{namespacedNode("prod", "Pod", "api-1", nil)}
-	// A self-managed cluster, or an operator-renamed context, names no cloud
-	// resource. This arm is also what proves a fixture reached the producer at
-	// all rather than being filtered out earlier.
-	proxies, edges := buildProxyFamilies(nodes, "my-laptop-cluster")
-	assert.Zero(t, countEdges(edges, edgeRunsInCluster))
-	assert.Empty(t, proxies)
 }
 
 func TestProxy_RunsInCluster_EKSContext(t *testing.T) {
@@ -131,22 +106,6 @@ func TestProxy_BackedByVM_GCE(t *testing.T) {
 	assert.True(t, hasEdge(edges, "Node/gke-node-1", proxyID, edgeBackedByVM))
 	p := proxyNodeByID(t, proxies, proxyID)
 	assert.Equal(t, "gcp:compute:instance", p.Metadata["resource_type"])
-}
-
-func TestProxy_BackedByVM_SuppressedWhenTheAccountCannotBeDetermined(t *testing.T) {
-	// An AWS providerID carries the zone and the instance id and NO ACCOUNT.
-	// A VM always belongs to a determinable account, so emitting a DANGLING
-	// proxy here would mint a second proxy for a VM whose account a later pass
-	// can learn — and the two would never merge.
-	aws := node("Node/ip-10-0-0-1", "Node", map[string]string{
-		"provider_id": "aws:///us-east-1a/i-0123456789abcdef0",
-	})
-	// And a providerID that does not parse at all.
-	garbage := node("Node/weird", "Node", map[string]string{"provider_id": "not-a-provider-id"})
-
-	proxies, edges := buildProxyFamilies([]framework.Node{aws, garbage}, "")
-	assert.Zero(t, countEdges(edges, edgeBackedByVM))
-	assert.Empty(t, proxies)
 }
 
 // === PXY-d: ASSUMES_IDENTITY, BOTH ID-MINTING ARMS ===
@@ -205,13 +164,6 @@ func TestProxy_AssumesIdentity_GCPArm(t *testing.T) {
 	proxyNodeByID(t, proxies, proxyID)
 }
 
-func TestProxy_AssumesIdentity_NoAnnotationEmitsNothing(t *testing.T) {
-	sa := namespacedNode("prod", "ServiceAccount", "plain", nil)
-	proxies, edges := buildProxyFamilies([]framework.Node{sa}, "")
-	assert.Zero(t, countEdges(edges, edgeAssumesIdentity))
-	assert.Empty(t, proxies)
-}
-
 // === PXY-e: USES_DISK, BOTH ID-MINTING ARMS ===
 
 // The two arms again, reached through a DIFFERENT PARSE. This is a separate row
@@ -238,16 +190,6 @@ func TestProxy_UsesDisk_BothIDMintingArms(t *testing.T) {
 	assert.True(t, hasEdge(edges, "PersistentVolume/pv-ebs", danglingArm, edgeUsesDisk))
 	assert.Equal(t, "fulminate-services", proxyNodeByID(t, proxies, accountArm).Metadata["account"])
 	assert.Empty(t, proxyNodeByID(t, proxies, danglingArm).Metadata["account"])
-}
-
-func TestProxy_UsesDisk_VolumeNamingNoCloudDiskEmitsNothing(t *testing.T) {
-	local := node("PersistentVolume/pv-local", "PersistentVolume", map[string]string{
-		"volume_handle": "/mnt/disks/ssd0",
-		"volume_driver": "kubernetes.io/no-provisioner",
-	})
-	proxies, edges := buildProxyFamilies([]framework.Node{local}, "")
-	assert.Zero(t, countEdges(edges, edgeUsesDisk))
-	assert.Empty(t, proxies)
 }
 
 // === PXY-f: CONNECTS_TO AND ITS SECURITY INVARIANT ===
@@ -296,16 +238,6 @@ func TestProxy_ConnectsTo_DedupesTwoMatchesToOneTarget(t *testing.T) {
 		"a workload naming the same database twice has one dependency")
 }
 
-func TestProxy_ConnectsTo_NoRecognizedEndpointEmitsNothing(t *testing.T) {
-	workload := workloadNode("prod/Deployment/api", map[string]string{
-		"database_url": "postgres://postgres.prod.svc.cluster.local:5432/app",
-	})
-	proxies, edges := buildProxyFamilies([]framework.Node{workload}, "")
-	assert.Zero(t, countEdges(edges, edgeConnectsTo),
-		"an in-cluster address is not an external cloud service")
-	assert.Empty(t, proxies)
-}
-
 // === THE PROXY ID SCHEME ITSELF ===
 
 // TestProxy_IDSchemeIsDeterministicAcrossRuns is the carry-forward assertion
@@ -335,83 +267,118 @@ func TestProxy_TargetWithNoForeignIDMintsNothing(t *testing.T) {
 	assert.Empty(t, acc.nodes())
 }
 
-// TestProxy_RunsInCluster_SkipsAProxyAlreadyInTheNodeSlice drives
-// buildRunsInClusterEdges DIRECTLY with a proxy node already present.
-//
-// WHY IT IS A SEPARATE ROW FROM THE ONE ABOVE, and this is the mutation pass
-// speaking rather than a preference: through buildProxyFamilies the proxies are
-// accumulated separately and appended by the CALLER, so the input slice never
-// contains one and neither skip is reachable — deleting both guards left the
-// row above green. The guards are not decoration: they make the function
-// correct for a caller that hands it a result which ALREADY carries proxies,
-// which is exactly the shape the built-in collector's own emitter produces, and
-// which a future reordering of the phases here would produce too. Reached
-// directly, both are observed.
-func TestProxy_RunsInCluster_SkipsAProxyAlreadyInTheNodeSlice(t *testing.T) {
-	const context = "gke_fulminate-services_us-central1_main-us-central1"
-	clusterProxyID := proxyIDFor("fulminate-services",
-		"projects/fulminate-services/locations/us-central1/clusters/main-us-central1")
-
-	acc := newProxyAccumulator()
-	nodes := []framework.Node{
-		namespacedNode("prod", "Pod", "api-1", nil),
-		// A proxy some other family minted, standing for a resource in another
-		// graph. It has its own cluster relationship over there.
-		{ID: proxyIDFor("", "203.0.113.5"), Type: nodeTypeProxy, SymbolName: "203.0.113.5"},
-		// And the cluster proxy itself, which must not run in itself.
-		{ID: clusterProxyID, Type: nodeTypeProxy, SymbolName: "main-us-central1"},
-	}
-
-	edges := buildRunsInClusterEdges(nodes, context, acc)
-
-	require.Len(t, edges, 1, "only the one non-proxy resource gets an edge")
-	_ = clusterProxyID
-	assert.Equal(t, "prod/Pod/api-1", edges[0].FromID)
-	assert.Equal(t, clusterProxyID, edges[0].ToID)
-	for _, e := range edges {
-		assert.NotEqual(t, clusterProxyID, e.FromID, "the cluster proxy must not run in itself")
-		assert.NotContains(t, e.FromID, "proxy:", "a proxy must not gain a RUNS_IN_CLUSTER edge")
+// TestProxy_SuppressFixturesMintNoEdgeAndNoProxy hands each family an input
+// it must decline and requires no edge of that family's type and no proxy node:
+// an edge with no node is a dangling reference, and a node with no edge is a
+// proxy nothing points at.
+func TestProxy_SuppressFixturesMintNoEdgeAndNoProxy(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		nodes    []framework.Node
+		context  string
+		edgeType string
+		why      string
+	}{
+		{
+			name:     "EXPOSED_BY, a Service with no load balancer",
+			nodes:    []framework.Node{namespacedNode("prod", "Service", "internal", map[string]string{"service_type": "ClusterIP"})},
+			edgeType: edgeExposedBy,
+			why:      "no edge means no proxy was minted either",
+		},
+		{
+			// A self-managed cluster, or an operator-renamed context, names no
+			// cloud resource.
+			name:     "RUNS_IN_CLUSTER, an unresolvable context",
+			nodes:    []framework.Node{namespacedNode("prod", "Pod", "api-1", nil)},
+			context:  "my-laptop-cluster",
+			edgeType: edgeRunsInCluster,
+			why:      "a context naming no managed cluster has no cluster proxy",
+		},
+		{
+			// An AWS providerID carries the zone and the instance id and no
+			// account, so a proxy here would be a second proxy for a VM whose
+			// account a later pass can learn; the other providerID does not parse.
+			name: "BACKED_BY_VM, no determinable account",
+			nodes: []framework.Node{
+				node("Node/ip-10-0-0-1", "Node", map[string]string{"provider_id": "aws:///us-east-1a/i-0123456789abcdef0"}),
+				node("Node/weird", "Node", map[string]string{"provider_id": "not-a-provider-id"}),
+			},
+			edgeType: edgeBackedByVM,
+			why:      "a VM whose account cannot be determined gets no dangling proxy",
+		},
+		{
+			name:     "ASSUMES_IDENTITY, no annotation",
+			nodes:    []framework.Node{namespacedNode("prod", "ServiceAccount", "plain", nil)},
+			edgeType: edgeAssumesIdentity,
+			why:      "a ServiceAccount with no identity annotation assumes nothing",
+		},
+		{
+			name: "USES_DISK, a volume naming no cloud disk",
+			nodes: []framework.Node{node("PersistentVolume/pv-local", "PersistentVolume", map[string]string{
+				"volume_handle": "/mnt/disks/ssd0",
+				"volume_driver": "kubernetes.io/no-provisioner",
+			})},
+			edgeType: edgeUsesDisk,
+			why:      "a local volume is not a cloud disk",
+		},
+		{
+			name: "CONNECTS_TO, no recognized endpoint",
+			nodes: []framework.Node{workloadNode("prod/Deployment/api", map[string]string{
+				"database_url": "postgres://postgres.prod.svc.cluster.local:5432/app",
+			})},
+			edgeType: edgeConnectsTo,
+			why:      "an in-cluster address is not an external cloud service",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proxies, edges := buildProxyFamilies(tc.nodes, tc.context)
+			assert.Zero(t, countEdges(edges, tc.edgeType), tc.why)
+			assert.Empty(t, proxies, "no edge means no proxy was minted either")
+		})
 	}
 }
 
-// TestProxy_RunsInCluster_SkipsANodeCarryingTheClusterProxyID is T3-1's row:
-// the SELF-EDGE guard, made reachable.
-//
-// WHY IT NEEDED ITS OWN ROW. Removing the guard left the whole suite green,
-// because in this module's phase order the six families run over the PRE-PROXY
-// node slice and the caller appends the minted proxies afterwards — so no node
-// reaching the function could carry a proxy id, and resourceID never produces
-// one. The built-in collector's equivalent pass runs over a result that ALREADY
-// holds proxies, which is where the guard comes from.
-//
-// THE GUARD IS KEPT RATHER THAN DELETED, and this row is why that is a choice
-// and not inertia: it makes the function correct for a caller that hands it a
-// result already carrying proxies, which is the shape the built-in produces and
-// the shape a reordering of the phases here would produce. Driven directly, the
-// guard is observed.
-//
-// IT IS DISTINCT FROM THE PROXY-TYPE GUARD BESIDE IT. That one skips a node
-// whose TYPE is proxy; this one skips a node whose ID equals the cluster
-// proxy's, which catches a node that carries the id without carrying the type.
-func TestProxy_RunsInCluster_SkipsANodeCarryingTheClusterProxyID(t *testing.T) {
+// TestProxy_RunsInCluster_SkipsProxiesAndTheClusterProxyID drives
+// buildRunsInClusterEdges directly, because through buildProxyFamilies the
+// minted proxies are appended by the caller and never reach it. Each row hands
+// it one ordinary Pod beside the nodes it must skip: a proxy-typed node (one
+// standing for another graph's resource, and the cluster proxy itself), or a
+// node of an ordinary type carrying the cluster proxy's id, which only the
+// self-edge guard skips. A result that already carries proxies is the shape
+// the built-in collector's emitter hands this pass.
+func TestProxy_RunsInCluster_SkipsProxiesAndTheClusterProxyID(t *testing.T) {
 	const context = "gke_fulminate-services_us-central1_main-us-central1"
 	clusterProxyID := proxyIDFor("fulminate-services",
 		"projects/fulminate-services/locations/us-central1/clusters/main-us-central1")
+	for _, tc := range []struct {
+		name string
+		skip []framework.Node
+	}{
+		{
+			name: "proxy-typed nodes",
+			skip: []framework.Node{
+				{ID: proxyIDFor("", "203.0.113.5"), Type: nodeTypeProxy, SymbolName: "203.0.113.5"},
+				{ID: clusterProxyID, Type: nodeTypeProxy, SymbolName: "main-us-central1"},
+			},
+		},
+		{
+			name: "the cluster proxy id on an ordinary type",
+			skip: []framework.Node{
+				{ID: clusterProxyID, Type: nodeTypeCloudResource, SymbolName: "main-us-central1"},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nodes := append([]framework.Node{namespacedNode("prod", "Pod", "api-1", nil)}, tc.skip...)
+			edges := buildRunsInClusterEdges(nodes, context, newProxyAccumulator())
 
-	acc := newProxyAccumulator()
-	nodes := []framework.Node{
-		namespacedNode("prod", "Pod", "api-1", nil),
-		// A node carrying the cluster proxy's exact ID and an ORDINARY type, so
-		// the sibling proxy-type guard cannot be what skips it.
-		{ID: clusterProxyID, Type: nodeTypeCloudResource, SymbolName: "main-us-central1"},
-	}
-
-	edges := buildRunsInClusterEdges(nodes, context, acc)
-
-	require.Len(t, edges, 1, "the cluster must not run in itself")
-	assert.Equal(t, "prod/Pod/api-1", edges[0].FromID)
-	for _, e := range edges {
-		assert.NotEqual(t, clusterProxyID, e.FromID,
-			"a node carrying the cluster proxy's id gets no self-edge, whatever its type")
+			require.Len(t, edges, 1, "only the one non-proxy resource gets an edge")
+			assert.Equal(t, "prod/Pod/api-1", edges[0].FromID)
+			assert.Equal(t, clusterProxyID, edges[0].ToID)
+			for _, e := range edges {
+				assert.NotEqual(t, clusterProxyID, e.FromID, "the cluster proxy must not run in itself")
+				assert.NotContains(t, e.FromID, "proxy:", "a proxy must not gain a RUNS_IN_CLUSTER edge")
+			}
+		})
 	}
 }

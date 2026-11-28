@@ -38,96 +38,104 @@ import (
 // satisfiable by a fake that ignores the token and returns everything at once.
 // Two calls is what a two-page read costs.
 
-func TestPagination_DescribeListenersReadsPageTwo(t *testing.T) {
+// TestPagination_EachSiteReadsPageTwo gives each site a two-page account and
+// requires the page-one edge, the page-two edge and exactly two calls.
+func TestPagination_EachSiteReadsPageTwo(t *testing.T) {
 	const (
-		certPageOne = "arn:aws:acm:us-east-1:123456789012:certificate/page-one"
-		certPageTwo = "arn:aws:acm:us-east-1:123456789012:certificate/page-two"
-	)
-	calls := 0
-	clients := fixtureClients()
-	clients.ELBv2.(*fakeElbv2).describeListeners = func(in *elbv2.DescribeListenersInput) (*elbv2.DescribeListenersOutput, error) {
-		calls++
-		if in.Marker == nil {
-			return &elbv2.DescribeListenersOutput{
-				Listeners: []elbv2types.Listener{{
-					ListenerArn:  new(fixtureLBARN + "/listener/1"),
-					Certificates: []elbv2types.Certificate{{CertificateArn: new(certPageOne)}},
-				}},
-				NextMarker: new("page-2"),
-			}, nil
-		}
-		return &elbv2.DescribeListenersOutput{Listeners: []elbv2types.Listener{{
-			ListenerArn:  new(fixtureLBARN + "/listener/2"),
-			Certificates: []elbv2types.Certificate{{CertificateArn: new(certPageTwo)}},
-		}}}, nil
-	}
-
-	res := runWalk(t, clients, Params{})
-	if err := checkPageEdges(res, "elbv2.DescribeListeners", calls,
-		edgeProbe{fixtureLBARN, certPageOne, EdgeUsesCert},
-		edgeProbe{fixtureLBARN, certPageTwo, EdgeUsesCert}); err != nil {
-		t.Error(err)
-	}
-}
-
-func TestPagination_GetBasePathMappingsReadsPageTwo(t *testing.T) {
-	const (
-		apiPageOne = "api-page-one"
-		apiPageTwo = "api-page-two"
-	)
-	calls := 0
-	clients := fixtureClients()
-	clients.APIGateway.(*fakeAPIGateway).getBasePathMappings = func(
-		in *apigateway.GetBasePathMappingsInput,
-	) (*apigateway.GetBasePathMappingsOutput, error) {
-		calls++
-		if in.Position == nil {
-			return &apigateway.GetBasePathMappingsOutput{
-				Items:    []apigatewaytypes.BasePathMapping{{RestApiId: new(apiPageOne), BasePath: new("/one")}},
-				Position: new("page-2"),
-			}, nil
-		}
-		return &apigateway.GetBasePathMappingsOutput{
-			Items: []apigatewaytypes.BasePathMapping{{RestApiId: new(apiPageTwo), BasePath: new("/two")}},
-		}, nil
-	}
-
-	res := runWalk(t, clients, Params{})
-	from := apiGWDomainNodeID(t, res)
-	if err := checkPageEdges(res, "apigateway.GetBasePathMappings", calls,
-		edgeProbe{from, restAPIARN(fixtureRegion, apiPageOne), EdgeBoundTo},
-		edgeProbe{from, restAPIARN(fixtureRegion, apiPageTwo), EdgeBoundTo}); err != nil {
-		t.Error(err)
-	}
-}
-
-func TestPagination_ListTargetsByRuleReadsPageTwo(t *testing.T) {
-	const (
+		certPageOne   = "arn:aws:acm:us-east-1:123456789012:certificate/page-one"
+		certPageTwo   = "arn:aws:acm:us-east-1:123456789012:certificate/page-two"
+		apiPageOne    = "api-page-one"
+		apiPageTwo    = "api-page-two"
 		targetPageOne = "arn:aws:lambda:us-east-1:123456789012:function:page-one"
 		targetPageTwo = "arn:aws:lambda:us-east-1:123456789012:function:page-two"
 	)
-	calls := 0
-	clients := fixtureClients()
-	clients.EventBridge.(*fakeEventBridge).listTargetsByRule = func(
-		in *eventbridge.ListTargetsByRuleInput,
-	) (*eventbridge.ListTargetsByRuleOutput, error) {
-		calls++
-		if in.NextToken == nil {
-			return &eventbridge.ListTargetsByRuleOutput{
-				Targets:   []eventbridgetypes.Target{{Id: new("t1"), Arn: new(targetPageOne)}},
-				NextToken: new("page-2"),
-			}, nil
-		}
-		return &eventbridge.ListTargetsByRuleOutput{
-			Targets: []eventbridgetypes.Target{{Id: new("t2"), Arn: new(targetPageTwo)}},
-		}, nil
-	}
-
-	res := runWalk(t, clients, Params{})
-	if err := checkPageEdges(res, "eventbridge.ListTargetsByRule", calls,
-		edgeProbe{fixtureRuleARN, targetPageOne, EdgeTriggers},
-		edgeProbe{fixtureRuleARN, targetPageTwo, EdgeTriggers}); err != nil {
-		t.Error(err)
+	for _, tc := range []struct {
+		operation string
+		install   func(clients *Clients, calls *int)
+		probes    func(t *testing.T, res framework.Result) []edgeProbe
+	}{
+		{
+			operation: "elbv2.DescribeListeners",
+			install: func(clients *Clients, calls *int) {
+				clients.ELBv2.(*fakeElbv2).describeListeners = func(in *elbv2.DescribeListenersInput) (*elbv2.DescribeListenersOutput, error) {
+					*calls++
+					if in.Marker == nil {
+						return &elbv2.DescribeListenersOutput{
+							Listeners: []elbv2types.Listener{{
+								ListenerArn:  new(fixtureLBARN + "/listener/1"),
+								Certificates: []elbv2types.Certificate{{CertificateArn: new(certPageOne)}},
+							}},
+							NextMarker: new("page-2"),
+						}, nil
+					}
+					return &elbv2.DescribeListenersOutput{Listeners: []elbv2types.Listener{{
+						ListenerArn:  new(fixtureLBARN + "/listener/2"),
+						Certificates: []elbv2types.Certificate{{CertificateArn: new(certPageTwo)}},
+					}}}, nil
+				}
+			},
+			probes: func(*testing.T, framework.Result) []edgeProbe {
+				return []edgeProbe{{fixtureLBARN, certPageOne, EdgeUsesCert}, {fixtureLBARN, certPageTwo, EdgeUsesCert}}
+			},
+		},
+		{
+			operation: "apigateway.GetBasePathMappings",
+			install: func(clients *Clients, calls *int) {
+				clients.APIGateway.(*fakeAPIGateway).getBasePathMappings = func(
+					in *apigateway.GetBasePathMappingsInput,
+				) (*apigateway.GetBasePathMappingsOutput, error) {
+					*calls++
+					if in.Position == nil {
+						return &apigateway.GetBasePathMappingsOutput{
+							Items:    []apigatewaytypes.BasePathMapping{{RestApiId: new(apiPageOne), BasePath: new("/one")}},
+							Position: new("page-2"),
+						}, nil
+					}
+					return &apigateway.GetBasePathMappingsOutput{
+						Items: []apigatewaytypes.BasePathMapping{{RestApiId: new(apiPageTwo), BasePath: new("/two")}},
+					}, nil
+				}
+			},
+			probes: func(t *testing.T, res framework.Result) []edgeProbe {
+				from := apiGWDomainNodeID(t, res)
+				return []edgeProbe{
+					{from, restAPIARN(fixtureRegion, apiPageOne), EdgeBoundTo},
+					{from, restAPIARN(fixtureRegion, apiPageTwo), EdgeBoundTo},
+				}
+			},
+		},
+		{
+			operation: "eventbridge.ListTargetsByRule",
+			install: func(clients *Clients, calls *int) {
+				clients.EventBridge.(*fakeEventBridge).listTargetsByRule = func(
+					in *eventbridge.ListTargetsByRuleInput,
+				) (*eventbridge.ListTargetsByRuleOutput, error) {
+					*calls++
+					if in.NextToken == nil {
+						return &eventbridge.ListTargetsByRuleOutput{
+							Targets:   []eventbridgetypes.Target{{Id: new("t1"), Arn: new(targetPageOne)}},
+							NextToken: new("page-2"),
+						}, nil
+					}
+					return &eventbridge.ListTargetsByRuleOutput{
+						Targets: []eventbridgetypes.Target{{Id: new("t2"), Arn: new(targetPageTwo)}},
+					}, nil
+				}
+			},
+			probes: func(*testing.T, framework.Result) []edgeProbe {
+				return []edgeProbe{{fixtureRuleARN, targetPageOne, EdgeTriggers}, {fixtureRuleARN, targetPageTwo, EdgeTriggers}}
+			},
+		},
+	} {
+		t.Run(tc.operation, func(t *testing.T) {
+			calls := 0
+			clients := fixtureClients()
+			tc.install(clients, &calls)
+			res := runWalk(t, clients, Params{})
+			if err := checkPageEdges(res, tc.operation, calls, tc.probes(t, res)...); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 }
 

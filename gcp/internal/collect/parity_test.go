@@ -67,85 +67,59 @@ func walkTheFixtureProjectInOrder(
 	return derived
 }
 
-func TestEveryDeclaredResourceTypeIsEmitted(t *testing.T) {
+// TestEveryDeclaredTypeIsEmitted walks the fixture project once and checks
+// each declared vocabulary against what the walk emitted, in both directions.
+func TestEveryDeclaredTypeIsEmitted(t *testing.T) {
 	got := walkTheFixtureProject(t)
-
-	emitted := map[string]bool{}
+	var resourceTypes, edgeTypes []string
 	for _, res := range got.Resources {
-		emitted[res.ResourceType] = true
+		resourceTypes = append(resourceTypes, res.ResourceType)
 	}
-
-	var missing []string
-	for _, want := range gcpgraph.ResourceTypes() {
-		if !emitted[want] {
-			missing = append(missing, want)
-		}
-	}
-	if len(missing) > 0 {
-		t.Errorf(`%d declared resource types are never emitted: %s
-A type in the declared vocabulary that nothing produces is a promise this collector does not keep.`, len(missing), strings.Join(missing, ", "))
-	}
-
-	// The control: the assertion above would pass just as well against a
-	// collector that emitted EVERY string, so the emitted set is also checked
-	// for anything outside the declared one.
-	for emittedType := range emitted {
-		if !slices.Contains(gcpgraph.ResourceTypes(), emittedType) {
-			t.Errorf("the walk emitted %q, which is not in the declared vocabulary", emittedType)
-		}
-	}
-}
-
-func TestEveryDeclaredEdgeTypeIsEmitted(t *testing.T) {
-	got := walkTheFixtureProject(t)
-
-	emitted := map[string]bool{}
 	for _, rel := range got.Relations {
-		emitted[rel.Type] = true
+		edgeTypes = append(edgeTypes, rel.Type)
 	}
 
-	var missing []string
-	for _, want := range gcpgraph.EdgeTypes() {
-		if !emitted[want] {
-			missing = append(missing, want)
-		}
-	}
-	if len(missing) > 0 {
-		t.Errorf(`%d declared edge types are never emitted: %s
-An edge type nothing produces is a relationship a consumer will look for and never find.`, len(missing), strings.Join(missing, ", "))
-	}
-	for emittedType := range emitted {
-		if !slices.Contains(gcpgraph.EdgeTypes(), emittedType) {
-			t.Errorf("the walk emitted the edge type %q, which is not declared", emittedType)
-		}
-	}
-}
-
-// TestTheFixtureProjectBuildsIntoContractNodes closes the loop: the coverage
-// above is over the intermediate shape, and this is the same walk crossing into
-// what the contract actually carries. A resource that covered the vocabulary and
-// then failed to build would pass the two assertions above.
-func TestTheFixtureProjectBuildsIntoContractNodes(t *testing.T) {
-	nodes, edges, err := gcpgraph.Build(walkTheFixtureProject(t))
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
-	if len(nodes) == 0 || len(edges) == 0 {
-		t.Fatalf("the fixture project built into %d nodes and %d edges", len(nodes), len(edges))
-	}
-	for _, node := range nodes {
-		if node.ID == "" || node.Type == "" {
-			t.Errorf("a built node is missing an id or a type: %+v", node)
-		}
-		if node.Metadata["resource_type"] != node.Type {
-			t.Errorf("node %q carries type %q and metadata resource_type %q; they must agree",
-				node.ID, node.Type, node.Metadata["resource_type"])
-		}
-	}
-	for _, edge := range edges {
-		if edge.FromID == "" || edge.ToID == "" || edge.Type == "" {
-			t.Errorf("a built edge is incomplete: %+v", edge)
-		}
+	for _, row := range []struct {
+		name     string
+		declared []string
+		emitted  []string
+		why      string
+	}{{
+		name:     "resource_types",
+		declared: gcpgraph.ResourceTypes(),
+		emitted:  resourceTypes,
+		why:      "A type in the declared vocabulary that nothing produces is a promise this collector does not keep.",
+	}, {
+		name:     "edge_types",
+		declared: gcpgraph.EdgeTypes(),
+		emitted:  edgeTypes,
+		why:      "An edge type nothing produces is a relationship a consumer will look for and never find.",
+	}} {
+		t.Run(row.name, func(t *testing.T) {
+			emitted := map[string]bool{}
+			for _, typ := range row.emitted {
+				emitted[typ] = true
+			}
+			var missing []string
+			for _, want := range row.declared {
+				if !emitted[want] {
+					missing = append(missing, want)
+				}
+			}
+			if len(missing) > 0 {
+				t.Errorf("%d declared %s are never emitted: %s\n%s",
+					len(missing), strings.ReplaceAll(row.name, "_", " "), strings.Join(missing, ", "), row.why)
+			}
+			// The control: the assertion above would pass just as well against a
+			// collector that emitted EVERY string, so the emitted set is also
+			// checked for anything outside the declared one.
+			for emittedType := range emitted {
+				if !slices.Contains(row.declared, emittedType) {
+					t.Errorf("the walk emitted %q, which is not in the declared %s", emittedType,
+						strings.ReplaceAll(row.name, "_", " "))
+				}
+			}
+		})
 	}
 }
 

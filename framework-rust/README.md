@@ -64,7 +64,7 @@ than failing the registration dial of an operator who did nothing wrong.
 ```rust
 fn declaration(&self) -> Declaration {
     Declaration {
-        behavior: Behavior { summarizable: true, syncable: true, ..Behavior::default() },
+        behavior: Behavior { embeddable: true, syncable: true, ..Behavior::default() },
         vocabulary: Vocabulary::new(vec!["directory".into(), "file".into()],
                                     vec!["contains".into()]),
         ..Declaration::default()

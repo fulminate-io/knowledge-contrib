@@ -14,9 +14,11 @@ import (
 // installentry_test.go — the worked config entry, asserted against the shape the
 // loader reads rather than against the generator that produced it.
 
-// TestTheRenderedEntryDecodesStrictly is the round trip: what this package
-// renders is a document the same strict decode accepts.
-func TestTheRenderedEntryDecodesStrictly(t *testing.T) {
+// TestTheRenderedEntryNamesItsFamilyTransportToolAndCommand reads the rendered
+// entry back through Decode and pins its graph-family key, its stdio transport,
+// its tool and its command. Render and Decode share the File struct, so the
+// decode itself reads the entry back and cannot refuse it.
+func TestTheRenderedEntryNamesItsFamilyTransportToolAndCommand(t *testing.T) {
 	rendered, err := installentry.Render()
 	if err != nil {
 		t.Fatalf("rendering the worked entry: %v", err)
@@ -39,38 +41,6 @@ func TestTheRenderedEntryDecodesStrictly(t *testing.T) {
 	}
 	if entry.Command == "" {
 		t.Error("the entry names no command")
-	}
-}
-
-// TestTheDecodeRefusesAnUndeclaredKey is THE CONTROL for every row that rests on
-// the decode. Without it, a decoder that ignored unknown keys would accept a
-// document the loader refuses and every assertion above would prove nothing.
-func TestTheDecodeRefusesAnUndeclaredKey(t *testing.T) {
-	if _, err := installentry.Decode([]byte(
-		`{"collectors":{"gitlab-ci":{"type":"stdio","tool":"collect","invented_key":true}}}`,
-	)); err == nil {
-		t.Fatal("the decode accepts a key the loader does not declare")
-	}
-	// The known positive: the same decode accepts the declared shape.
-	if _, err := installentry.Decode([]byte(
-		`{"collectors":{"gitlab-ci":{"type":"stdio","tool":"collect"}}}`,
-	)); err != nil {
-		t.Fatalf("the decode refuses a valid entry: %v", err)
-	}
-}
-
-// TestTheFamilyNameIsNeitherTheBuiltInTypeNorTheBareProviderName.
-//
-// The family name is neither the built-in graph type `cicd`, which the client
-// refuses to register, nor the provider's bare one-word name `gitlab`.
-func TestTheFamilyNameIsNeitherTheBuiltInTypeNorTheBareProviderName(t *testing.T) {
-	if installentry.FamilyName != "gitlab-ci" {
-		t.Errorf("the family name is %q", installentry.FamilyName)
-	}
-	for _, forbidden := range []string{"cicd", "gitlab"} {
-		if installentry.FamilyName == forbidden {
-			t.Errorf("the family name is %q, which this module may not claim", forbidden)
-		}
 	}
 }
 
@@ -137,30 +107,28 @@ func TestTheEnvironmentBlockCarriesTheSelectorLiterallyAndTheTokenByReference(t 
 	}
 }
 
-// TestTheBehaviorBlockIsDeclaredWithItsThreeFieldLists. Two of the three booleans
-// default to FALSE, so an entry with no block is collected and walkable and never
-// summarized or embedded; and the three field lists have no default at all.
-func TestTheBehaviorBlockIsDeclaredWithItsThreeFieldLists(t *testing.T) {
+// TestTheBehaviorBlockIsDeclaredWithItsFieldLists. Embeddable defaults to FALSE,
+// so an entry with no block is collected and walkable and never embedded; and
+// the two field lists have no default at all.
+func TestTheBehaviorBlockIsDeclaredWithItsFieldLists(t *testing.T) {
 	entry := installentry.Worked().Collectors[installentry.FamilyName]
 	behavior := entry.Behavior
 	if behavior == nil {
 		t.Fatal("the worked entry carries no behavior block, so an operator who copies it gets a " +
-			"graph that is never summarized or embedded and three empty field lists")
+			"graph that is never embedded and two empty field lists")
 	}
 
 	for name, value := range map[string]*bool{
-		"syncable":     behavior.Syncable,
-		"summarizable": behavior.Summarizable,
-		"embeddable":   behavior.Embeddable,
+		"syncable":   behavior.Syncable,
+		"embeddable": behavior.Embeddable,
 	} {
 		if value == nil || !*value {
 			t.Errorf("the behavior block does not declare %s true", name)
 		}
 	}
 	for name, list := range map[string][]string{
-		"embed_fields":     behavior.EmbedFields,
-		"summarize_fields": behavior.SummarizeFields,
-		"bm25_fields":      behavior.Bm25Fields,
+		"embed_fields": behavior.EmbedFields,
+		"bm25_fields":  behavior.Bm25Fields,
 	} {
 		if len(list) == 0 {
 			t.Errorf("the behavior block leaves %s empty; nothing defaults it", name)

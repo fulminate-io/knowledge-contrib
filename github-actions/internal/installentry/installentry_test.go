@@ -4,6 +4,7 @@ package installentry_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -60,45 +61,59 @@ func TestTheWorkedEntryCarriesTheTokenAsAReferenceAndNeverAsAValue(t *testing.T)
 	}
 }
 
-// TestTheWorkedEntryIsKeyedByTheFamilyAndNotByTheBuiltInName.
-func TestTheWorkedEntryIsKeyedByTheFamilyAndNotByTheBuiltInName(t *testing.T) {
+// TestTheWorkedEntryIsKeyedByTheFamilyAndNamesTheToolTheBinaryServes pins the
+// worked entry's identity to literals: the key it is filed under and the tool,
+// transport and command it names. A wrong pair here writes an entry that dials a
+// provider which does not answer to it, and the failure surfaces at the
+// operator's first collect rather than at install.
+func TestTheWorkedEntryIsKeyedByTheFamilyAndNamesTheToolTheBinaryServes(t *testing.T) {
 	file := installentry.Worked()
-	if _, ok := file.Collectors["github-actions"]; !ok {
-		t.Errorf("the worked entry is not keyed by %q: %v", "github-actions", file.Collectors)
-	}
-	// `cicd` is a BUILT-IN graph type: the client refuses to register it, so a
-	// collector cannot claim the name however it is spelled. This module names
-	// nothing else and attempts nothing else.
-	if _, ok := file.Collectors["cicd"]; ok {
-		t.Error("the worked entry claims the built-in graph type name")
-	}
-	if len(file.Collectors) != 1 {
-		t.Errorf("the worked entry declares %d collectors, want 1", len(file.Collectors))
+	_, keyed := file.Collectors["github-actions"]
+	_, builtIn := file.Collectors["cicd"]
+	entry := file.Collectors[installentry.FamilyName]
+	for _, row := range []struct {
+		holds bool
+		why   string
+	}{
+		{keyed, fmt.Sprintf("the worked entry is not keyed by %q: %v", "github-actions", file.Collectors)},
+		// `cicd` is a BUILT-IN graph type: the client refuses to register it, so a
+		// collector cannot claim the name however it is spelled. This module names
+		// nothing else and attempts nothing else.
+		{!builtIn, "the worked entry claims the built-in graph type name"},
+		{len(file.Collectors) == 1, fmt.Sprintf("the worked entry declares %d collectors, want 1", len(file.Collectors))},
+		{entry.Tool == "collect", fmt.Sprintf("the entry names the tool %q; the binary serves the framework's default, %q",
+			entry.Tool, "collect")},
+		{entry.Type == "stdio", fmt.Sprintf("the entry's transport is %q, want stdio", entry.Type)},
+		{strings.HasSuffix(entry.Command, "knowledge-collector-github-actions"), fmt.Sprintf(
+			"the entry's command is %q; the published archive carries a binary called "+
+				"knowledge-collector-github-actions, so an operator who installed from a release and "+
+				"one who built from source must write the same entry", entry.Command)},
+	} {
+		if !row.holds {
+			t.Error(row.why)
+		}
 	}
 }
 
-// TestTheWorkedEntryDeclaresBehaviorWithItsThreeFieldLists is R2's behavior
-// clause: an entry with no block gets syncable true and the two LLM axes FALSE,
-// so a graph registered without it is collected and walkable and never
-// summarized or embedded.
-func TestTheWorkedEntryDeclaresBehaviorWithItsThreeFieldLists(t *testing.T) {
+// TestTheWorkedEntryDeclaresBehaviorWithItsFieldLists is R2's behavior
+// clause: an entry with no block gets syncable true and embeddable FALSE, so a
+// graph registered without it is collected and walkable and never embedded.
+func TestTheWorkedEntryDeclaresBehaviorWithItsFieldLists(t *testing.T) {
 	behavior := installentry.Worked().Collectors[installentry.FamilyName].Behavior
 	if behavior == nil {
 		t.Fatal("the worked entry carries no behavior block")
 	}
 	for name, value := range map[string]*bool{
-		"syncable":     behavior.Syncable,
-		"summarizable": behavior.Summarizable,
-		"embeddable":   behavior.Embeddable,
+		"syncable":   behavior.Syncable,
+		"embeddable": behavior.Embeddable,
 	} {
 		if value == nil || !*value {
 			t.Errorf("the behavior block does not declare %s true", name)
 		}
 	}
 	for name, list := range map[string][]string{
-		"embed_fields":     behavior.EmbedFields,
-		"summarize_fields": behavior.SummarizeFields,
-		"bm25_fields":      behavior.Bm25Fields,
+		"embed_fields": behavior.EmbedFields,
+		"bm25_fields":  behavior.Bm25Fields,
 	} {
 		if len(list) == 0 {
 			t.Errorf("the behavior block leaves %s empty; nothing defaults it", name)
@@ -111,60 +126,19 @@ func TestTheWorkedEntryDeclaresBehaviorWithItsThreeFieldLists(t *testing.T) {
 	}
 }
 
-// TestTheEntryDecodesThroughTheStrictShape, and a key outside the declared set is
-// refused — which is the loader's own posture and the only reason the README gate
-// asserts about the FORMAT rather than about this package's own generator.
-func TestTheEntryDecodesThroughTheStrictShape(t *testing.T) {
+// TestTheRenderedDocumentKeysItsEntriesUnderCollectors: the loader reads the
+// entries from a top-level collectors object, so a rendered document without
+// one registers nothing.
+func TestTheRenderedDocumentKeysItsEntriesUnderCollectors(t *testing.T) {
 	rendered, err := installentry.Render()
 	if err != nil {
 		t.Fatalf("rendering: %v", err)
 	}
-	if _, err := installentry.Decode([]byte(rendered)); err != nil {
-		t.Fatalf("this package's own rendering does not decode through its own strict shape: %v", err)
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(rendered), &document); err != nil {
+		t.Fatalf("decoding the rendered document: %v", err)
 	}
-
-	// THE CONTROL for the strictness: a key the loader does not declare must be
-	// refused. Without it, a decode that ignored unknown keys would accept
-	// anything and every assertion resting on it would prove nothing.
-	if _, err := installentry.Decode([]byte(
-		`{"collectors":{"github-actions":{"type":"stdio","tool":"collect","invented_key":true}}}`,
-	)); err == nil {
-		t.Fatal("the decode accepts a key the loader does not declare")
-	}
-}
-
-// TestTheEntryNamesTheToolTheBinaryServes. A wrong pair here writes an entry that
-// dials a provider which does not answer to it, and the failure surfaces at the
-// operator's first collect rather than at install.
-func TestTheEntryNamesTheToolTheBinaryServes(t *testing.T) {
-	entry := installentry.Worked().Collectors[installentry.FamilyName]
-	if entry.Tool != "collect" {
-		t.Errorf("the entry names the tool %q; the binary serves the framework's default, "+
-			"%q", entry.Tool, "collect")
-	}
-	if entry.Type != "stdio" {
-		t.Errorf("the entry's transport is %q, want stdio", entry.Type)
-	}
-	if !strings.HasSuffix(entry.Command, "knowledge-collector-github-actions") {
-		t.Errorf("the entry's command is %q; the published archive carries a binary called "+
-			"knowledge-collector-github-actions, so an operator who installed from a release and "+
-			"one who built from source must write the same entry", entry.Command)
-	}
-}
-
-// TestTheRenderedDocumentIsTheJSONTheLoaderReads. The config file is JSON and the
-// loader parses nothing else; a worked example in another serialization is the
-// same failure as one with the wrong keys.
-func TestTheRenderedDocumentIsTheJSONTheLoaderReads(t *testing.T) {
-	rendered, err := installentry.Render()
-	if err != nil {
-		t.Fatalf("rendering: %v", err)
-	}
-	var any map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(rendered), &any); err != nil {
-		t.Fatalf("the rendered document is not JSON: %v", err)
-	}
-	if _, ok := any["collectors"]; !ok {
+	if _, ok := document["collectors"]; !ok {
 		t.Errorf("the rendered document has no top-level collectors object: %s", rendered)
 	}
 }

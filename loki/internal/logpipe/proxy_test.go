@@ -81,60 +81,57 @@ func TestProxyNodeCarriesItsCrossGraphIdentity(t *testing.T) {
 	}
 }
 
-// TestTwoResolutionsNamingOneResourceEmitOneNodeAndTwoEdges is the dedup cell.
-// The counts differ on purpose: the node is the resource and the edges are the
-// claims about it, so a second node for one resource would be a duplicate id in
-// the batch.
+// TestTwoResolutionsNamingOneResourceEmitOneNodeAndTwoEdges is the dedup cell
+// and its control. The counts differ on purpose: the node is the resource and
+// the edges are the claims about it, so a second node for one resource would be
+// a duplicate id in the batch. The control's two resolutions name a DIFFERENT
+// LABEL KEY as well as a different resource, because a proxy's identity is its
+// resource and its edge's identity is its label: two keys resolving to two
+// resources is the shape an operator actually has. Without the control, "one
+// node" would also pass on an emitter that emitted one node for every input.
+//
+// THE COUNTS ARE TAKEN FROM THE SLICE, NOT FROM AN ID-KEYED MAP. Two nodes
+// carrying one id collapse to a single map entry, so a map-based count reads a
+// duplicate as a dedup and the dedup row would pass on the very defect it exists
+// to catch.
 func TestTwoResolutionsNamingOneResourceEmitOneNodeAndTwoEdges(t *testing.T) {
 	graph, err := Build(parityFixture(), Options{})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
-	nodes, edges, err := Emit(graph, []Resolution{
-		resolution("app", "checkout", "acct-1", "i-0abc123"),
-		resolution("app", "payments", "acct-1", "i-0abc123"),
-	}, nil)
-	if err != nil {
-		t.Fatalf("Emit: %v", err)
-	}
-	// COUNTED FROM THE SLICE, NOT FROM AN ID-KEYED MAP. Two nodes carrying one
-	// id collapse to a single map entry, so a map-based count reads a duplicate
-	// as a dedup and this row would pass on the very defect it exists to catch.
-	if n := countByType(nodes, NodeProxy); n != 1 {
-		t.Fatalf("proxy nodes = %d, want 1 for two resolutions naming one resource", n)
-	}
-	edgeCount := 0
-	for _, e := range edges {
-		if e.Type == EdgeEmittedBy {
-			edgeCount++
-		}
-	}
-	if edgeCount != 2 {
-		t.Fatalf("EMITTED_BY edges = %d, want 2", edgeCount)
-	}
-}
-
-// TestTwoResourcesEmitTwoProxies is the dedup cell's control: without it, "one
-// node" above would also pass on an emitter that emitted one node for every
-// input whatever the resources were.
-func TestTwoResourcesEmitTwoProxies(t *testing.T) {
-	graph, err := Build(parityFixture(), Options{})
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
-	// The second resolution names a DIFFERENT LABEL KEY as well as a different
-	// resource, because a proxy's identity is its resource and its edge's
-	// identity is its label: two keys resolving to two resources is the shape an
-	// operator actually has.
-	nodes, _, err := Emit(graph, []Resolution{
-		resolution("app", "checkout", "acct-1", "i-0abc123"),
-		resolution("reason", "OOMKilled", "acct-1", "i-0def456"),
-	}, nil)
-	if err != nil {
-		t.Fatalf("Emit: %v", err)
-	}
-	if n := countByType(nodes, NodeProxy); n != 2 {
-		t.Fatalf("proxy nodes = %d, want 2 for two distinct resources", n)
+	for _, tc := range []struct {
+		name          string
+		resolutions   []Resolution
+		wantProxies   int
+		wantEmittedBy int
+	}{
+		{name: "two resolutions naming one resource", resolutions: []Resolution{
+			resolution("app", "checkout", "acct-1", "i-0abc123"),
+			resolution("app", "payments", "acct-1", "i-0abc123"),
+		}, wantProxies: 1, wantEmittedBy: 2},
+		{name: "two resolutions naming two resources", resolutions: []Resolution{
+			resolution("app", "checkout", "acct-1", "i-0abc123"),
+			resolution("reason", "OOMKilled", "acct-1", "i-0def456"),
+		}, wantProxies: 2, wantEmittedBy: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nodes, edges, err := Emit(graph, tc.resolutions, nil)
+			if err != nil {
+				t.Fatalf("Emit: %v", err)
+			}
+			if n := countByType(nodes, NodeProxy); n != tc.wantProxies {
+				t.Fatalf("proxy nodes = %d, want %d", n, tc.wantProxies)
+			}
+			emittedBy := 0
+			for _, e := range edges {
+				if e.Type == EdgeEmittedBy {
+					emittedBy++
+				}
+			}
+			if emittedBy != tc.wantEmittedBy {
+				t.Fatalf("EMITTED_BY edges = %d, want %d", emittedBy, tc.wantEmittedBy)
+			}
+		})
 	}
 }
 

@@ -23,9 +23,8 @@
     "THE DECLARED FOREIGN-GRAPH BLOCK, in the shape the client fills from the graphs this",
     "collector's configuration entry names. It is what the production route resolves against: the",
     "resolver matches a stream's service label against a resource's symbol_name, case-insensitively,",
-    "and ranks it by the resource_type METADATA key. The two resources in the block are exactly the",
-    "two the `resolutions` array records as expected, so a walk driven with this block produces that",
-    "array rather than being handed it.",
+    "and ranks it by the resource_type METADATA key. A walk driven with this block resolves the",
+    "service labels of the ECS and Lambda groups to the two resources it declares.",
     "",
     "THE BLOCK IS KEYED BY GRAPH FAMILY, and it carries no comment of its own for that reason:",
     "every key inside cloud_context IS a family name now, so a `comment` key would decode as a",
@@ -139,21 +138,5 @@
         ]
       }
     ]
-  },
-  "resolutions": [
-    {
-      "comment": "The service label of the ECS group resolves to an ECS service in account acct-1.",
-      "label_key": "service",
-      "label_value": "api-server",
-      "account": "acct-1",
-      "resource_id": "arn:aws:ecs:us-east-1:111122223333:service/prod/api-server"
-    },
-    {
-      "comment": "The Lambda group's service label resolves to a function in the SAME account, so two resolutions produce two EMITTED_BY edges and two distinct proxies.",
-      "label_key": "service",
-      "label_value": "my_function",
-      "account": "acct-1",
-      "resource_id": "arn:aws:lambda:us-east-1:111122223333:function:my_function"
-    }
-  ]
+  }
 }

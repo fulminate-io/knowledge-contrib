@@ -36,57 +36,53 @@ func TestRemapPrefersTheAbsorberOverTheMostRecentSurvivor(t *testing.T) {
 	}
 }
 
-// TestRemapFallsBackToTheTotalOrderWhenNothingAbsorbed is PART TWO's first
-// level: with no absorber, the survivor greatest under LastSeen descending wins.
+// TestRemapFallsBackToTheTotalOrderWhenNothingAbsorbed is PART TWO, one row per
+// tie-break level: with no absorber, the survivor greatest under LastSeen
+// descending wins; a tied LastSeen is broken on the later FirstSeen (a module
+// sorting on LastSeen alone passes the first row and fails this one); and a pair
+// tied on both is broken on the lowest id, in either slice order, which is what
+// makes the order total rather than merely usually decisive.
 func TestRemapFallsBackToTheTotalOrderWhenNothingAbsorbed(t *testing.T) {
-	dropped := mustTemplate("dropped", severityInfo, 0, time.Second)
-	oldest := templateWithID("aaa", 0, time.Second)
 	newest := templateWithID("bbb", 0, time.Hour)
-	middle := templateWithID("ccc", 0, time.Minute)
-
-	remap := buildTemplateRemap(
-		[]*logTemplate{dropped, oldest, newest, middle},
-		consolidation{Templates: []*logTemplate{oldest, newest, middle}},
-	)
-	if got := remap[dropped.ID]; got != newest.ID {
-		t.Fatalf("remap target = %q, want the greatest LastSeen %q", got, newest.ID)
-	}
-}
-
-// TestRemapBreaksATiedLastSeenOnFirstSeen is PART TWO's second level. A module
-// that sorts on LastSeen alone passes the level above and fails this one.
-func TestRemapBreaksATiedLastSeenOnFirstSeen(t *testing.T) {
-	dropped := mustTemplate("dropped", severityInfo, 0, time.Second)
-	earlierStart := templateWithID("aaa", 0, time.Hour)
 	laterStart := templateWithID("bbb", time.Minute, time.Hour)
-
-	remap := buildTemplateRemap(
-		[]*logTemplate{dropped, earlierStart, laterStart},
-		consolidation{Templates: []*logTemplate{earlierStart, laterStart}},
-	)
-	if got := remap[dropped.ID]; got != laterStart.ID {
-		t.Fatalf("remap target = %q, want the later FirstSeen %q", got, laterStart.ID)
-	}
-}
-
-// TestRemapBreaksABothTiedPairOnTheIDAscending is PART TWO's third level, and it
-// is what makes the order TOTAL rather than merely usually decisive. Without it
-// two survivors tied on both timestamps are decided by whatever order the slice
-// happens to be in.
-func TestRemapBreaksABothTiedPairOnTheIDAscending(t *testing.T) {
-	dropped := mustTemplate("dropped", severityInfo, 0, time.Second)
 	lowID := templateWithID("aaa", time.Minute, time.Hour)
-	highID := templateWithID("zzz", time.Minute, time.Hour)
-
-	// Both slice orders must give the same answer, which is what "total" means.
-	for _, survivors := range [][]*logTemplate{{lowID, highID}, {highID, lowID}} {
-		remap := buildTemplateRemap(
-			[]*logTemplate{dropped, lowID, highID},
-			consolidation{Templates: survivors},
-		)
-		if got := remap[dropped.ID]; got != lowID.ID {
-			t.Fatalf("remap target = %q, want the lowest id %q", got, lowID.ID)
-		}
+	for _, tc := range []struct {
+		name       string
+		survivors  []*logTemplate
+		bothOrders bool
+		want       *logTemplate
+	}{
+		{
+			name:      "the greatest LastSeen",
+			survivors: []*logTemplate{templateWithID("aaa", 0, time.Second), newest, templateWithID("ccc", 0, time.Minute)},
+			want:      newest,
+		},
+		{
+			name:      "a tied LastSeen broken on the later FirstSeen",
+			survivors: []*logTemplate{templateWithID("aaa", 0, time.Hour), laterStart},
+			want:      laterStart,
+		},
+		{
+			name:       "a pair tied on both broken on the lowest id",
+			survivors:  []*logTemplate{lowID, templateWithID("zzz", time.Minute, time.Hour)},
+			bothOrders: true,
+			want:       lowID,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			orders := [][]*logTemplate{tc.survivors}
+			if tc.bothOrders {
+				orders = append(orders, []*logTemplate{tc.survivors[1], tc.survivors[0]})
+			}
+			for _, survivors := range orders {
+				dropped := mustTemplate("dropped", severityInfo, 0, time.Second)
+				remap := buildTemplateRemap(append([]*logTemplate{dropped}, survivors...),
+					consolidation{Templates: survivors})
+				if got := remap[dropped.ID]; got != tc.want.ID {
+					t.Fatalf("remap target = %q, want %q (%s)", got, tc.want.ID, tc.name)
+				}
+			}
+		})
 	}
 }
 

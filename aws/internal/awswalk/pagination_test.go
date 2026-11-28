@@ -55,95 +55,97 @@ func (p *pager) index(token *string) int {
 	return int((*token)[len(*token)-1] - 'a' + 1)
 }
 
-func TestPagination_EC2NextTokenIsFollowedToExhaustion(t *testing.T) {
-	p := &pager{pages: 3}
-	clients := emptyClients()
-	clients.EC2.(*fakeEC2).describeVpcs = func(in *ec2.DescribeVpcsInput) (*ec2.DescribeVpcsOutput, error) {
-		p.calls++
-		n := p.index(in.NextToken)
-		return &ec2.DescribeVpcsOutput{
-			Vpcs:      []ec2types.Vpc{{VpcId: new("vpc-page" + string(rune('a'+n)))}},
-			NextToken: p.next(n),
-		}, nil
-	}
-	res := runWalk(t, clients, Params{})
-	if p.calls != 3 {
-		t.Fatalf("the vpc walk called the API %d times over a 3-page response; it stopped short", p.calls)
-	}
-	if got := len(nodesOfType(res, ResourceTypeVPC)); got != 3 {
-		t.Fatalf("a 3-page vpc response yielded %d nodes; a walk that reads page one reports a truncated "+
-			"account that looks exactly like a small one", got)
-	}
-}
-
-func TestPagination_IAMMarkerAndIsTruncatedAreFollowed(t *testing.T) {
-	p := &pager{pages: 3}
-	clients := emptyClients()
-	clients.IAM.(*fakeIam).listRoles = func(in *iam.ListRolesInput) (*iam.ListRolesOutput, error) {
-		p.calls++
-		n := p.index(in.Marker)
-		marker := p.next(n)
-		return &iam.ListRolesOutput{
-			Roles: []iamtypes.Role{{
-				Arn:      new("arn:aws:iam::123456789012:role/page" + string(rune('a'+n))),
-				RoleName: new("page" + string(rune('a'+n))),
-			}},
-			// IAM SIGNALS WITH IsTruncated AND CARRIES THE MARKER SEPARATELY, so a
-			// walk that read the marker alone would stop on the last page's nil and
-			// one that read IsTruncated alone would loop forever on page one.
-			IsTruncated: marker != nil,
-			Marker:      marker,
-		}, nil
-	}
-	res := runWalk(t, clients, Params{})
-	if p.calls != 3 {
-		t.Fatalf("the iam-role walk called the API %d times over a 3-page response", p.calls)
-	}
-	if got := len(nodesOfType(res, ResourceTypeIAMRole)); got != 3 {
-		t.Fatalf("a 3-page role response yielded %d nodes", got)
-	}
-}
-
-func TestPagination_LambdaNextMarkerIsFollowed(t *testing.T) {
-	p := &pager{pages: 3}
-	clients := emptyClients()
-	clients.Lambda.(*fakeLambda).listFunctions = func(in *lambda.ListFunctionsInput) (*lambda.ListFunctionsOutput, error) {
-		p.calls++
-		n := p.index(in.Marker)
-		return &lambda.ListFunctionsOutput{
-			Functions: []lambdatypes.FunctionConfiguration{{
-				FunctionArn:  new("arn:aws:lambda:us-east-1:123456789012:function:page" + string(rune('a'+n))),
-				FunctionName: new("page" + string(rune('a'+n))),
-			}},
-			NextMarker: p.next(n),
-		}, nil
-	}
-	res := runWalk(t, clients, Params{})
-	if p.calls != 3 {
-		t.Fatalf("the lambda walk called the API %d times over a 3-page response", p.calls)
-	}
-	if got := len(nodesOfType(res, ResourceTypeLambda)); got != 3 {
-		t.Fatalf("a 3-page function response yielded %d nodes", got)
-	}
-}
-
-func TestPagination_S3ContinuationTokenIsFollowed(t *testing.T) {
-	p := &pager{pages: 3}
-	clients := emptyClients()
-	clients.S3.(*fakeS3).listBuckets = func(in *s3.ListBucketsInput) (*s3.ListBucketsOutput, error) {
-		p.calls++
-		n := p.index(in.ContinuationToken)
-		return &s3.ListBucketsOutput{
-			Buckets:           []s3types.Bucket{{Name: new("bucket-page" + string(rune('a'+n)))}},
-			ContinuationToken: p.next(n),
-		}, nil
-	}
-	res := runWalk(t, clients, Params{})
-	if p.calls != 3 {
-		t.Fatalf("the s3 walk called the API %d times over a 3-page response", p.calls)
-	}
-	if got := len(nodesOfType(res, ResourceTypeS3Bucket)); got != 3 {
-		t.Fatalf("a 3-page bucket response yielded %d nodes", got)
+// TestPagination_EachTokenConventionIsFollowedToExhaustion serves one service
+// per row a 3-page response, one item per page, in that service's paging
+// convention, and requires three calls and three nodes: a walk that reads page
+// one reports a truncated account that looks exactly like a small one.
+func TestPagination_EachTokenConventionIsFollowedToExhaustion(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		install      func(clients *Clients, p *pager)
+		resourceType string
+	}{
+		{
+			name: "EC2 NextToken",
+			install: func(clients *Clients, p *pager) {
+				clients.EC2.(*fakeEC2).describeVpcs = func(in *ec2.DescribeVpcsInput) (*ec2.DescribeVpcsOutput, error) {
+					p.calls++
+					n := p.index(in.NextToken)
+					return &ec2.DescribeVpcsOutput{
+						Vpcs:      []ec2types.Vpc{{VpcId: new("vpc-page" + string(rune('a'+n)))}},
+						NextToken: p.next(n),
+					}, nil
+				}
+			},
+			resourceType: ResourceTypeVPC,
+		},
+		{
+			name: "IAM Marker and IsTruncated",
+			install: func(clients *Clients, p *pager) {
+				clients.IAM.(*fakeIam).listRoles = func(in *iam.ListRolesInput) (*iam.ListRolesOutput, error) {
+					p.calls++
+					n := p.index(in.Marker)
+					marker := p.next(n)
+					return &iam.ListRolesOutput{
+						Roles: []iamtypes.Role{{
+							Arn:      new("arn:aws:iam::123456789012:role/page" + string(rune('a'+n))),
+							RoleName: new("page" + string(rune('a'+n))),
+						}},
+						// IAM SIGNALS WITH IsTruncated AND CARRIES THE MARKER SEPARATELY, so a
+						// walk that read the marker alone would stop on the last page's nil and
+						// one that read IsTruncated alone would loop forever on page one.
+						IsTruncated: marker != nil,
+						Marker:      marker,
+					}, nil
+				}
+			},
+			resourceType: ResourceTypeIAMRole,
+		},
+		{
+			name: "Lambda NextMarker",
+			install: func(clients *Clients, p *pager) {
+				clients.Lambda.(*fakeLambda).listFunctions = func(in *lambda.ListFunctionsInput) (*lambda.ListFunctionsOutput, error) {
+					p.calls++
+					n := p.index(in.Marker)
+					return &lambda.ListFunctionsOutput{
+						Functions: []lambdatypes.FunctionConfiguration{{
+							FunctionArn:  new("arn:aws:lambda:us-east-1:123456789012:function:page" + string(rune('a'+n))),
+							FunctionName: new("page" + string(rune('a'+n))),
+						}},
+						NextMarker: p.next(n),
+					}, nil
+				}
+			},
+			resourceType: ResourceTypeLambda,
+		},
+		{
+			name: "S3 ContinuationToken",
+			install: func(clients *Clients, p *pager) {
+				clients.S3.(*fakeS3).listBuckets = func(in *s3.ListBucketsInput) (*s3.ListBucketsOutput, error) {
+					p.calls++
+					n := p.index(in.ContinuationToken)
+					return &s3.ListBucketsOutput{
+						Buckets:           []s3types.Bucket{{Name: new("bucket-page" + string(rune('a'+n)))}},
+						ContinuationToken: p.next(n),
+					}, nil
+				}
+			},
+			resourceType: ResourceTypeS3Bucket,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &pager{pages: 3}
+			clients := emptyClients()
+			tc.install(clients, p)
+			res := runWalk(t, clients, Params{})
+			if p.calls != 3 {
+				t.Fatalf("the %s walk called the API %d times over a 3-page response; it stopped short", tc.name, p.calls)
+			}
+			if got := len(nodesOfType(res, tc.resourceType)); got != 3 {
+				t.Fatalf("a 3-page %s response yielded %d nodes; a walk that reads page one reports a truncated "+
+					"account that looks exactly like a small one", tc.name, got)
+			}
+		})
 	}
 }
 

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build policing
+
 package main
 
 import (
@@ -8,79 +10,103 @@ import (
 	"testing"
 )
 
-// readme_registration_test.go — THE README HAS TO TELL AN OPERATOR HOW TO
-// REGISTER THIS COLLECTOR, and registration is a config file plus one command.
+// TestREADME_ShipsTheInstallPointerTheRegistrationAndTheContextBlock reads this
+// module's README once and checks, one subtest per section, what a reader needs
+// from it: where the released binaries live, how to register this collector,
+// and the declared context block an operator installs. Each subtest looks for
+// phrases, not wording, so the prose can be rewritten freely.
 //
-// This collector was built into the knowledge client until the built-in cloud
-// and log collectors were removed. Nothing registers it now except an entry in a
-// `collectors.json` file, so a README that documents the environment and the
-// tool but never names the file or the command that writes it leaves the reader
-// with no way to install what they just built.
-//
-// WHY BOTH HALVES ARE ASSERTED. The file name alone sends a reader to hand-edit
-// JSON when a command exists; the command alone hides where the entry lands and
-// which scope it lands in. Each half is checked separately so a failure names
-// which one is missing.
-//
-// THE LENGTH FLOOR IS THE KNOWN POSITIVE. A missing README fails the read; a
-// TRUNCATED one would satisfy the floor and fail the content assertions, so the
-// floor is what distinguishes "the file is not there" from "the file does not
-// say it".
-func TestREADME_NamesTheConfigFileAndTheAddInvocation(t *testing.T) {
+// The length floor is the known positive: a missing README fails the read, and a
+// truncated one fails the floor rather than the phrase checks below.
+func TestREADME_ShipsTheInstallPointerTheRegistrationAndTheContextBlock(t *testing.T) {
 	body, err := os.ReadFile("README.md")
 	if err != nil {
-		t.Fatalf("read README.md: %v", err)
+		t.Fatalf("this module's README could not be read: %v", err)
 	}
 	text := string(body)
-	if len(text) < 1000 {
+	if len(text) < 2000 {
 		t.Fatalf("README.md is %d bytes, too short to be this module's documentation; "+
 			"the assertions below would pass or fail for the wrong reason", len(text))
 	}
 
-	if !strings.Contains(text, "collectors.json") {
-		t.Errorf("README.md never names `collectors.json`. Registration IS that file — an entry in " +
-			"~/.knowledge/collectors.json or <repo>/.knowledge/collectors.json — and a reader who has " +
-			"built the binary has nowhere to put it")
-	}
-
-	const verb = "knowledge collector add"
-	if !strings.Contains(text, verb) {
-		t.Errorf("README.md never shows the `%s` invocation. The entry can be hand-written, but the "+
-			"command is what an operator reaches for first, and it is the same one `knowledge collector "+
-			"list` prints for a legacy family", verb)
-	}
-
-	// The invocation has to be THIS collector's, not a copied neighbour's: the
-	// family name and the tool name are what a reader types, and a wrong pair
-	// writes an entry that dials a provider which does not answer to it.
-	const (
-		family = "loki"
-		tool   = "collect_loki_logs"
-	)
-	var found bool
-	for line := range strings.SplitSeq(text, "\n") {
-		if !strings.Contains(line, verb) {
-			continue
+	// The "Installing it" section names the knowledge-contrib repository and its
+	// install script, the route from this document to a released binary.
+	t.Run("InstallingPointer", func(t *testing.T) {
+		const heading = "## Installing it"
+		_, rest, ok := strings.Cut(text, heading)
+		if !ok {
+			t.Fatalf("README.md carries no %q section; that section is where a reader is told how to get the binary", heading)
 		}
-		// THE TRAILING SPACE ON THE TOOL NEEDLE IS LOAD-BEARING, and its absence
-		// made this whole assertion vacuous for five of the eight collectors.
-		// Every collector tool name in the tree begins with "collect", and five
-		// modules use the framework default "collect" verbatim, so without the
-		// delimiter "--tool collect" is a PREFIX of "--tool collect_aws" and a
-		// copied neighbour's invocation satisfied the needle. Measured before the
-		// fix: substituting a neighbour's tool into the README reddened aws,
-		// k8s-logs and loki and left azure, cloudwatch, gcp, k8s and stackdriver
-		// silent. With the delimiter the same mutation reds all eight, and every
-		// add invocation in the tree already puts a space after the tool value,
-		// so no README needed editing.
-		if strings.Contains(line, "--tool "+tool+" ") && strings.Contains(line, " "+family+" ") {
-			found = true
-			break
+		if end := strings.Index(rest, "\n## "); end >= 0 {
+			rest = rest[:end]
 		}
-	}
-	if !found {
-		t.Errorf("no `%s` line in README.md carries both this collector's tool (--tool %s) and its family "+
-			"name (%s). A copied neighbour's invocation registers the wrong provider under the wrong family",
-			verb, tool, family)
-	}
+		for _, want := range []string{"knowledge-contrib", "install script"} {
+			if !strings.Contains(rest, want) {
+				t.Errorf(`the %q section does not mention %q, so it does not tell a reader where the released binaries live or how to get one:
+%s`, heading, want, rest)
+			}
+		}
+	})
+
+	// Registration is an entry in a collectors.json file plus the command that
+	// writes it; each half is checked separately so a failure names which one is
+	// missing, and the add line must carry this collector's tool and family.
+	t.Run("Registration", func(t *testing.T) {
+		if !strings.Contains(text, "collectors.json") {
+			t.Errorf("README.md never names `collectors.json`. Registration IS that file — an entry in " +
+				"~/.knowledge/collectors.json or <repo>/.knowledge/collectors.json — and a reader who has " +
+				"built the binary has nowhere to put it")
+		}
+
+		const verb = "knowledge collector add"
+		if !strings.Contains(text, verb) {
+			t.Errorf("README.md never shows the `%s` invocation. The entry can be hand-written, but the "+
+				"command is what an operator reaches for first, and it is the same one `knowledge collector "+
+				"list` prints for a legacy family", verb)
+		}
+
+		const (
+			family = "loki"
+			tool   = "collect_loki_logs"
+		)
+		var found bool
+		for line := range strings.SplitSeq(text, "\n") {
+			if !strings.Contains(line, verb) {
+				continue
+			}
+			// The trailing space on the tool needle keeps "--tool collect" from
+			// matching as a prefix of a neighbour's "--tool collect_aws".
+			if strings.Contains(line, "--tool "+tool+" ") && strings.Contains(line, " "+family+" ") {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("no `%s` line in README.md carries both this collector's tool (--tool %s) and its family "+
+				"name (%s). A copied neighbour's invocation registers the wrong provider under the wrong family",
+				verb, tool, family)
+		}
+	})
+
+	// This module renders no config entry in Go, so the README's worked entry is
+	// the only artifact carrying the declared context block, and it must equal the
+	// rendered one. The prose names what the block's entries carry no reason for
+	// on the wire.
+	t.Run("ContextBlock", func(t *testing.T) {
+		fragment, err := RenderedContextBlock()
+		if err != nil {
+			t.Fatalf("rendering the declared context block: %v", err)
+		}
+		if !strings.Contains(text, fragment) {
+			t.Fatalf(`the README's worked entry does not carry this module's declared context block. Paste this into the entry:
+
+%s`, fragment)
+		}
+		for _, phrase := range []string{"EMITTED_BY", "gcp", "symbol_name"} {
+			if !strings.Contains(text, phrase) {
+				t.Errorf("the README ships a context block whose entries carry no reason on the wire, so "+
+					"it owes the reader %q in prose", phrase)
+			}
+		}
+	})
 }

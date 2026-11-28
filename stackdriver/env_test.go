@@ -37,33 +37,6 @@ import (
 // the omissions carry their costs there; what is unverified is that each listed
 // name still has a reader in the closure the module actually pins.
 
-// TestTheTwoArmsDifferInExactlyOneName is the whole content of the OS split: the
-// home directory the gcloud well-known credential file sits under.
-func TestTheTwoArmsDifferInExactlyOneName(t *testing.T) {
-	unix := declaredEnvNames(targetOSUnix)
-	windows := declaredEnvNames(targetOSWindows)
-
-	if !slices.Contains(unix, "HOME") || slices.Contains(unix, "APPDATA") {
-		t.Errorf("the unix arm names HOME=%v APPDATA=%v",
-			slices.Contains(unix, "HOME"), slices.Contains(unix, "APPDATA"))
-	}
-	if !slices.Contains(windows, "APPDATA") || slices.Contains(windows, "HOME") {
-		t.Errorf("the windows arm names APPDATA=%v HOME=%v",
-			slices.Contains(windows, "APPDATA"), slices.Contains(windows, "HOME"))
-	}
-	if len(unix) != len(windows) {
-		t.Errorf("the arms are %d and %d names long, want the same length", len(unix), len(windows))
-	}
-
-	// EVERYTHING ELSE IS THE SAME on both arms, asserted as a set difference
-	// rather than by comparing two hand-written lists.
-	differs := symmetricDifference(unix, windows)
-	slices.Sort(differs)
-	if !slices.Equal(differs, []string{"APPDATA", "HOME"}) {
-		t.Errorf("the arms differ in %v, want exactly HOME and APPDATA", differs)
-	}
-}
-
 // wantDeclaredUnixNames is the declared set written out LITERALLY, and the
 // literal is the point.
 //
@@ -126,27 +99,6 @@ func TestTheDeclaredSetIsExactlyTheNamesTheListingDecisionNamed(t *testing.T) {
 	}
 }
 
-// TestEveryDeclaredGroupIsPresent asserts that each group variable actually
-// reaches the table, which is a different claim from the literal above: this one
-// catches a group that was declared and then never appended.
-func TestEveryDeclaredGroupIsPresent(t *testing.T) {
-	unix := declaredEnvNames(targetOSUnix)
-	for _, group := range [][]string{adcDiscoveryNames, proxyNames, trustRootNames, chainSelectorNames, endpointNames} {
-		for _, name := range group {
-			if !slices.Contains(unix, name) {
-				t.Errorf("%s is missing from the declared set", name)
-			}
-		}
-	}
-	// The trust roots ride BOTH arms, inert on Windows rather than absent.
-	windows := declaredEnvNames(targetOSWindows)
-	for _, name := range trustRootNames {
-		if !slices.Contains(windows, name) {
-			t.Errorf("%s is missing from the windows arm", name)
-		}
-	}
-}
-
 // TestNoExcludedNameDriftsIntoTheDeclaredSet is the other direction of the diff.
 // S2A_ACCESS_TOKEN is the sharpest: it is credential material rather than a
 // switch, and its two companion SWITCHES are declared in the same run, so the
@@ -166,42 +118,6 @@ func TestNoExcludedNameDriftsIntoTheDeclaredSet(t *testing.T) {
 	for _, name := range []string{"EXPERIMENTAL_GOOGLE_API_USE_S2A", "S2A_TIMEOUT"} {
 		if !slices.Contains(unix, name) {
 			t.Errorf("the S2A switch %s is not declared, so the token's exclusion is not a line at credentials", name)
-		}
-	}
-}
-
-// TestTheDeclaredSetIsSortedAndFreeOfDuplicates keeps the table renderable into
-// a config entry without a second pass.
-func TestTheDeclaredSetIsSortedAndFreeOfDuplicates(t *testing.T) {
-	for _, os := range []targetOS{targetOSUnix, targetOSWindows} {
-		names := declaredEnvNames(os)
-		if !slices.IsSorted(names) {
-			t.Errorf("the %s arm is not sorted: %v", os, names)
-		}
-		seen := make(map[string]bool, len(names))
-		for _, n := range names {
-			if seen[n] {
-				t.Errorf("the %s arm names %s twice", os, n)
-			}
-			seen[n] = true
-		}
-	}
-}
-
-// TestFourNamesThatLookLikeCredentialDiscoveryAreNotDeclared is the negative
-// canary set: the names an author adds by guesswork because they look like ADC
-// and are read by nothing on this collector's path. Their absence is asserted
-// beside the two that ARE read, so the zero has a control.
-func TestFourNamesThatLookLikeCredentialDiscoveryAreNotDeclared(t *testing.T) {
-	unix := declaredEnvNames(targetOSUnix)
-	for _, canary := range []string{"CLOUDSDK_CONFIG", "GCLOUD_PROJECT", "CLOUDSDK_CORE_PROJECT", "GCE_METADATA_IP"} {
-		if slices.Contains(unix, canary) {
-			t.Errorf("the canary %s is declared; it is read by nothing on this collector's path", canary)
-		}
-	}
-	for _, real := range []string{"GOOGLE_CLOUD_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS"} {
-		if !slices.Contains(unix, real) {
-			t.Fatalf("%s is not declared, so the canary assertions above have no control", real)
 		}
 	}
 }

@@ -41,38 +41,13 @@ func TestEveryIDHelperProducesTheSourceProvidersSpelling(t *testing.T) {
 			want: "bitbucket:acme/Variable/workspace/TOKEN"},
 		{what: "repository variable", got: bbgraph.RepositoryVariableID("acme", "api", "TOKEN"),
 			want: "bitbucket:acme/Variable/repository/api/TOKEN"},
+		// The deployment variable id says env where the variable's scope
+		// metadata says deployment.
 		{what: "deployment variable", got: bbgraph.DeploymentVariableID("acme", "api", "production", "TOKEN"),
 			want: "bitbucket:acme/Variable/env/api/production/TOKEN"},
 	} {
 		if row.got != row.want {
 			t.Errorf("the %s id is %q, want %q", row.what, row.got, row.want)
 		}
-	}
-}
-
-// TestTheDeploymentVariableIDSaysEnvAndNotDeployment is the one spelling a
-// reader is most likely to normalize away.
-//
-// THE SOURCE PROVIDER MINTS `env` IN THE ID while storing `deployment` as the
-// variable's scope metadata, so the two are deliberately different strings. A
-// helper "corrected" to use the scope word would orphan every stored query that
-// names one of these ids.
-func TestTheDeploymentVariableIDSaysEnvAndNotDeployment(t *testing.T) {
-	got := bbgraph.DeploymentVariableID("acme", "api", "production", "TOKEN")
-	if got != "bitbucket:acme/Variable/env/api/production/TOKEN" {
-		t.Errorf("the deployment variable id is %q", got)
-	}
-}
-
-// TestTheRunnerAndLabelIDsCarryNoRepository. Both are keyed on the workspace
-// alone, and that is what makes one runner reached from two scopes one node and
-// one label carried by many runners one node.
-func TestTheRunnerAndLabelIDsCarryNoRepository(t *testing.T) {
-	if got := bbgraph.RunnerID("acme", "{r}"); got != "bitbucket:acme/Runner/{r}" {
-		t.Errorf("the runner id is %q; it names no repository on either scope arm", got)
-	}
-	if got := bbgraph.LabelID("acme", "linux"); got != "bitbucket:acme/Label/linux" {
-		t.Errorf("the label id is %q; a per-repository label id would mint one node per "+
-			"repository for a label the whole workspace shares", got)
 	}
 }

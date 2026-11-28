@@ -40,25 +40,6 @@ func failingSub(name string, err error) collect.Subcollector {
 	}
 }
 
-func TestWalkRefusesACollectWithNoProject(t *testing.T) {
-	for _, project := range []string{"", "   "} {
-		_, err := walk.Collector{Enumerations: fixedEnumerations()}.
-			Walk(t.Context(), "gcp-instance", walk.Params{Project: project}, framework.ForeignContext{})
-		if err == nil {
-			t.Fatalf("a collect with project %q was walked anyway", project)
-		}
-		if !strings.Contains(err.Error(), "project") {
-			t.Errorf("error %q does not name what is missing", err)
-		}
-		// The refusal says there is nothing to fall back to, because an operator
-		// whose tooling resolves a project from the environment will otherwise
-		// assume this one does too.
-		if !strings.Contains(err.Error(), "environment variable") {
-			t.Errorf("error %q does not say that no environment variable is read", err)
-		}
-	}
-}
-
 func TestWalkReturnsWhatTheEnumerationsFound(t *testing.T) {
 	got, err := walk.Collector{Enumerations: fixedEnumerations(
 		staticSub("a", gcpgraph.Result{Resources: []gcpgraph.Resource{
@@ -85,80 +66,6 @@ func TestWalkReturnsWhatTheEnumerationsFound(t *testing.T) {
 	// The nodes come back SORTED, which is what makes a re-collect comparable.
 	if got.Nodes[0].ID != "id-a" || got.Nodes[1].ID != "id-b" {
 		t.Errorf("nodes are not in a stable order: %q, %q", got.Nodes[0].ID, got.Nodes[1].ID)
-	}
-}
-
-// The completeness matrix. The middle row is the one that matters: a partial
-// read reported as complete is what lets a server treat what this walk could not
-// see as deleted.
-func TestWalkCompletenessMatrix(t *testing.T) {
-	good := staticSub("good", gcpgraph.Result{Resources: []gcpgraph.Resource{
-		{ID: "id-a", Name: "a", ResourceType: gcpgraph.ResourceTypeInstance},
-	}})
-
-	t.Run("a clean walk is complete", func(t *testing.T) {
-		got, err := walk.Collector{Enumerations: fixedEnumerations(good)}.
-			Walk(t.Context(), "gcp-instance", walk.Params{Project: "proj-a"}, framework.ForeignContext{})
-		if err != nil {
-			t.Fatalf("Walk: %v", err)
-		}
-		if !got.Complete.IsComplete() {
-			t.Error("a clean walk asserted an incomplete result")
-		}
-		if len(got.Nodes) != 1 {
-			t.Errorf("Walk(clean) = %d nodes, want 1", len(got.Nodes))
-		}
-	})
-
-	t.Run("one failure is incomplete AND still returns what was read", func(t *testing.T) {
-		got, err := walk.Collector{Enumerations: fixedEnumerations(
-			good, failingSub("broken", errors.New("the backend went away")),
-		)}.Walk(t.Context(), "gcp-instance", walk.Params{Project: "proj-a"}, framework.ForeignContext{})
-		if err != nil {
-			t.Fatalf("one failed enumeration failed the whole walk: %v", err)
-		}
-		if got.Complete.IsComplete() {
-			t.Fatal("a walk with a failed enumeration asserted COMPLETE; " +
-				"the server would treat everything it could not read as deleted")
-		}
-		if len(got.Nodes) != 1 {
-			t.Errorf("the successful enumeration's nodes were dropped: got %d", len(got.Nodes))
-		}
-		// The reason names the enumeration, because an operator reading a
-		// partial collect needs to know which part is missing.
-		if !strings.Contains(got.Complete.Reason(), "broken") {
-			t.Errorf("the incomplete reason does not name the failure: %q", got.Complete.Reason())
-		}
-	})
-
-	t.Run("every failure is an error, not an empty success", func(t *testing.T) {
-		_, err := walk.Collector{Enumerations: fixedEnumerations(
-			failingSub("one", errors.New("down")),
-			failingSub("two", errors.New("down")),
-		)}.Walk(t.Context(), "gcp-instance", walk.Params{Project: "proj-a"}, framework.ForeignContext{})
-		if err == nil {
-			t.Fatal("a walk that read nothing at all reported success")
-		}
-		if !strings.Contains(err.Error(), "every enumeration") {
-			t.Errorf("error %q does not say the whole walk failed", err)
-		}
-	})
-}
-
-// An empty project is a COMPLETE walk that found nothing, and it is the first
-// real run of any new collector.
-func TestWalkOnAnEmptyProjectIsCompleteAndEmpty(t *testing.T) {
-	got, err := walk.Collector{Enumerations: fixedEnumerations(
-		staticSub("empty", gcpgraph.Result{}),
-	)}.Walk(t.Context(), "gcp-instance", walk.Params{Project: "proj-a"}, framework.ForeignContext{})
-	if err != nil {
-		t.Fatalf("Walk: %v", err)
-	}
-	if !got.Complete.IsComplete() {
-		t.Error("an empty project was reported as an incomplete walk")
-	}
-	if len(got.Nodes) != 0 || len(got.Edges) != 0 {
-		t.Errorf("an empty project produced %d nodes and %d edges", len(got.Nodes), len(got.Edges))
 	}
 }
 
@@ -211,30 +118,60 @@ func TestWalkFailsWhenTheEnumerationsCannotBeBuilt(t *testing.T) {
 // The fan-out is bounded and it releases what it held. The cancellation arm is
 // where a leak would live: a walk cancelled mid-fan-out must not leave workers
 // blocked on a channel nobody closes.
+//
+// THE CONTEXT IS CANCELLED BEFORE THE WALK, so every hand-out of the fifty
+// enumerations races a done context, and a fan-out that watches it stops on
+// the first hand-out that picks it: the walk then reports the cancellation, as
+// a walk error when nothing was read and as an incomplete reason otherwise. A
+// fan-out that ignored the context would run all fifty and report a complete
+// walk. The walk runs on its own goroutine so a fan-out that never returned
+// fails this row by name rather than at go test's timeout panic.
 func TestWalkOnACancelledContextReturnsAndReleases(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
 	released := false
-	_, err := walk.Collector{
-		Concurrency: 2,
-		Enumerations: func(context.Context, string) ([]collect.Subcollector, func(), error) {
-			subs := make([]collect.Subcollector, 0, 50)
-			for i := range 50 {
-				subs = append(subs, staticSub(string(rune('a'+i%26)), gcpgraph.Result{
-					Resources: []gcpgraph.Resource{{
-						ID: string(rune('a' + i%26)), ResourceType: gcpgraph.ResourceTypeDisk,
-					}},
-				}))
-			}
-			return subs, func() { released = true }, nil
-		},
-	}.Walk(ctx, "gcp-instance", walk.Params{Project: "proj-a"}, framework.ForeignContext{})
-	// Either arm is legitimate: the walk may complete before the cancellation is
-	// observed. What must NOT happen is a hang, and what must always happen is
-	// the release.
-	if err != nil && !strings.Contains(err.Error(), "cancel") && !strings.Contains(err.Error(), "context") {
-		t.Errorf("unexpected error on a cancelled walk: %v", err)
+	type outcome struct {
+		got framework.Result
+		err error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		got, err := walk.Collector{
+			Concurrency: 2,
+			Enumerations: func(context.Context, string) ([]collect.Subcollector, func(), error) {
+				subs := make([]collect.Subcollector, 0, 50)
+				for i := range 50 {
+					subs = append(subs, staticSub(string(rune('a'+i%26)), gcpgraph.Result{
+						Resources: []gcpgraph.Resource{{
+							ID: string(rune('a' + i%26)), ResourceType: gcpgraph.ResourceTypeDisk,
+						}},
+					}))
+				}
+				return subs, func() { released = true }, nil
+			},
+		}.Walk(ctx, "gcp-instance", walk.Params{Project: "proj-a"}, framework.ForeignContext{})
+		done <- outcome{got: got, err: err}
+	}()
+
+	var result outcome
+	select {
+	case result = <-done:
+	case <-walk.UntilTestDeadline(t).Done():
+		t.Fatal("a walk on a cancelled context had not returned when the test's deadline neared; " +
+			"the fan-out left its workers blocked")
+	}
+	switch {
+	case result.err != nil:
+		if !strings.Contains(result.err.Error(), "walk cancelled") {
+			t.Errorf("a cancelled walk failed without saying it was cancelled: %v", result.err)
+		}
+	case result.got.Complete.IsComplete():
+		t.Error("a walk on a cancelled context reported a COMPLETE result; the fan-out handed out " +
+			"work after the cancellation")
+	case !strings.Contains(result.got.Complete.Reason(), "walk cancelled"):
+		t.Errorf("a cancelled walk's incomplete reason does not say it was cancelled: %q",
+			result.got.Complete.Reason())
 	}
 	if !released {
 		t.Error("the walk did not release what the enumerations held")

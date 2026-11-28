@@ -51,12 +51,15 @@ func dialSpawnedCollector(t *testing.T, mode string) *mcp.ClientSession {
 	return session
 }
 
-// TestTheSpawnedProviderAdvertisesTheFourNamedInputs is the input-naming row.
-// The framework advertises the CONTRACT's top level and splices in the schema
-// inferred from this module's own params type, so the names inside `params` are
-// this module's to get right — and a caller naming an input the sub-schema does
-// not declare is refused before the call rather than ignored.
-func TestTheSpawnedProviderAdvertisesTheFourNamedInputs(t *testing.T) {
+// TestTheSpawnedProviderAdvertisesItsInputsInsideTheContractsTopLevel lists
+// the collect tool a real child serves. The framework advertises the CONTRACT's
+// top level and splices in the schema inferred from this module's own params
+// type, so the names inside `params` are this module's to get right (a caller
+// naming an input the sub-schema does not declare is refused before the call),
+// and they ride INSIDE params: a provider that pushed them to the top level
+// would tighten the contract's required list, and every collect the client
+// sends without that key would be refused before the call as a client bug.
+func TestTheSpawnedProviderAdvertisesItsInputsInsideTheContractsTopLevel(t *testing.T) {
 	session := dialSpawnedCollector(t, spawnRecorded)
 	tools, err := session.ListTools(t.Context(), nil)
 	if err != nil {
@@ -71,30 +74,16 @@ func TestTheSpawnedProviderAdvertisesTheFourNamedInputs(t *testing.T) {
 			t.Errorf("the params sub-schema declares no %q; it declares %v", want, sortedNames(props))
 		}
 	}
-}
 
-// TestTheAdvertisedTopLevelStaysTheContractsOwn is the paired assertion: this
-// module's inputs ride INSIDE params rather than beside it. A provider that
-// pushed them to the top level would tighten the contract's own required list,
-// and every collect the client sends without that key would be refused before
-// the call as a client bug.
-func TestTheAdvertisedTopLevelStaysTheContractsOwn(t *testing.T) {
-	session := dialSpawnedCollector(t, spawnRecorded)
-	tools, err := session.ListTools(t.Context(), nil)
-	if err != nil {
-		t.Fatalf("listing tools: %v", err)
-	}
-	doc := schemaDocument(t, tools.Tools[0].InputSchema)
-
+	doc := schemaDocument(t, tool.InputSchema)
 	required, _ := doc["required"].([]any)
 	if len(required) != 1 || required[0] != "id" {
 		t.Errorf("the advertised top-level required list is %v, want exactly [id]", required)
 	}
-
 	// THE THREE THE CONTRACT ITSELF DECLARES. `context` is the client-filled
-	// foreign-graph block, which is the contract's own property rather than this
-	// collector's: the framework advertises the contract file with only `params`
-	// spliced, so a fourth name here would be this module widening the top level.
+	// foreign-graph block, the contract's own property: the framework advertises
+	// the contract file with only `params` spliced, so a fourth name here would
+	// be this module widening the top level.
 	contractTop := map[string]bool{"id": true, "params": true, "context": true}
 	top, _ := doc["properties"].(map[string]any)
 	for name := range top {
@@ -110,12 +99,15 @@ func TestTheAdvertisedTopLevelStaysTheContractsOwn(t *testing.T) {
 }
 
 // TestTheSpawnedProviderAnswersACollectOverStdio is the whole served path
-// through a real child: connect, call, decode the envelope.
+// through a real child: connect, call, decode the envelope. The collect declares
+// no cloud context, so it emits no proxy, EMITTED_BY or CORRELATES_WITH; that is
+// the control the declared-context round trip needs, since the block is what
+// makes the difference, and the log graph proper is its known positive.
 func TestTheSpawnedProviderAnswersACollectOverStdio(t *testing.T) {
 	session := dialSpawnedCollector(t, spawnRecorded)
 	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
 		Name:      toolName,
-		Arguments: map[string]any{"id": "collect-1", "params": map[string]any{"project": "fulminate-services"}},
+		Arguments: map[string]any{"id": "collect-1", "params": map[string]any{"project": "p"}},
 	})
 	if err != nil {
 		t.Fatalf("calling the tool: %v", err)
@@ -149,6 +141,19 @@ func TestTheSpawnedProviderAnswersACollectOverStdio(t *testing.T) {
 			t.Errorf("node %d crossed the wire with id %q and type %q", i, n.ID, n.Type)
 		}
 	}
+
+	got := decodeEnvelope(t, res)
+	if n := got.nodesOfType(nodeTypeProxy); len(n) != 0 {
+		t.Errorf("CallTool(collect, no context) = %d %s nodes with no declared context", len(n), nodeTypeProxy)
+	}
+	for _, edgeType := range []string{edgeTypeEmittedBy, edgeTypeCorrelatesWith} {
+		if e := got.edgesOfType(edgeType); len(e) != 0 {
+			t.Errorf("CallTool(collect, no context) = %d %s edges with no declared context", len(e), edgeType)
+		}
+	}
+	if len(got.nodesOfType(nodeTypeLogTemplate)) == 0 || len(got.nodesOfType(nodeTypeLogStream)) == 0 {
+		t.Fatalf("the collect produced no log graph at all: %+v", got.NodeTypes())
+	}
 }
 
 // TestAnEmptyWalkCrossesTheWireAsArraysNotNull is the empty-result cell over the
@@ -170,6 +175,11 @@ func TestAnEmptyWalkCrossesTheWireAsArraysNotNull(t *testing.T) {
 	for _, forbidden := range []string{`"nodes":null`, `"edges":null`} {
 		if contains(body, forbidden) {
 			t.Errorf("the empty envelope carries %s: %s", forbidden, body)
+		}
+	}
+	for _, required := range []string{`"nodes":[]`, `"edges":[]`} {
+		if !contains(body, required) {
+			t.Errorf("the empty envelope does not carry %s: %s", required, body)
 		}
 	}
 }
@@ -236,10 +246,8 @@ func TestTheBoundsThreeInputsBehaveDifferentlyOverTheWire(t *testing.T) {
 				Arguments: map[string]any{"id": "collect-1", "params": tc.params},
 			})
 			if err != nil {
-				if !tc.wantError {
-					t.Fatalf("refused before the call: %v", err)
-				}
-				return
+				t.Fatalf("the call failed at the protocol (%v); a refusal is a tool error naming the field, and "+
+					"an accepted bound reaches the walk", err)
 			}
 			if res.IsError != tc.wantError {
 				t.Fatalf("IsError = %v, want %v: %s", res.IsError, tc.wantError, renderContent(t, res))
@@ -248,25 +256,6 @@ func TestTheBoundsThreeInputsBehaveDifferentlyOverTheWire(t *testing.T) {
 				t.Errorf("the refusal does not name the field: %s", renderContent(t, res))
 			}
 		})
-	}
-}
-
-// TestABadParamRefusalCrossesTheWireAsAToolError is the failure arm over the
-// real transport: a refused collect is an error result rather than a successful
-// empty one, because the client treats the two completely differently.
-func TestABadParamRefusalCrossesTheWireAsAToolError(t *testing.T) {
-	session := dialSpawnedCollector(t, spawnRecorded)
-	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-		Name:      toolName,
-		Arguments: map[string]any{"id": "collect-1", "params": map[string]any{"project": ""}},
-	})
-	if err != nil {
-		// A transport-level error is also a refusal; either way it is not a
-		// successful empty collect.
-		return
-	}
-	if !res.IsError {
-		t.Fatalf("a collect with an empty project succeeded: %+v", res.StructuredContent)
 	}
 }
 

@@ -34,15 +34,17 @@ import (
 // long-lived collector process.
 //
 // The allowlist is deliberately EMPTY, and a collector that needs an entry does
-// not add it here — it writes its own TestMain with the entry, naming the
-// goroutine and saying why its lifetime legitimately exceeds the test that
-// started it. A shared allowlist would spend one collector's excuse on all nine.
+// not add it here — it passes the entry as an option from its own TestMain,
+// naming the goroutine and saying why its lifetime legitimately exceeds the test
+// that started it. A shared allowlist would spend one collector's excuse on all
+// nine. The options are forwarded to goleak.VerifyTestMain unchanged, so a
+// package that also owes a cleanup passes goleak.Cleanup the same way.
 //
 // A collector serving over streamable HTTP in its tests must drain the server's
 // sessions before the gate runs; see [DrainServerSessions] for what leaks
 // otherwise.
-func VerifyNoGoroutineLeaks(m *testing.M) {
-	goleak.VerifyTestMain(m)
+func VerifyNoGoroutineLeaks(m *testing.M, opts ...goleak.Option) {
+	goleak.VerifyTestMain(m, opts...)
 }
 
 // DrainServerSessions closes every session an mcp.Server still holds.

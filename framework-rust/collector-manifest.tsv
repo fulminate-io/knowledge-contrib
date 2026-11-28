@@ -16,4 +16,4 @@
 language	rust
 build	cargo build --locked
 test	cargo test --locked -- --nocapture
-ci_leg	framework-rust-tests
+ci_leg	collector-ports

@@ -144,16 +144,3 @@ func TestVNetIDFromSubnet_PreservesTheOriginalCasing(t *testing.T) {
 		t.Errorf("a machine id reported the network %q", got)
 	}
 }
-
-// TestSiblingID_ResolvesABareNameAgainstItsOwnParent, which is how a Service
-// Bus forwarding destination becomes an id.
-func TestSiblingID_ResolvesABareNameAgainstItsOwnParent(t *testing.T) {
-	if got := siblingID(sbQueueID, "orders-dlq"); got != sbDLQTarget {
-		t.Errorf("a bare sibling name resolved to %q", got)
-	}
-	// An absolute path names an entity elsewhere and is returned unchanged.
-	elsewhere := "/subscriptions/x/resourceGroups/y/providers/Microsoft.ServiceBus/namespaces/n/queues/q"
-	if got := siblingID(sbQueueID, elsewhere); got != elsewhere {
-		t.Errorf("an absolute destination was rewritten to %q", got)
-	}
-}

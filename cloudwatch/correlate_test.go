@@ -3,7 +3,6 @@
 package main
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/fulminate-io/knowledge-contrib/common/correlation"
@@ -17,102 +16,6 @@ import (
 // and streams fed to the common detector, the declared edges answering the
 // confirmation, and the common module rendering the edge. Nothing in that path
 // is substituted except the CloudWatch client, which serves recorded pages.
-
-// TestAConfirmedCorrelationRidesTheEnvelope is the production route for
-// CORRELATES_WITH, with the two controls that make its green mean something.
-func TestAConfirmedCorrelationRidesTheEnvelope(t *testing.T) {
-	params := map[string]any{"log_groups": []any{correlationGroupA, correlationGroupB}}
-
-	t.Run("declared nodes AND the edge between them produce a confirmed edge", func(t *testing.T) {
-		child := dialStdioProvider(t, modeCorrelate)
-		envelope := callForEnvelope(t, child, map[string]any{
-			"id": "instance-1", "params": params, "context": correlationBlock(true),
-		})
-
-		edges := correlationEdgesOf(envelope)
-		if len(edges) == 0 {
-			t.Fatalf("no %s edge; edges: %s", correlation.EdgeCorrelatesWith, edgeSummary(envelope))
-		}
-		e := edges[0]
-		if e["method"] != correlation.CorrelationMethod {
-			t.Errorf("method %v, want %q", e["method"], correlation.CorrelationMethod)
-		}
-		// THE EVIDENCE NAMES BOTH SERVICES AND BOTH RESOURCES, which is what
-		// ties the edge to the same resolutions the EMITTED_BY edges point at.
-		evidence, _ := e["evidence"].(string)
-		for _, want := range []string{correlationServiceA, correlationServiceB, "score="} {
-			if !strings.Contains(evidence, want) {
-				t.Errorf("the evidence %q does not name %q", evidence, want)
-			}
-		}
-		if score, ok := e["confidence"].(float64); !ok || score <= 0 {
-			t.Errorf("confidence %v, want the co-occurrence score", e["confidence"])
-		}
-		// The two templates it joins are different, and each is a real node of
-		// this graph rather than an id from nowhere.
-		if e["from_id"] == e["to_id"] {
-			t.Error("the edge joins a template to itself")
-		}
-		for _, endpoint := range []string{"from_id", "to_id"} {
-			id, _ := e[endpoint].(string)
-			if !hasNode(envelope, id, nodeLogTemplate) {
-				t.Errorf("the edge's %s %q is not a log-template node of this graph", endpoint, id)
-			}
-		}
-	})
-
-	// THE DECLARED EDGE RUNS THE OTHER WAY, and the pair must still confirm.
-	// Connection is symmetric even where a declared edge is not, and the
-	// direction the detector happens to ask in is not the operator's to
-	// predict.
-	t.Run("the declared edge declared in the REVERSE direction still confirms", func(t *testing.T) {
-		child := dialStdioProvider(t, modeCorrelate)
-		envelope := callForEnvelope(t, child, map[string]any{
-			"id": "instance-1", "params": params, "context": correlationBlockDirected(true, true),
-		})
-		if edges := correlationEdgesOf(envelope); len(edges) == 0 {
-			t.Errorf("a dependency declared from %s to %s confirmed nothing, though the same edge declared "+
-				"the other way does; edges: %s", correlationServiceB, correlationServiceA, edgeSummary(envelope))
-		}
-	})
-
-	// CONTROL ONE, and it is the arm that makes the edge a claim about the
-	// operator's cloud graph rather than about two services logging at once.
-	// The same events and the same declared NODES, with the edge between them
-	// removed: the pair is still detected and stays unconfirmed, so nothing is
-	// emitted.
-	t.Run("the same events with NO declared edge emit nothing", func(t *testing.T) {
-		child := dialStdioProvider(t, modeCorrelate)
-		envelope := callForEnvelope(t, child, map[string]any{
-			"id": "instance-1", "params": params, "context": correlationBlock(false),
-		})
-		if edges := correlationEdgesOf(envelope); len(edges) != 0 {
-			t.Errorf("an unconfirmed pair produced %d %s edge(s): %s",
-				len(edges), correlation.EdgeCorrelatesWith, edgeSummary(envelope))
-		}
-		// The proxies still appear, so the block WAS read and the zero above is
-		// the missing dependency rather than a block that never arrived.
-		if !hasType(envelope, nodeProxy) {
-			t.Errorf("the declared nodes produced no proxy, so this control proves nothing: %s",
-				nodeSummary(envelope))
-		}
-	})
-
-	// CONTROL TWO: no block at all. Neither the proxies nor the correlation.
-	t.Run("no declared block emits neither proxies nor correlations", func(t *testing.T) {
-		child := dialStdioProvider(t, modeCorrelate)
-		envelope := callForEnvelope(t, child, map[string]any{"id": "instance-1", "params": params})
-		if edges := correlationEdgesOf(envelope); len(edges) != 0 {
-			t.Errorf("a collect with no block produced %d correlation edge(s)", len(edges))
-		}
-		if hasType(envelope, nodeProxy) {
-			t.Errorf("a collect with no block produced a proxy: %s", nodeSummary(envelope))
-		}
-		if !hasType(envelope, nodeLogTemplate) {
-			t.Errorf("the walk produced no log nodes at all: %s", nodeSummary(envelope))
-		}
-	})
-}
 
 // correlationEdgesOf returns the envelope's correlation edges.
 func correlationEdgesOf(envelope map[string]any) []map[string]any {

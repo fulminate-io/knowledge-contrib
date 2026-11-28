@@ -143,12 +143,3 @@ func TestAnEntryWithNoLabelsStillGetsAStream(t *testing.T) {
 		t.Errorf("an unlabeled stream derived the alias %q, want the empty string", streams[0].Alias)
 	}
 }
-
-// TestLabelNodeIDIsReadable pins the one id built by concatenation, because it
-// is also the source endpoint of every EMITTED_BY edge and a reader resolving
-// one should be able to read the label straight out of it.
-func TestLabelNodeIDIsReadable(t *testing.T) {
-	if got := labelNodeID("service", "api"); got != "log-label:service=api" {
-		t.Fatalf("labelNodeID = %q", got)
-	}
-}

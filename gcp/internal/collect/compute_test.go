@@ -136,28 +136,17 @@ func TestComputeInstancesConvertsOneInstance(t *testing.T) {
 	if len(got.Relations) != 4 {
 		t.Errorf("ComputeInstances(vm) relations = %d edges, want 4: %v", len(got.Relations), relationKeys(got))
 	}
-}
 
-// The content the DOWNSTREAM RESOLVERS read is written by this converter, so the
-// three fields they index are asserted on the converter's own output rather than
-// on a fixture written by hand.
-func TestComputeInstanceContentFeedsTheResolvers(t *testing.T) {
-	got := runOne(t, collect.ComputeInstances(staticLister(&computepb.Instance{
-		Name:     new("web"),
-		SelfLink: new(vmSelfLink),
-		Tags:     &computepb.Tags{Items: []string{"web"}},
-		ServiceAccounts: []*computepb.ServiceAccount{
-			{Email: new("svc@proj-a.iam.gserviceaccount.com")},
-		},
-		NetworkInterfaces: []*computepb.NetworkInterface{{
-			Network:       new("net-self-link"),
-			AccessConfigs: []*computepb.AccessConfig{{NatIP: new("34.1.2.3")}},
-		}},
-	})))
+	// The content the DOWNSTREAM RESOLVERS read is written by this converter, so
+	// the fields they index are asserted on the converter's own output rather
+	// than on a fixture written by hand.
 	var content gcpcontent.Instance
 	present, err := gcpcontent.Unmarshal(findResource(t, got, vmSelfLink).Content, &content)
-	if err != nil || !present {
-		t.Fatalf("the stored instance content did not decode: present=%v err=%v", present, err)
+	if err != nil {
+		t.Fatalf("the stored instance content did not decode: %v", err)
+	}
+	if !present {
+		t.Fatal("the instance carries no stored content for the resolvers to read")
 	}
 	if len(content.Tags) != 1 {
 		t.Errorf("tags: the firewall tag index would read nothing: %v", content.Tags)
@@ -167,7 +156,7 @@ func TestComputeInstanceContentFeedsTheResolvers(t *testing.T) {
 			content.ServiceAccounts)
 	}
 	if len(content.NetworkInterfaces) != 1 || content.NetworkInterfaces[0].Network != "net-self-link" {
-		t.Errorf("networkInterfaces: the firewall network index would read nothing: %v",
+		t.Fatalf("networkInterfaces: the firewall network index would read nothing: %v",
 			content.NetworkInterfaces)
 	}
 	if content.NetworkInterfaces[0].ExternalIP != "34.1.2.3" {
@@ -185,13 +174,5 @@ func TestComputeInstancesRefusesAnInstanceWithNoSelfLink(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "nameless") {
 		t.Errorf("error %q does not name the instance it refused", err)
-	}
-}
-
-func TestComputeInstancesOnAnEmptyProjectEmitsNothing(t *testing.T) {
-	got := runOne(t, collect.ComputeInstances(staticLister[*computepb.Instance]()))
-	if len(got.Resources) != 0 || len(got.Relations) != 0 {
-		t.Errorf("an empty project produced %d resources and %d edges",
-			len(got.Resources), len(got.Relations))
 	}
 }

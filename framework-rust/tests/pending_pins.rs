@@ -174,17 +174,17 @@ fn go_const_value(source: &str, name: &str) -> Option<String> {
 }
 
 // ===========================================================================
-// PIN 1 — the port contract: the manifest's FILE NAME and its four keys.
+// PIN 1 — the port contract: the manifest's FILE NAME, its required keys and
+// its optional ones.
 //
 // OWNED BY: the change that adds the non-Go port class to the three collector
 // censuses and the publish sweep. It declares the manifest's name and keys in
 // ONE file all four readers parse, so this crate's manifest and those readers
 // cannot drift.
 //
-// THE COMPARISON IS TWO-WAY. A subset check passes a crate that carries extra
-// keys the contract does not define and passes a contract that grew a key the
-// crate does not carry; only equality reds on a rename in EITHER direction,
-// which is the whole point of pinning against a declaration rather than a memory.
+// THE COMPARISON IS TWO-WAY. The crate must carry every `manifest-key` row, and
+// every key it carries must be a `manifest-key` or a `manifest-optional-key` row,
+// so a rename on EITHER side reds here.
 // ===========================================================================
 #[test]
 fn pin_1_this_crates_manifest_matches_the_declared_port_contract() {
@@ -204,7 +204,7 @@ fn pin_1_this_crates_manifest_matches_the_declared_port_contract() {
             "pin 1",
             "the port-class census change",
             &format!("{} — the one declaration of what a port directory's manifest is called and which keys it carries", contract_path.display()),
-            "the manifest's file name equals the contract's `manifest` row, and this crate's key set EQUALS the contract's `manifest-key` set, both directions",
+            "the manifest's file name equals the contract's `manifest` row, and this crate's key set holds every `manifest-key` row and nothing beyond them and the `manifest-optional-key` rows",
         );
         return;
     }
@@ -233,15 +233,25 @@ fn pin_1_this_crates_manifest_matches_the_declared_port_contract() {
          carry it; rename this crate's manifest to match"
     );
 
+    let optional_keys: BTreeSet<String> = contract
+        .iter()
+        .filter(|(k, _)| k == "manifest-optional-key")
+        .map(|(_, v)| v.clone())
+        .collect();
     let carried: BTreeSet<String> = tsv_rows(&read(&manifest))
         .into_iter()
         .map(|(k, _)| k)
         .collect();
-    assert_eq!(
-        carried, declared_keys,
-        "this crate's {declared_name} declares the key set {carried:?} and the port contract \
-         declares {declared_keys:?}; they must be EQUAL, so a key added or renamed on either \
-         side reds here"
+    let missing: BTreeSet<&String> = declared_keys.difference(&carried).collect();
+    let unknown: BTreeSet<&String> = carried
+        .iter()
+        .filter(|k| !declared_keys.contains(*k) && !optional_keys.contains(*k))
+        .collect();
+    assert!(
+        missing.is_empty() && unknown.is_empty(),
+        "this crate's {declared_name} declares the key set {carried:?}; the port contract \
+         requires {declared_keys:?} and lists {optional_keys:?} as optional, so it misses \
+         {missing:?} and declares {unknown:?} that no reader reads"
     );
 
     // ...and the crate declares the language the contract lists a source

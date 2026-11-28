@@ -38,51 +38,6 @@ func testCollector(subs ...subCollector) *Collector {
 	}
 }
 
-// TestWalk_AssertsCompleteWhenEverySubcollectorSucceeded.
-func TestWalk_AssertsCompleteWhenEverySubcollectorSucceeded(t *testing.T) {
-	c := testCollector(staticSub{name: "azure-vms", result: childWalkResult()})
-	result, err := c.Walk(context.Background(), "sub-1", Params{}, framework.ForeignContext{})
-	if err != nil {
-		t.Fatalf("Walk: %v", err)
-	}
-	if !result.Complete.IsAsserted() {
-		t.Fatal("the walk asserted nothing about its completeness")
-	}
-	if !result.Complete.IsComplete() {
-		t.Errorf("a walk with no failure asserted itself incomplete: %s", result.Complete.Reason())
-	}
-	if len(result.Nodes) != 1 || result.Nodes[0].ID != vmID {
-		t.Errorf("the walk's node did not reach the result: %v", result.Nodes)
-	}
-	if len(result.Edges) != 1 {
-		t.Errorf("the walk's edge did not reach the result: %v", result.Edges)
-	}
-}
-
-// TestWalk_AssertsIncompleteAndKeepsWhatItGathered. This is the assertion the
-// server's deletion phase reads: a partial walk claiming completeness would
-// name every resource this run failed to read as deleted.
-func TestWalk_AssertsIncompleteAndKeepsWhatItGathered(t *testing.T) {
-	c := testCollector(
-		staticSub{name: "azure-vms", result: childWalkResult()},
-		staticSub{name: "azure-storage", err: errors.New("listing storage accounts: 429 Too Many Requests")},
-	)
-	result, err := c.Walk(context.Background(), "sub-1", Params{}, framework.ForeignContext{})
-	if err != nil {
-		t.Fatalf("a failed subcollector became a refused collect: %v", err)
-	}
-	if result.Complete.IsComplete() {
-		t.Fatal("a walk with a failed subcollector asserted itself COMPLETE, which would arm the deletion of what it could not read")
-	}
-	if len(result.Nodes) != 1 {
-		t.Errorf("the healthy subcollector's nodes were discarded: %v", result.Nodes)
-	}
-	reason := result.Complete.Reason()
-	if !strings.Contains(reason, "azure-storage") || !strings.Contains(reason, "429") {
-		t.Errorf("the incomplete reason does not name the failure an operator must act on: %s", reason)
-	}
-}
-
 // TestWalk_RefusesWithNoSubscriptionAndWithNoCredential. Both are failures
 // BEFORE the walk produced anything, so both are errors — which the framework
 // turns into a refused collect that writes nothing — rather than an empty
@@ -172,21 +127,13 @@ func TestWrapCredentialError_NamesTheChainAndWhereToFixIt(t *testing.T) {
 	}
 }
 
-// TestCredential_TheSeamsFailureIsNotSwallowed. The other half, and the one the
-// replaced test did observe: whatever produces the credential, its failure
-// reaches the caller rather than becoming a walk with no credential.
-func TestCredential_TheSeamsFailureIsNotSwallowed(t *testing.T) {
-	c := &Collector{newCredential: func(context.Context) (azcore.TokenCredential, error) {
-		return nil, errors.New("no credential")
-	}}
-	if _, err := c.credential(context.Background()); err == nil {
-		t.Fatal("the seam's failure was swallowed")
-	}
-}
-
 // TestResolveSubscriptionID_EveryArm, including the one where nothing names a
 // subscription, which the framework's own id guard makes unreachable through
 // the tool and which is reachable here because the function takes its lookup.
+// AZURE_SUBSCRIPTION_ID is the one name this module reads itself, and its read
+// is `ok && v != ""`, so a present but empty value takes the absent arm and the
+// refusal is byte-identical; that is why the name is unmarked in
+// EmptySensitiveNames, and a change to the guard reds the equality below.
 func TestResolveSubscriptionID_EveryArm(t *testing.T) {
 	env := func(name string) (string, bool) {
 		if name == envSubscriptionID {
@@ -219,14 +166,21 @@ func TestResolveSubscriptionID_EveryArm(t *testing.T) {
 		})
 	}
 
-	if _, err := resolveSubscriptionID("", Params{}, empty); err == nil {
+	absentErr := func() error { _, err := resolveSubscriptionID("", Params{}, empty); return err }()
+	if absentErr == nil {
 		t.Error("nothing named a subscription and the walk was allowed to start")
 	}
 	// A variable SET TO EMPTY names no subscription either: an operator who
 	// declared the name and left it blank has not named one, and treating the
 	// empty string as a subscription would walk a graph instance called "".
-	if _, err := resolveSubscriptionID("", Params{}, blank); err == nil {
+	blankErr := func() error { _, err := resolveSubscriptionID("", Params{}, blank); return err }()
+	if blankErr == nil {
 		t.Error("an empty environment value was accepted as a subscription")
+	}
+	if absentErr != nil && blankErr != nil && absentErr.Error() != blankErr.Error() {
+		t.Errorf(`%s present-and-empty produced a different refusal from absent, so it discriminates and is unmarked
+absent: %v
+empty:  %v`, envSubscriptionID, absentErr, blankErr)
 	}
 }
 

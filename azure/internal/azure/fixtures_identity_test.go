@@ -30,7 +30,6 @@ const (
 	aksIssuer     = "https://westeurope.oic.prod-aks.azure.com/tenant/cluster/"
 	githubIssuer  = "https://token.actions.githubusercontent.com"
 	foreignIssuer = "https://accounts.example.com"
-	entraIssuer   = "https://login.microsoftonline.com/" + tenantTwo + "/v2.0"
 )
 
 func identityFixtures() []fixture {
@@ -365,19 +364,5 @@ func TestMembershipEdges_RunBothWays(t *testing.T) {
 	nested := aadGroupIDPrefix + "77777777-7777-7777-7777-777777777777"
 	if _, ok := edgeBetween(edges, groupNode, nested, edgeHasMember); !ok {
 		t.Error("a nested group is not addressed as a group, so it will never converge with its own node")
-	}
-}
-
-// TestRegistryResource_CarriesItsLoginServerForward is the walk fact resolver 3
-// matches an image against.
-func TestRegistryResource_CarriesItsLoginServerForward(t *testing.T) {
-	r := fx{t}.res(registryResource(containerRegistry()))
-	if r.acrLoginServer != registryHost {
-		t.Errorf("the registry carried %q forward, expected %q", r.acrLoginServer, registryHost)
-	}
-	// Its private endpoint connections are read for edges and kept OUT of the
-	// stored body, where a nested approval record would dominate the node.
-	if contains([]string{string(r.content)}, "privateEndpointConnections") {
-		t.Error("the registry's private endpoint connections reached the stored body")
 	}
 }

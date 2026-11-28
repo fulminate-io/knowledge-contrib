@@ -18,9 +18,8 @@ import "github.com/fulminate-io/knowledge-contrib/framework"
 func (c *Collector) Describe() framework.Declaration {
 	return framework.Declaration{
 		Behavior: framework.BehaviorDeclaration{
-			Summarizable: new(true),
-			Embeddable:   new(true),
-			Syncable:     new(true),
+			Embeddable: new(true),
+			Syncable:   new(true),
 			// THE KEYWORD DOCUMENT IS THE THREE FIELDS THIS COLLECTOR FILLS. An
 			// Azure resource's searchable text is its name, its one-line summary
 			// and its ARM configuration body, and nothing else on the node is

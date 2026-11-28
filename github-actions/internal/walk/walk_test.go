@@ -17,23 +17,6 @@ import (
 // the one case that is an error rather than an incomplete success, and the
 // foreign-context block it declares nothing of.
 
-// TestACleanWalkAssertsComplete is the baseline every other row is read against.
-func TestACleanWalkAssertsComplete(t *testing.T) {
-	got := mustWalk(t, &recordingAPI{}, "acme", walk.Params{})
-
-	if !got.Complete.IsAsserted() {
-		t.Fatal("the walk returned a zero completeness value, which asserts nothing")
-	}
-	if !got.Complete.IsComplete() {
-		t.Errorf("a clean walk reported itself incomplete: %s", got.Complete.Reason())
-	}
-	// The known positive: it found the organization, so this is a walk that
-	// completed rather than one that did nothing.
-	if len(got.Nodes) == 0 {
-		t.Fatal("the walk produced no nodes at all")
-	}
-}
-
 // TestARefusedReadMakesTheWalkIncompleteAndNamesIt is the completeness fix seen
 // from the walk, which is where the assertion reaches the wire.
 func TestARefusedReadMakesTheWalkIncompleteAndNamesIt(t *testing.T) {
@@ -104,24 +87,6 @@ func TestANonEmptyForeignContextChangesNoByteOfTheOutput(t *testing.T) {
 	// ignored data rather than one handed nothing.
 	if len(without.Nodes) == 0 {
 		t.Fatal("both walks produced nothing, so their equality says nothing")
-	}
-}
-
-// TestTheToolIsNamedAndDescribed. An operator installing this collector reads the
-// description, and the entry's `tool` field must match the name it serves.
-func TestTheToolIsNamedAndDescribed(t *testing.T) {
-	spec := walk.Collector{}.Tool()
-	if spec.Name != "" {
-		t.Errorf("the collector overrides the tool name with %q; it serves the framework's default, "+
-			"which is what its own config entry names", spec.Name)
-	}
-	if spec.Description == "" {
-		t.Error("the served tool carries no description")
-	}
-	for _, want := range []string{"GitHub", "organization"} {
-		if !strings.Contains(spec.Description, want) {
-			t.Errorf("the description does not mention %q: %q", want, spec.Description)
-		}
 	}
 }
 

@@ -30,7 +30,7 @@ interface Seen {
 /** A declaration every fixture serves unless it overrides one. */
 export function fixtureDeclaration(): Declaration {
   return {
-    behavior: { summarizable: true, embeddable: false, syncable: true, embedFields: ["summary"] },
+    behavior: { embeddable: false, syncable: true, embedFields: ["summary"] },
     nodeTypes: ["issue"],
     edgeTypes: ["blocks"],
     environment: [{ name: "SAMPLE_TOKEN", class: "secret" }],

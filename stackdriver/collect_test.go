@@ -82,22 +82,6 @@ func TestACollectNamingNoBoundDrainsPastFiveThousandEntries(t *testing.T) {
 	}
 }
 
-// TestACallerNamedBoundIsHonoredWithNoCeiling is the other half: the bound stays
-// available as a FILTER the caller chose, at any size. A ceiling would be the
-// module refusing traffic on the caller's behalf, which is the thing the ruling
-// forbids; an explicit bound is the caller bounding their own request.
-func TestACallerNamedBoundIsHonoredWithNoCeiling(t *testing.T) {
-	for _, bound := range []int{1, 5000, 200001, 10000000} {
-		q, err := (params{Project: "p", MaxEntries: new(bound)}).toQuery()
-		if err != nil {
-			t.Fatalf("a bound of %d was refused: %v", bound, err)
-		}
-		if q.MaxEntries != bound {
-			t.Errorf("a bound of %d became %d", bound, q.MaxEntries)
-		}
-	}
-}
-
 // TestABoundEqualToTheEntryCountIsNotTruncated is the boundary cell: the bound
 // is reached exactly, and there is nothing left, so asserting truncation would
 // disable the server's deletion phase for no reason.
@@ -139,21 +123,6 @@ func TestAMidStreamFailureIsAFailure(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the error does not say %q: %v", want, err)
 		}
-	}
-}
-
-// TestAFailureOnTheFirstEntryIsAlsoAFailure is the arm that would pass even
-// under the inherited posture, kept so the row above reads as a posture rather
-// than as an accident of where the failure fell.
-func TestAFailureOnTheFirstEntryIsAlsoAFailure(t *testing.T) {
-	_, err := drainEntries(&fakeNexter{failAfter: 0, failWith: errors.New("x"), entries: nil}, "p", logQuery{})
-	if err != nil {
-		t.Fatalf("an empty iterator with failAfter 0 should exhaust cleanly, got %v", err)
-	}
-	_, err = drainEntries(
-		&fakeNexter{entries: recordedGCPEntries(), failAfter: 1, failWith: errors.New("x")}, "p", logQuery{})
-	if err == nil {
-		t.Fatalf("a failure on the second read returned no error")
 	}
 }
 

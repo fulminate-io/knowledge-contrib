@@ -5,6 +5,7 @@ package lokiapi
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -58,7 +59,13 @@ func TestEveryDeclaredNameEmptyVersusAbsent(t *testing.T) {
 	}
 	slices.Sort(want)
 
+	// THE ALL-ABSENT CONTROL: with every name absent the settings load, so the
+	// refusals below are not the outcome of a LoadSettings that refuses any
+	// environment at all.
 	baseline := loadOutcome(t, map[string]string{})
+	if strings.HasPrefix(baseline, "error: ") {
+		t.Fatalf("an environment with no name set was refused: %s", baseline)
+	}
 
 	var got []string
 	for _, name := range declared {
@@ -80,6 +87,39 @@ func TestEveryDeclaredNameEmptyVersusAbsent(t *testing.T) {
 		t.Errorf(`the names that tell present-and-empty apart from absent are %v, but the declaration marks %v
 a name measured here and not marked ships a README the installer gate will admit and a collect that then fails;
 a name marked here and not measured refuses a worked entry for no reason`, got, want)
+	}
+
+	// THE STRING-VALUED NAMES, WRITTEN OUT rather than read from the
+	// declaration: a name that goes inert and is unmarked in the same change
+	// satisfies the comparison above, and still reds here. Each set to the empty
+	// string is refused, naming itself and saying what is wrong. The reachable
+	// damage is why this is not a tidiness rule: an empty LOKI_BEARER_TOKEN sent
+	// an UNAUTHENTICATED request and reported nothing, an empty LOKI_AUTH_HEADER
+	// silently took the Authorization default, and an empty LOKI_ORG_ID queried
+	// the default tenant.
+	for _, name := range []string{
+		EnvUsername, EnvPassword, EnvBearerToken, EnvBearerTokenFile, EnvAuthHeader, EnvOrgID,
+		EnvCACertPath, EnvClientCertPath, EnvClientKeyPath, EnvHTTPProxyURL, EnvQueryTags,
+	} {
+		outcome := loadOutcome(t, map[string]string{name: ""})
+		switch {
+		case !strings.HasPrefix(outcome, "error: "):
+			t.Errorf("%s set to the empty string was treated as unset", name)
+		case !containsName(outcome, name):
+			t.Errorf("the refusal of an empty %s does not name the variable: %s", name, outcome)
+		case !strings.Contains(outcome, "empty string"):
+			t.Errorf("the refusal of an empty %s does not say what is wrong: %s", name, outcome)
+		}
+	}
+	// AND THE DEFAULT SURVIVES for the one name that has one: an ABSENT
+	// LOKI_AUTH_HEADER still takes Authorization, which is the behavior the
+	// empty-string refusal must not have replaced.
+	s, err := LoadSettings(mapLookup(map[string]string{EnvOrgID: "tenant-1"}))
+	if err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+	if s.AuthHeader != "Authorization" {
+		t.Errorf("AuthHeader = %q, want the default for an absent name", s.AuthHeader)
 	}
 
 	// THE ANTI-VACUITY CONTROL, in the same run and through the same driver: a

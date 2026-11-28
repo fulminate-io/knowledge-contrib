@@ -31,8 +31,8 @@ import (
 // THE BEHAVIOR BLOCK IS NOT A DEFAULT TO BE INHERITED. A graph registered
 // without the opt-in is collected, stored and walkable but never enters the
 // text index — the search reads zero and keeps reading zero, with nothing that
-// looks like a failure. So all three flags are written EXPLICITLY, and the
-// fields to index are named rather than left for something else to guess.
+// looks like a failure. So both flags are written EXPLICITLY, and the fields to
+// index are named rather than left for something else to guess.
 
 // registrationName is this collector's name in its config entry, and therefore
 // the GRAPH FAMILY its nodes land in. The two are the same string by design; a
@@ -42,27 +42,22 @@ const registrationName = "k8s"
 
 // behavior is the indexing opt-in this collector's graph needs.
 type behavior struct {
-	Summarizable bool `json:"summarizable"`
-	Embeddable   bool `json:"embeddable"`
-	Syncable     bool `json:"syncable"`
-	// The three field lists name WHAT to index. An empty list is not a
-	// sensible default here: a Kubernetes node's searchable text is its
-	// symbol name, its description and its body, and nothing else would be
-	// found by a search for a workload by name.
-	BM25Fields      []string `json:"bm25_fields"`
-	SummarizeFields []string `json:"summarize_fields"`
-	EmbedFields     []string `json:"embed_fields"`
+	Embeddable bool `json:"embeddable"`
+	Syncable   bool `json:"syncable"`
+	// The two field lists name WHAT to index: keyword search reads a node's
+	// symbol name and its body, and the embedding reads its summary
+	// (summarize).
+	BM25Fields  []string `json:"bm25_fields"`
+	EmbedFields []string `json:"embed_fields"`
 }
 
 // declaredBehavior is the opt-in this collector's registration carries.
 func declaredBehavior() behavior {
 	return behavior{
-		Summarizable:    true,
-		Embeddable:      true,
-		Syncable:        true,
-		BM25Fields:      []string{"symbol_name", "description", "content"},
-		SummarizeFields: []string{"content"},
-		EmbedFields:     []string{"summary", "description"},
+		Embeddable:  true,
+		Syncable:    true,
+		BM25Fields:  []string{"symbol_name", "content"},
+		EmbedFields: []string{"summary"},
 	}
 }
 

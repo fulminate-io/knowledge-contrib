@@ -2,6 +2,11 @@
 
 """Rows 33 and 35 — the non-Go manifest, and the class it puts this directory in.
 
+These rows read the port's manifest, its tree, and this repository's contract,
+workflow and scripts. They run under the manifest's `policing` command, `python3 -m
+unittest discover -p 'policing_*.py'`, and not under its `test` command, whose
+discovery reads test*.py only.
+
 WHAT THE MANIFEST IS FOR. The collectors censuses partition `cmd/collectors` by
 the presence of a `go.mod`, so a port is invisible to every one of them: no
 module, no lint pass, no cache family, no `dir:` leg, and a census that cannot see
@@ -296,11 +301,26 @@ class ContractAgreementPinTest(unittest.TestCase):
         self.assertIsNotNone(
             required, "%s declares no `manifest-key` rows; it declares %s" % (CONTRACT_RELATIVE, sorted(rows))
         )
+        optional = rows.get("manifest-optional-key", [])
         carried = [key for key, _ in manifest_pairs()]
         self.assertEqual(
-            sorted(carried),
-            sorted(required),
+            sorted(set(required) - set(carried)),
+            [],
             "the contract requires the keys %s and this port declares %s" % (sorted(required), sorted(carried)),
+        )
+        self.assertEqual(
+            sorted(set(carried) - set(required) - set(optional)),
+            [],
+            "the contract declares the keys %s and the optional keys %s, and this port declares %s"
+            % (sorted(required), sorted(optional), sorted(carried)),
+        )
+        tests_dir = os.path.dirname(os.path.abspath(__file__))
+        suite = sorted(n for n in os.listdir(tests_dir) if n.startswith("policing_") and n.endswith(".py"))
+        self.assertEqual(
+            "policing" in carried,
+            bool(suite),
+            "the manifest declares a `policing` command exactly when the port carries a policing suite; it "
+            "declares %s and tests/ carries %s" % (sorted(carried), suite),
         )
 
     def test_this_ports_source_extension_is_in_the_contracts_set(self):

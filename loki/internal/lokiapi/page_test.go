@@ -5,6 +5,7 @@ package lokiapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -246,28 +247,6 @@ func TestAWindowThatCannotNarrowAssertsIncomplete(t *testing.T) {
 	}
 }
 
-// TestTheCompleteArmIsReachableInTheSameShape is the control for the row above:
-// the same page count, one nanosecond apart instead of at one instant, walks on
-// and completes. Without it, "incomplete" would not be distinguishable from
-// "this fixture always says incomplete".
-func TestTheCompleteArmIsReachableInTheSameShape(t *testing.T) {
-	page := 0
-	f := newFakeLoki(t, func(map[string]string) (any, int) {
-		page++
-		if page == 1 {
-			return successBody(map[string]string{"app": "checkout"}, windowEndAt.UnixNano(), pageLimit), http.StatusOK
-		}
-		return successBody(map[string]string{"app": "checkout"}, windowStartAt.UnixNano()+10, 1), http.StatusOK
-	})
-	got, err := testClient(t, f.URL).Walk(context.Background(), Query{}, windowStartAt, windowEndAt)
-	if err != nil {
-		t.Fatalf("Walk: %v", err)
-	}
-	if !got.Complete {
-		t.Fatalf("the walk asserted incomplete: %s", got.Incomplete)
-	}
-}
-
 // TestAPageFailureFailsTheWalkRatherThanTruncatingIt. The built-in adapter
 // returns success after a mid-walk failure when earlier pages produced entries,
 // which reports a complete walk over a truncated window and lets the deletion
@@ -338,12 +317,14 @@ func TestAnUnreachableEndpointErrors(t *testing.T) {
 }
 
 // TestACancelledContextStopsTheWalkAndIsNotRetried. A cancelled context is the
-// caller's decision, so it must reach the caller as an error rather than be
-// retried as a transient failure.
+// caller's decision, so it must reach the caller as the request's own error
+// rather than be retried as a transient failure. The fake cannot count a
+// retry: net/http refuses a request on a done context before dialing, so every
+// attempt after a cancellation is refused locally. What tells the two apart is
+// the error: a cancellation classified as retryable goes to the backoff, which
+// returns its own "waiting to retry" error on the done context.
 func TestACancelledContextStopsTheWalkAndIsNotRetried(t *testing.T) {
-	requests := 0
 	f := newFakeLoki(t, func(map[string]string) (any, int) {
-		requests++
 		return successBody(map[string]string{"app": "c"}, windowEndAt.UnixNano(), pageLimit), http.StatusOK
 	})
 
@@ -353,11 +334,15 @@ func TestACancelledContextStopsTheWalkAndIsNotRetried(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := c.Walk(ctx, Query{}, windowStartAt, windowEndAt); err == nil {
+	_, err = c.Walk(ctx, Query{}, windowStartAt, windowEndAt)
+	if err == nil {
 		t.Fatal("a walk under a cancelled context returned no error")
 	}
-	if requests > 1 {
-		t.Fatalf("the cancelled request was retried %d times", requests)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("the walk's error does not carry the cancellation: %v", err)
+	}
+	if strings.Contains(err.Error(), "waiting to retry") {
+		t.Fatalf("the cancelled request was classified retryable and reached the backoff: %v", err)
 	}
 }
 

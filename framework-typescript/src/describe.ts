@@ -61,29 +61,28 @@ export class DeclarationError extends Error {
 /**
  * The graph-level behavior defaults this collector SUGGESTS.
  *
- * THE TWO LLM AXES ARE A SUGGESTION AND NEVER A SETTING. `summarizable` and
- * `embeddable` are the operator's, taken from their flags; the add path prints
- * what a collector declared and does not apply it. `syncable` and the three field
- * lists cost no LLM call and are written as declared.
+ * THE EMBED AXIS IS A SUGGESTION AND NEVER A SETTING. `embeddable` is the
+ * operator's, taken from their flag; the add path prints what a collector
+ * declared and does not apply it. `syncable` and the two field lists cost no
+ * provider call and are written as declared.
  *
- * ALL THREE BOOLEANS ARE REQUIRED. An omitted one is not a default: it is a
- * collector that never said, and the renderer refuses it by name.
+ * BOTH BOOLEANS ARE REQUIRED. An omitted one is not a default: it is a collector
+ * that never said, and the renderer refuses it by name.
+ *
+ * There is no summarizer opt-in: a collector that wants its nodes summarized
+ * sets each node's `summary` itself.
  */
 export interface BehaviorDeclaration {
-  summarizable: boolean;
   embeddable: boolean;
   syncable: boolean;
   embedFields?: string[];
-  summarizeFields?: string[];
   bm25Fields?: string[];
 }
 
 /** One node type's override of the graph-level behavior. Any subset; an absent key inherits. */
 export interface NodeTypeOverride {
-  summarizable?: boolean;
   embeddable?: boolean;
   embedFields?: string[];
-  summarizeFields?: string[];
   bm25Fields?: string[];
 }
 
@@ -156,10 +155,8 @@ function triState(target: Record<string, unknown>, key: string, value: boolean |
 
 function renderOverride(override: NodeTypeOverride): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  triState(out, "summarizable", override.summarizable);
   triState(out, "embeddable", override.embeddable);
   fieldList(out, "embed_fields", override.embedFields);
-  fieldList(out, "summarize_fields", override.summarizeFields);
   fieldList(out, "bm25_fields", override.bm25Fields);
   return out;
 }
@@ -198,15 +195,15 @@ export function renderDeclaration(declaration: Declaration): Record<string, unkn
   const behavior = declaration.behavior;
   if (behavior === undefined || behavior === null) {
     throw new DeclarationError(
-      "the declaration carries no behavior; summarizable, embeddable and syncable are required and an omitted " +
+      "the declaration carries no behavior; embeddable and syncable are required and an omitted " +
         "one is not a default, it is a collector that never said",
     );
   }
-  for (const axis of ["summarizable", "embeddable", "syncable"] as const) {
+  for (const axis of ["embeddable", "syncable"] as const) {
     if (typeof behavior[axis] !== "boolean") {
       throw new DeclarationError(
-        `the declaration's behavior leaves ${axis} unset; the schema requires summarizable, embeddable and ` +
-          `syncable explicitly (the two LLM axes are a suggestion the operator's flags override)`,
+        `the declaration's behavior leaves ${axis} unset; the schema requires embeddable and ` +
+          `syncable explicitly (embeddable is a suggestion the operator's flag overrides)`,
       );
     }
   }
@@ -275,12 +272,10 @@ export function renderDeclaration(declaration: Declaration): Record<string, unkn
   const out: Record<string, unknown> = {
     behavior: (() => {
       const rendered: Record<string, unknown> = {
-        summarizable: behavior.summarizable,
         embeddable: behavior.embeddable,
         syncable: behavior.syncable,
       };
       fieldList(rendered, "embed_fields", behavior.embedFields);
-      fieldList(rendered, "summarize_fields", behavior.summarizeFields);
       fieldList(rendered, "bm25_fields", behavior.bm25Fields);
       return rendered;
     })(),

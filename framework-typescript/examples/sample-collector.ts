@@ -83,7 +83,6 @@ export class SampleCollector implements Collector<SampleParams> {
       behavior: {
         // A SUGGESTION AND NOT A SETTING: the operator's flags decide what is
         // paid for, and `collector add` prints these rather than applying them.
-        summarizable: false,
         embeddable: false,
         syncable: true,
         bm25Fields: ["symbol_name", "file_path"],

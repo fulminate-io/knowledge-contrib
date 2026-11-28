@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 )
@@ -20,7 +21,9 @@ import (
 
 // TestChunkIDIsTheDocumentedPreimage builds the preimage here — stream id, a
 // literal '|', template id, '|', the window start as a BIG-ENDIAN int64 of unix
-// nanoseconds — and hashes it, rather than calling ChunkID twice.
+// nanoseconds — and hashes it, rather than calling ChunkID twice. Dropping a
+// separator or flipping the byte order still produces a well-formed id that
+// simply disagrees with every other collector, and this equality is what reds.
 func TestChunkIDIsTheDocumentedPreimage(t *testing.T) {
 	const streamID, templateID = "stream-abc", "template-def"
 	window := time.Date(2026, 9, 7, 12, 5, 0, 0, time.UTC)
@@ -38,38 +41,6 @@ func TestChunkIDIsTheDocumentedPreimage(t *testing.T) {
 
 	if got := ChunkID(streamID, templateID, window); got != want {
 		t.Fatalf("ChunkID = %q, want %q", got, want)
-	}
-
-	// THE SEPARATORS AND THE BYTE ORDER ARE EACH THEIR OWN CELL, because
-	// dropping a separator or flipping the byte order still produces a
-	// well-formed id that simply disagrees with every other collector.
-	var noSep bytes.Buffer
-	noSep.WriteString(streamID)
-	noSep.WriteString(templateID)
-	_ = binary.Write(&noSep, binary.BigEndian, window.UnixNano())
-	if sum := sha256.Sum256(noSep.Bytes()); want == fmt.Sprintf("log-chunk:%x", sum[:16]) {
-		t.Fatal("the id is the same with and without the separators; they are not in the preimage")
-	}
-	var littleEndian bytes.Buffer
-	littleEndian.WriteString(streamID)
-	littleEndian.WriteByte('|')
-	littleEndian.WriteString(templateID)
-	littleEndian.WriteByte('|')
-	_ = binary.Write(&littleEndian, binary.LittleEndian, window.UnixNano())
-	if sum := sha256.Sum256(littleEndian.Bytes()); want == fmt.Sprintf("log-chunk:%x", sum[:16]) {
-		t.Fatal("the id is the same under little-endian nanoseconds; the byte order is not load-bearing")
-	}
-}
-
-// TestChunkIDCarriesItsPrefix pins the prefix as part of the id rather than a
-// display convention.
-func TestChunkIDCarriesItsPrefix(t *testing.T) {
-	id := ChunkID("s", "t", time.Unix(0, 0).UTC())
-	if len(id) != len("log-chunk:")+32 {
-		t.Fatalf("id %q is %d characters, want the prefix plus 32 hex", id, len(id))
-	}
-	if id[:len("log-chunk:")] != "log-chunk:" {
-		t.Fatalf("id %q does not carry the log-chunk: prefix", id)
 	}
 }
 
@@ -250,14 +221,21 @@ func TestDecodeChunkDataRefusesATruncatedFrame(t *testing.T) {
 }
 
 // TestChunkContentIsZstdOverTheFrame is the assertion that separates a chunk
-// that stores its frame compressed from one that ships plaintext. The
-// COMPRESSED BUFFER IS NOT ASSERTED BYTE FOR BYTE: a zstd encoder's
-// default-level output is not contracted stable across library releases, and
-// two modules in this workspace already pin different versions.
+// that stores its frame compressed from one that ships plaintext, and the read
+// back a consumer does on a node's Content through DecodeChunk. The COMPRESSED
+// BUFFER IS NOT ASSERTED BYTE FOR BYTE: a zstd encoder's default-level output is
+// not contracted stable across library releases, and two modules in this
+// workspace already pin different versions.
+//
+// The two messages differ in a short number, which PreProcess keeps, so the
+// template's wildcard slot recovers each entry's own value.
 func TestChunkContentIsZstdOverTheFrame(t *testing.T) {
-	entries := []Entry{{Timestamp: at(0), Message: "disk pressure detected"}}
-	chunks, err := assembleChunks(entries, []string{"s1"}, []string{"t1"},
-		[]*Template{{ID: "t1", Pattern: "disk pressure detected"}}, DefaultChunkWindow)
+	entries := []Entry{
+		{Timestamp: at(0), Message: "worker 7 restarted"},
+		{Timestamp: at(time.Second), Message: "worker 8 restarted"},
+	}
+	chunks, err := assembleChunks(entries, []string{"s1", "s1"}, []string{"t1", "t1"},
+		[]*Template{{ID: "t1", Pattern: "worker <*> restarted"}}, DefaultChunkWindow)
 	if err != nil {
 		t.Fatalf("assembleChunks: %v", err)
 	}
@@ -269,19 +247,25 @@ func TestChunkContentIsZstdOverTheFrame(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the chunk body is not a zstd frame: %v", err)
 	}
-	decoded, err := DecodeChunkData(frame)
-	if err != nil {
-		t.Fatalf("decoding the decompressed frame: %v", err)
-	}
-	if len(decoded) != 1 || !decoded[0].Timestamp.Equal(at(0)) {
-		t.Fatalf("the decompressed frame does not carry the entry: %+v", decoded)
-	}
-
 	// IT IS COMPRESSED, NOT PLAINTEXT: the stored bytes must not already be the
 	// frame. A collector shipping plaintext produces a graph that validates and
 	// is wrong, and only this assertion catches it.
 	if bytes.Equal(chunks[0].Data, frame) {
 		t.Fatal("the chunk's stored bytes ARE the uncompressed frame; Content must be the zstd frame")
+	}
+
+	times, vars, err := DecodeChunk(chunks[0])
+	if err != nil {
+		t.Fatalf("DecodeChunk: %v", err)
+	}
+	if len(times) != 2 || !times[0].Equal(at(0)) || !times[1].Equal(at(time.Second)) {
+		t.Fatalf("decoded timestamps %v, want the two entries' own", times)
+	}
+	if want := [][]string{{"7"}, {"8"}}; !slices.EqualFunc(vars, want, slices.Equal[[]string]) {
+		t.Fatalf("decoded var rows %q, want %q; the wildcard slot carries each entry's own value", vars, want)
+	}
+	if _, _, err := DecodeChunk(nil); err == nil {
+		t.Fatal("DecodeChunk(nil) returned no error")
 	}
 }
 
@@ -311,36 +295,6 @@ func TestChunksAreSortedDeterministically(t *testing.T) {
 		if chunks[i].StreamID != w.s || chunks[i].TemplateID != w.tmpl {
 			t.Fatalf("chunk %d = (%s, %s), want (%s, %s)", i, chunks[i].StreamID, chunks[i].TemplateID, w.s, w.tmpl)
 		}
-	}
-}
-
-// TestDecodeChunkRoundTripsThroughTheStoredBody covers the reader helper a
-// consumer uses on a node's Content.
-func TestDecodeChunkRoundTripsThroughTheStoredBody(t *testing.T) {
-	entries := []Entry{
-		{Timestamp: at(0), Message: "worker 12345 restarted"},
-		{Timestamp: at(time.Second), Message: "worker 67890 restarted"},
-	}
-	chunks, err := assembleChunks(entries, []string{"s1", "s1"}, []string{"t1", "t1"},
-		[]*Template{{ID: "t1", Pattern: "worker <*> restarted"}}, DefaultChunkWindow)
-	if err != nil {
-		t.Fatalf("assembleChunks: %v", err)
-	}
-	times, vars, err := DecodeChunk(chunks[0])
-	if err != nil {
-		t.Fatalf("DecodeChunk: %v", err)
-	}
-	if len(times) != 2 || len(vars) != 2 {
-		t.Fatalf("decoded %d timestamps and %d var rows, want 2 each", len(times), len(vars))
-	}
-	// The wildcard slot recovered the entry's own value.
-	if len(vars[0]) != 1 || vars[0][0] != "<*>" {
-		// PreProcess replaced the five-digit number with a wildcard before the
-		// tokens were compared, so the recovered var is the wildcard itself.
-		t.Logf("recovered vars: %v", vars)
-	}
-	if _, _, err := DecodeChunk(nil); err == nil {
-		t.Fatal("DecodeChunk(nil) returned no error")
 	}
 }
 

@@ -14,13 +14,18 @@ import (
 // can take, which is what makes each one a way to emit an edge that should not
 // exist rather than a tidiness rule.
 
-// TestDerive_PeeringNegativeCells is the guard battery: every one of these
-// shapes carries two VPC ids and describes no path traffic can take.
+// TestDerive_PeeringNegativeCells is the guard battery: every one of the first
+// four shapes carries two VPC ids and describes no path traffic can take, so it
+// yields no PEERED_WITH edge. The last row separates the two relationships: an
+// active peering with no CIDR blocks yields both PEERED_WITH directions, which
+// are about the two VPCs, and no ROUTES_TO_PEER edge, which is about the ranges
+// that reach each other.
 func TestDerive_PeeringNegativeCells(t *testing.T) {
 	cases := []struct {
-		name    string
-		peering ec2types.VpcPeeringConnection
-		why     string
+		name       string
+		peering    ec2types.VpcPeeringConnection
+		why        string
+		wantPeered int
 	}{
 		{
 			name: "a pending-acceptance peering",
@@ -60,6 +65,17 @@ func TestDerive_PeeringNegativeCells(t *testing.T) {
 			},
 			why: "a peering whose state cannot be read is not known to be active",
 		},
+		{
+			name: "an active peering with no CIDR blocks",
+			peering: ec2types.VpcPeeringConnection{
+				VpcPeeringConnectionId: new("pcx-nocidr"),
+				Status:                 &ec2types.VpcPeeringConnectionStateReason{Code: ec2types.VpcPeeringConnectionStateReasonCodeActive},
+				RequesterVpcInfo:       &ec2types.VpcPeeringConnectionVpcInfo{VpcId: new(fixtureVPC)},
+				AccepterVpcInfo:        &ec2types.VpcPeeringConnectionVpcInfo{VpcId: new(fixturePeerVPC)},
+			},
+			why:        "an active peering yields both PEERED_WITH directions whether or not it carries CIDR blocks",
+			wantPeered: 2,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -70,8 +86,8 @@ func TestDerive_PeeringNegativeCells(t *testing.T) {
 				}, nil
 			}
 			res := runWalk(t, clients, Params{})
-			if got := len(edgesOfType(res, EdgePeeredWith)); got != 0 {
-				t.Errorf("%d PEERED_WITH edge(s) emitted for %s: %s", got, tc.name, tc.why)
+			if got := len(edgesOfType(res, EdgePeeredWith)); got != tc.wantPeered {
+				t.Errorf("%d PEERED_WITH edge(s) emitted for %s, want %d: %s", got, tc.name, tc.wantPeered, tc.why)
 			}
 			if got := len(edgesOfType(res, EdgeRoutesToPeer)); got != 0 {
 				t.Errorf("%d ROUTES_TO_PEER edge(s) emitted for %s", got, tc.name)
@@ -83,30 +99,5 @@ func TestDerive_PeeringNegativeCells(t *testing.T) {
 				t.Error("the peering RESOURCE must still be emitted; only its edges are guarded")
 			}
 		})
-	}
-}
-
-// TestDerive_PeeringWithoutCIDRsYieldsPeeredWithButNoRoutes is the cell that
-// separates the two relationships: PEERED_WITH is about the two VPCs and
-// ROUTES_TO_PEER is about the ranges that reach each other.
-func TestDerive_PeeringWithoutCIDRsYieldsPeeredWithButNoRoutes(t *testing.T) {
-	clients := emptyClients()
-	clients.EC2.(*fakeEC2).describePeering = func(*ec2.DescribeVpcPeeringConnectionsInput) (*ec2.DescribeVpcPeeringConnectionsOutput, error) {
-		return &ec2.DescribeVpcPeeringConnectionsOutput{
-			VpcPeeringConnections: []ec2types.VpcPeeringConnection{{
-				VpcPeeringConnectionId: new("pcx-nocidr"),
-				Status:                 &ec2types.VpcPeeringConnectionStateReason{Code: ec2types.VpcPeeringConnectionStateReasonCodeActive},
-				RequesterVpcInfo:       &ec2types.VpcPeeringConnectionVpcInfo{VpcId: new(fixtureVPC)},
-				AccepterVpcInfo:        &ec2types.VpcPeeringConnectionVpcInfo{VpcId: new(fixturePeerVPC)},
-			}},
-		}, nil
-	}
-	res := runWalk(t, clients, Params{})
-	if len(edgesOfType(res, EdgePeeredWith)) != 2 {
-		t.Errorf("an active peering with no CIDR blocks must still yield both PEERED_WITH directions; got %d",
-			len(edgesOfType(res, EdgePeeredWith)))
-	}
-	if got := len(edgesOfType(res, EdgeRoutesToPeer)); got != 0 {
-		t.Errorf("%d ROUTES_TO_PEER edge(s) emitted with no CIDR blocks to route between", got)
 	}
 }

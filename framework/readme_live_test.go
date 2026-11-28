@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build policing
+
 package framework
 
 import (
@@ -21,8 +23,8 @@ import (
 // checked against what a reader's client will actually see. A literal in this
 // file would be a second transcription drifting beside the first.
 //
-// The declaration pin at the bottom is EXPECTED RED until the declaration tool
-// lands; its own comment says why and what closes it.
+// The declaration row at the bottom reads the declaration tool's name and its
+// result's fields off the same dialed collector.
 
 // TestREADMEHandshakeClaimsMatchALiveCollector is the row that makes the
 // handshake block something other than a transcription. The values come off a
@@ -81,9 +83,10 @@ func TestREADMEHandshakeClaimsMatchALiveCollector(t *testing.T) {
 	}
 
 	// The served tool name the README documents is the framework's own constant,
-	// never a literal typed twice.
-	if !strings.Contains(doc, DefaultToolName) {
-		t.Errorf("the README never names the default served tool %q", DefaultToolName)
+	// never a literal typed twice, matched backticked: the bare name is a
+	// substring of "collector".
+	if !strings.Contains(doc, "`"+DefaultToolName+"`") {
+		t.Errorf("the README never names the default served tool `%s`", DefaultToolName)
 	}
 }
 
@@ -155,38 +158,20 @@ func TestREADMESchemaClaimsMatchTheAdvertisedSchemas(t *testing.T) {
 	}
 }
 
-// TestREADMEDeclarationSectionMatchesTheServedDeclarationTool — A PENDING PIN.
-// It asserts nothing while the framework serves one tool, and it starts
-// asserting, with no edit here, the moment a second one is served.
+// TestREADMEDeclarationSectionMatchesTheServedDeclarationTool holds the README's
+// declaration section against the declaration tool a dialed collector serves
+// beside the collect tool.
 //
-// The declaration tool is a REQUIRED second tool in the custom collector
-// contract, decided by the owner and built by its own ticket, which lands
-// before this document is published. This README's declaration section is
-// therefore written EXPECTED: it states what that tool is and what its result
-// carries, and this pin is what will prove the statement true rather than
-// plausible. What the section says TODAY is not unobserved in the meantime —
-// TestREADMEDeclarationSectionStatesTheRequiredTool reads it on every run.
+// It selects the tool served BESIDE the collect tool, reads its NAME off the live
+// listing, and asserts the document names it, so the document is checked against
+// the name the contract serves rather than against a name typed here. It then
+// calls that tool and asserts the section names every top-level field the live
+// declaration carries, an expectation derived from the producer's actual result
+// rather than a transcription of a schema.
 //
-// WHAT IT DOES, and why in this shape. It selects the tool the collector serves
-// BESIDE the collect tool, reads its NAME off the live listing, and asserts the
-// document names it — so the document is checked against whatever name the
-// contract ends up with rather than against a name typed here. It then calls
-// that tool and asserts the section names every top-level field the live
-// declaration carries, which is an expectation derived from the producer's
-// actual result rather than a transcription of a schema.
-//
-// WHY IT SKIPS RATHER THAN FAILS BEFORE THAT TOOL EXISTS. A test that fails on
-// every tree until a sibling change lands is not a pin in this repository, it
-// is a stop: the pre-commit hook runs `go test` over the package of every
-// staged Go file, so a standing red here would refuse every commit that touches
-// this module, on this branch and on every lane's. The pin therefore reports
-// the pending state as a SKIP naming what closes it, and turns into assertions
-// the moment the condition it waits for is true.
-//
-// DO NOT CONVERT THE SKIP INTO A PASS, and do not delete the case. If the
-// framework serves a declaration tool while this module's fixture collector
-// does not, this skip has gone stale and the FIXTURE is what changes — the skip
-// message says so where a reader of a run will see it.
+// A collector that serves only the collect tool fails here: the framework serves
+// the declaration tool on every collector, so its absence from the fixture's
+// listing is a regression in the framework or a stale fixture.
 func TestREADMEDeclarationSectionMatchesTheServedDeclarationTool(t *testing.T) {
 	doc := readmeDoc(t)
 	section := readmeSection(t, doc, "## Declaring what your collector is")
@@ -204,11 +189,9 @@ func TestREADMEDeclarationSectionMatchesTheServedDeclarationTool(t *testing.T) {
 		}
 	}
 	if declaration == nil {
-		t.Skipf("PENDING PIN, NOT A PASS: this collector serves only %q, so the README's declaration "+
-			"section — which describes a REQUIRED second tool — is not compared against anything here "+
-			"yet. It starts asserting the moment a second tool is served, with no edit to this test. If "+
-			"the framework serves a declaration tool and this module's fixture collector does not, this "+
-			"skip is stale and the fixture is what has to change.", DefaultToolName)
+		t.Fatalf("the dialed collector serves only %q; the framework serves a declaration tool beside "+
+			"it on every collector, so the README's declaration section has nothing to be compared against",
+			DefaultToolName)
 	}
 
 	if !strings.Contains(section, declaration.Name) {

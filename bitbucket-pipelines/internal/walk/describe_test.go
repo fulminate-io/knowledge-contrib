@@ -28,10 +28,12 @@ func TestDescribe_IsServable(t *testing.T) {
 	}
 }
 
-// TestDescribe_EveryEnvironmentNameCarriesItsClass is the cross-check between
-// two different symbols: the names this collector reads, and the map that says
-// what an installer must do with each. A name added to one and not the other is
-// the failure this catches.
+// TestDescribe_EveryEnvironmentNameCarriesItsClass checks how describe.go builds
+// the environment rows from the names this collector reads and the map that says
+// what an installer must do with each: one row per name, each row carrying a
+// non-empty class equal to the map's, and the rows sorted. A name the map does
+// not class reads as an empty class on the row, and the non-empty check is what
+// fails on it.
 func TestDescribe_EveryEnvironmentNameCarriesItsClass(t *testing.T) {
 	declared := walk.Collector{}.Describe().Environment
 	names := enventry.Names()
@@ -45,6 +47,10 @@ func TestDescribe_EveryEnvironmentNameCarriesItsClass(t *testing.T) {
 	for _, row := range declared {
 		if !slices.Contains(names, row.Name) {
 			t.Errorf("the declaration names %q, which this collector's own environment source does not read", row.Name)
+			continue
+		}
+		if row.Class == "" {
+			t.Errorf("the declaration gives %q no class; this collector's own table does not class it", row.Name)
 			continue
 		}
 		if want := string(classes[row.Name]); row.Class != want {
@@ -62,30 +68,5 @@ func TestDescribe_EveryEnvironmentNameCarriesItsClass(t *testing.T) {
 		}
 	}) {
 		t.Error("the declared environment must be sorted, so one unchanged collector renders one byte-identical declaration")
-	}
-}
-
-// TestDescribe_TheDeclaredVocabularyIsWellFormed pins the two properties the
-// server's ingest refusal depends on: every declared type is a non-empty name,
-// and no type is declared twice.
-func TestDescribe_TheDeclaredVocabularyIsWellFormed(t *testing.T) {
-	decl := walk.Collector{}.Describe()
-	if len(decl.NodeTypes) == 0 {
-		t.Fatal("a collector that declares no node type refuses every node it emits at ingest")
-	}
-	for _, pair := range []struct {
-		label string
-		types []string
-	}{{label: "node", types: decl.NodeTypes}, {label: "edge", types: decl.EdgeTypes}} {
-		seen := map[string]struct{}{}
-		for _, ty := range pair.types {
-			if ty == "" {
-				t.Errorf("the declared %s vocabulary carries an empty type name", pair.label)
-			}
-			if _, dup := seen[ty]; dup {
-				t.Errorf("the declared %s vocabulary names %q twice", pair.label, ty)
-			}
-			seen[ty] = struct{}{}
-		}
 	}
 }

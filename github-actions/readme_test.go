@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build policing
+
 package main
 
 import (
@@ -68,9 +70,14 @@ func jsonFence(t *testing.T, doc string) string {
 
 // TestTheReadmeEntryDecodesThroughTheLoadersOwnShape is the assertion the whole
 // file exists for: the thing an operator copies is a document the loader can
-// read, not merely one this module can generate.
+// read, not merely one this module can generate. The decoded entry is keyed by
+// the family, serves stdio, names the tool and the command the published archive
+// carries, declares its behavior with field lists this collector's nodes carry,
+// and carries the primary token as a reference to itself and no value.
 func TestTheReadmeEntryDecodesThroughTheLoadersOwnShape(t *testing.T) {
-	got, err := installentry.Decode([]byte(jsonFence(t, readme(t))))
+	doc := readme(t)
+	fence := jsonFence(t, doc)
+	got, err := installentry.Decode([]byte(fence))
 	if err != nil {
 		t.Fatalf(`the README's worked entry does not decode against the loader's shape: %v
 An operator copying it would get a refusal rather than a collector.`, err)
@@ -99,167 +106,91 @@ An operator copying it would get a refusal rather than a collector.`, err)
 			"operator copying the README would name a binary the release does not publish",
 			entry.Command, want)
 	}
-}
 
-// TestTheReadmeGateRefusesAnEntryTheLoaderWouldRefuse is THE CONTROL for the
-// extraction and the decode together. Without it, an extraction that returned
-// nothing and a decode that ignored unknown keys would both pass the case above
-// silently.
-func TestTheReadmeGateRefusesAnEntryTheLoaderWouldRefuse(t *testing.T) {
-	if _, err := installentry.Decode([]byte(
-		`{"collectors":{"github-actions":{"type":"stdio","tool":"collect","invented_key":true}}}`,
-	)); err == nil {
-		t.Fatal("the gate accepts a key the loader does not declare; every assertion resting on " +
-			"it proves nothing")
-	}
-}
-
-// TestTheReadmeEntryDeclaresBehaviorWithItsThreeFieldLists is R2's behavior
-// clause, asserted on the SHIPPED artifact rather than on the generator.
-func TestTheReadmeEntryDeclaresBehaviorWithItsThreeFieldLists(t *testing.T) {
-	got, err := installentry.Decode([]byte(jsonFence(t, readme(t))))
-	if err != nil {
-		t.Fatalf("decoding the README's entry: %v", err)
-	}
-	behavior := got.Collectors[installentry.FamilyName].Behavior
-	if behavior == nil {
-		t.Fatal("the README's worked entry carries no behavior block, so an operator who copies " +
-			"it gets a graph that is never summarized or embedded and three empty field lists")
-	}
-	for name, value := range map[string]*bool{
-		"syncable":     behavior.Syncable,
-		"summarizable": behavior.Summarizable,
-		"embeddable":   behavior.Embeddable,
-	} {
-		if value == nil || !*value {
-			t.Errorf("the README's behavior block does not declare %s true", name)
+	t.Run("Behavior", func(t *testing.T) {
+		behavior := entry.Behavior
+		if behavior == nil {
+			t.Fatal("the README's worked entry carries no behavior block, so an operator who copies " +
+				"it gets a graph that is never embedded and two empty field lists")
 		}
-	}
-	for name, list := range map[string][]string{
-		"embed_fields":     behavior.EmbedFields,
-		"summarize_fields": behavior.SummarizeFields,
-		"bm25_fields":      behavior.Bm25Fields,
-	} {
-		if len(list) == 0 {
-			t.Errorf("the README's behavior block leaves %s empty; nothing defaults it", name)
-		}
-		for _, field := range list {
-			if !slices.Contains(installentry.NodeFieldsThisCollectorPopulates(), field) {
-				t.Errorf("%s names %q, which this collector's nodes do not carry", name, field)
+		for name, value := range map[string]*bool{
+			"syncable":   behavior.Syncable,
+			"embeddable": behavior.Embeddable,
+		} {
+			if value == nil || !*value {
+				t.Errorf("the README's behavior block does not declare %s true", name)
 			}
 		}
-	}
-}
+		for name, list := range map[string][]string{
+			"embed_fields": behavior.EmbedFields,
+			"bm25_fields":  behavior.Bm25Fields,
+		} {
+			if len(list) == 0 {
+				t.Errorf("the README's behavior block leaves %s empty; nothing defaults it", name)
+			}
+			for _, field := range list {
+				if !slices.Contains(installentry.NodeFieldsThisCollectorPopulates(), field) {
+					t.Errorf("%s names %q, which this collector's nodes do not carry", name, field)
+				}
+			}
+		}
+	})
 
-// TestTheReadmeEntryCarriesTheTokenReferenceAndNoValue is this collector's own
-// row, asserted on the SHIPPED document.
-//
-// Both names in its closure are credentials, so the entry an operator copies
-// carries the primary name REFERENCING ITSELF and no value anywhere. The three
-// wrong shapes are ruled out separately, because each fails differently: a value
-// puts the credential in a file; a `${NAME:-}` default resolves to the empty
-// string in a serving process that lacks the name, which this collector reports
-// as a missing token; and referencing BOTH names demands two variables to
-// authenticate once.
-func TestTheReadmeEntryCarriesTheTokenReferenceAndNoValue(t *testing.T) {
-	doc := readme(t)
-	fence := jsonFence(t, doc)
-
-	if !strings.Contains(fence, `"env"`) {
-		t.Errorf(`the README's worked entry carries no env block, so an operator copying it installs a collector with no way to receive its token:
+	// Both names in the token's closure are credentials, so the entry carries the
+	// primary name REFERENCING ITSELF and no value anywhere. Each wrong shape is
+	// ruled out separately: a value puts the credential in a file; a `${NAME:-}`
+	// default resolves to the empty string in a serving process that lacks the
+	// name; and referencing BOTH names demands two variables to authenticate once.
+	t.Run("TokenReference", func(t *testing.T) {
+		if !strings.Contains(fence, `"env"`) {
+			t.Errorf(`the README's worked entry carries no env block, so an operator copying it installs a collector with no way to receive its token:
 %s`, fence)
-	}
-	want := fmt.Sprintf("%q: %q", enventry.PrimaryTokenVariable,
-		"${"+enventry.PrimaryTokenVariable+"}")
-	if !strings.Contains(fence, want) {
-		t.Errorf("the README's worked entry does not carry %s:\n%s", want, fence)
-	}
-	if strings.Contains(fence, ":-") {
-		t.Errorf(`the README's worked entry carries a DEFAULTED reference, which arrives at this collector present and empty:
+		}
+		want := fmt.Sprintf("%q: %q", enventry.PrimaryTokenVariable,
+			"${"+enventry.PrimaryTokenVariable+"}")
+		if !strings.Contains(fence, want) {
+			t.Errorf("the README's worked entry does not carry %s:\n%s", want, fence)
+		}
+		if strings.Contains(fence, ":-") {
+			t.Errorf(`the README's worked entry carries a DEFAULTED reference, which arrives at this collector present and empty:
 %s`, fence)
-	}
-	if strings.Contains(fence, enventry.FallbackTokenVariable) {
-		t.Errorf(`the README's worked entry names the fallback %q beside the primary; the two are alternatives:
+		}
+		if strings.Contains(fence, enventry.FallbackTokenVariable) {
+			t.Errorf(`the README's worked entry names the fallback %q beside the primary; the two are alternatives:
 %s`, enventry.FallbackTokenVariable, fence)
-	}
-	for _, name := range enventry.Names() {
-		// THE PROSE NAMES BOTH, which is the known positive for the assertion
-		// above: a document that mentioned neither would pass it while leaving an
-		// operator with no idea what to set.
-		if !strings.Contains(doc, name) {
-			t.Errorf("the README never names %q, so an operator does not know which variable to "+
-				"set", name)
 		}
-	}
-	// AND NO CREDENTIAL KEY HOLDS ANYTHING BUT A REFERENCE TO ITS OWN NAME,
-	// checked on the DECODED block rather than by string search: a value is a
-	// value whatever it looks like, and the shape this round removed is exactly
-	// "some other text under a credential key".
-	decoded, err := installentry.Decode([]byte(fence))
-	if err != nil {
-		t.Fatalf("the README's worked entry does not decode: %v", err)
-	}
-	for key, value := range decoded.Collectors[installentry.FamilyName].Env {
-		if !enventry.IsDeclared(key) {
-			continue
+		for _, name := range enventry.Names() {
+			// THE PROSE NAMES BOTH, which is the known positive for the assertion
+			// above: a document that mentioned neither would pass it while leaving
+			// an operator with no idea what to set.
+			if !strings.Contains(doc, name) {
+				t.Errorf("the README never names %q, so an operator does not know which variable to "+
+					"set", name)
+			}
 		}
-		if value != "${"+key+"}" {
-			t.Errorf("the README's worked entry sets the credential key %q to %q; a credential key "+
-				"carries a reference to its own name and nothing else", key, value)
+		// AND NO CREDENTIAL KEY HOLDS ANYTHING BUT A REFERENCE TO ITS OWN NAME,
+		// checked on the DECODED block rather than by string search.
+		for key, value := range entry.Env {
+			if !enventry.IsDeclared(key) {
+				continue
+			}
+			if value != "${"+key+"}" {
+				t.Errorf("the README's worked entry sets the credential key %q to %q; a credential key "+
+					"carries a reference to its own name and nothing else", key, value)
+			}
 		}
-	}
+	})
 }
 
-// TestTheReadmeNamesTheFileAndBothScopes. An entry in the right format at a path
-// the reader has to guess is the same failure as an entry in the wrong format.
+// TestTheReadmeNamesTheFileAndBothScopes checks the phrases the README must
+// carry and must not carry, in the whole document or in its "Installing it"
+// section. It names the config file and both scopes, since an entry at a path
+// the reader has to guess is the same failure as an entry in the wrong format;
+// it carries no real path or token; it documents no serialization but JSON, the
+// only one the loader parses; and its installing section points at the published
+// repository and its install script, and says the script writes no provider
+// credential value. The section rows pin meaning rather than wording.
 func TestTheReadmeNamesTheFileAndBothScopes(t *testing.T) {
-	doc := readme(t)
-	for _, want := range []string{
-		installentry.FileName,
-		installentry.UserScopePath,
-		installentry.ProjectScopePath,
-	} {
-		if !strings.Contains(doc, want) {
-			t.Errorf("the README never names %q, so an operator cannot know where the entry goes",
-				want)
-		}
-	}
-}
-
-// TestTheReadmeCarriesNoRealValue is the disclosure check. A worked example that
-// shipped a real path or a real token would be wrong for every reader at best and
-// a credential at worst.
-func TestTheReadmeCarriesNoRealValue(t *testing.T) {
-	doc := readme(t)
-	for _, tell := range []string{"/Users/", "/home/", "-----BEGIN", "ghp_", "github_pat_"} {
-		if strings.Contains(doc, tell) {
-			t.Errorf("the README contains %q, which looks like a real value rather than a "+
-				"placeholder", tell)
-		}
-	}
-}
-
-// TestTheReadmeDocumentsNoOtherSerialization. The config file is JSON and the
-// loader parses nothing else; an install section written in another
-// serialization is the same failure as one with the wrong keys.
-func TestTheReadmeDocumentsNoOtherSerialization(t *testing.T) {
-	doc := strings.ToLower(readme(t))
-	for _, wrong := range []string{"```toml", "```yaml", "```yml", "```ini"} {
-		if strings.Contains(doc, wrong) {
-			t.Errorf("the README carries a %s fence; the config file is JSON and the loader parses "+
-				"nothing else", wrong)
-		}
-	}
-}
-
-// TestTheInstallingSectionPointsAtThePublishedArtifacts holds the published-
-// artifact pointer, which the command-name guard does not: that one binds the
-// worked entry's command to this module's own constant, and this one binds the
-// section that tells a reader where the released binary comes from.
-//
-// IT PINS MEANING RATHER THAN WORDING: the section must mention the published
-// repository and the script, in whatever sentence.
-func TestTheInstallingSectionPointsAtThePublishedArtifacts(t *testing.T) {
 	doc := readme(t)
 	const heading = "## Installing it"
 	_, section, ok := strings.Cut(doc, heading)
@@ -270,21 +201,42 @@ func TestTheInstallingSectionPointsAtThePublishedArtifacts(t *testing.T) {
 	if end := strings.Index(section, "\n## "); end >= 0 {
 		section = section[:end]
 	}
-
-	for _, want := range []string{"knowledge-contrib", "install script"} {
-		if !strings.Contains(section, want) {
-			t.Errorf("the %q section does not mention %q, so it does not tell a reader where the "+
-				"released binaries live or how to get one", heading, want)
+	const (
+		whereItGoes = "so an operator cannot know where the entry goes"
+		realValue   = "which looks like a real value rather than a placeholder"
+		onlyJSON    = "the config file is JSON and the loader parses nothing else"
+		published   = "so it does not tell a reader where the released binaries live or how to get one"
+	)
+	for _, row := range []struct {
+		scope, text string
+		needle      string
+		present     bool
+		why         string
+	}{
+		{"the README", doc, installentry.FileName, true, whereItGoes},
+		{"the README", doc, installentry.UserScopePath, true, whereItGoes},
+		{"the README", doc, installentry.ProjectScopePath, true, whereItGoes},
+		{"the README", doc, "/Users/", false, realValue},
+		{"the README", doc, "/home/", false, realValue},
+		{"the README", doc, "-----BEGIN", false, realValue},
+		{"the README", doc, "ghp_", false, realValue},
+		{"the README", doc, "github_pat_", false, realValue},
+		{"the README", strings.ToLower(doc), "```toml", false, onlyJSON},
+		{"the README", strings.ToLower(doc), "```yaml", false, onlyJSON},
+		{"the README", strings.ToLower(doc), "```yml", false, onlyJSON},
+		{"the README", strings.ToLower(doc), "```ini", false, onlyJSON},
+		{"the " + heading + " section", section, "knowledge-contrib", true, published},
+		{"the " + heading + " section", section, "install script", true, published},
+		{"the " + heading + " section", section, "writes no provider credential value", true,
+			"which is the one thing about this collector's installation that differs from every other's"},
+	} {
+		if strings.Contains(row.text, row.needle) != row.present {
+			verb := "does not mention"
+			if !row.present {
+				verb = "contains"
+			}
+			t.Errorf("%s %s %q, %s", row.scope, verb, row.needle, row.why)
 		}
-	}
-	// And the sentence that says what the script writes for a credential: the
-	// VALUE never, a reference to the variable when this shell holds the name.
-	// This collector's whole environment closure is secret-class, so an operator
-	// reading only this section still has to learn where the token comes from.
-	if !strings.Contains(section, "writes no provider credential value") {
-		t.Errorf("the %q section does not say that the install script writes no provider "+
-			"credential, which is the one thing about this collector's installation that differs "+
-			"from every other's", heading)
 	}
 }
 

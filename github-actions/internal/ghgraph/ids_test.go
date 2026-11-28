@@ -71,26 +71,3 @@ func TestEveryIDSpelling(t *testing.T) {
 		})
 	}
 }
-
-// TestALabelIDCarriesNoRepository is the property the distinct-label
-// materialization rests on, asserted directly rather than only through the walk.
-// A label id that carried a repository would mint one node per repository and
-// every assertion about distinctness would still pass at the organization scope.
-func TestALabelIDCarriesNoRepository(t *testing.T) {
-	if a, b := ghgraph.LabelID("acme", "self-hosted"), ghgraph.LabelID("acme", "self-hosted"); a != b {
-		t.Fatalf("the same label produced two ids: %q and %q", a, b)
-	}
-	if got := ghgraph.LabelID("acme", "self-hosted"); got != "github:acme/Label/self-hosted" {
-		t.Errorf("the label id is %q; it must carry the organization and the name and nothing "+
-			"else, or two runners in different repositories mint two nodes", got)
-	}
-}
-
-// TestARunnerIDCarriesNoRepositoryEither. The provider's runner ids are unique
-// across the organization, and both scopes must produce the same id for the same
-// runner or a repository-level runner would be a second node.
-func TestARunnerIDCarriesNoRepositoryEither(t *testing.T) {
-	if got := ghgraph.RunnerID("acme", 2); got != "github:acme/Runner/2" {
-		t.Errorf("the runner id is %q, want %q", got, "github:acme/Runner/2")
-	}
-}

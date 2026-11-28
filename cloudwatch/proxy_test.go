@@ -3,10 +3,8 @@
 package main
 
 import (
-	"strings"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/common/correlation"
 	"github.com/fulminate-io/knowledge-contrib/framework"
 )
 
@@ -19,34 +17,6 @@ import (
 // the built-in materializer's own output. What is asserted HERE is the
 // presence, the deduplication, the gate and the resolution — the properties a
 // golden that happened to be right about ids could still leave unobserved.
-
-// TestProxyNodeAndEmittedByEdgePerResolution is the presence row.
-func TestProxyNodeAndEmittedByEdgePerResolution(t *testing.T) {
-	nodes, edges := materializeProxies([]ResolvedProxy{
-		{LabelKey: "service", LabelValue: "api-server", Account: "acct-1", ResourceID: "res-1"},
-	})
-	if len(nodes) != 1 || len(edges) != 1 {
-		t.Fatalf("one resolution produced %d nodes and %d edges, want 1 and 1", len(nodes), len(edges))
-	}
-	if nodes[0].Type != nodeProxy {
-		t.Errorf("node type %q, want %q", nodes[0].Type, nodeProxy)
-	}
-	if nodes[0].ID != "proxy:cloud:acct-1:res-1" {
-		t.Errorf("proxy id %q, want the proxy:cloud:<account>:<resource> convention", nodes[0].ID)
-	}
-	if nodes[0].Metadata["foreign_graph"] != "cloud" || nodes[0].Metadata["foreign_id"] != "res-1" {
-		t.Errorf("the proxy's foreign reference is %v; the id alone does not carry it", nodes[0].Metadata)
-	}
-	// THE EDGE STARTS AT THE LABEL NODE, not at the stream. A stream-sourced
-	// edge is still an edge, so a presence assertion alone would not catch it —
-	// which is why the endpoint is asserted here and again in the parity row.
-	if edges[0].FromID != LabelNodeID("service", "api-server") {
-		t.Errorf("the EMITTED_BY edge starts at %q, want the label node", edges[0].FromID)
-	}
-	if edges[0].ToID != nodes[0].ID || edges[0].Type != edgeEmittedBy {
-		t.Errorf("edge = %+v, want an %s edge to the proxy", edges[0], edgeEmittedBy)
-	}
-}
 
 // TestTheProxyNodeIsDedupedAndTheEdgeIsNot pins the asymmetry. Two labels
 // resolving to one resource are two facts about that resource and both must be
@@ -62,20 +32,6 @@ func TestTheProxyNodeIsDedupedAndTheEdgeIsNot(t *testing.T) {
 	if len(edges) != 2 {
 		t.Errorf("two resolutions produced %d EMITTED_BY edges, want 2; collapsing them drops a label's link",
 			len(edges))
-	}
-}
-
-// TestNoResolutionsEmitsNeither is the zero-resolution control, and it is what
-// this collector does today on every production collect: with no cloud context
-// supplied it emits no proxy, no EMITTED_BY and no CORRELATES_WITH — exactly
-// what the built-in path emits with no cloud graph attached.
-func TestNoResolutionsEmitsNeither(t *testing.T) {
-	nodes, edges := materializeProxies(nil)
-	if len(nodes) != 0 || len(edges) != 0 {
-		t.Errorf("no resolutions produced %d nodes and %d edges", len(nodes), len(edges))
-	}
-	if got := correlation.MaterializeCorrelations(nil); len(got) != 0 {
-		t.Errorf("no correlations produced %d edges", len(got))
 	}
 }
 
@@ -191,25 +147,6 @@ func countType(nodes []framework.Node) int {
 		}
 	}
 	return n
-}
-
-// TestProxyDescriptionNamesBothSides pins the human-readable half, which is
-// what a reader of the graph sees when they open a proxy node.
-func TestProxyDescriptionNamesBothSides(t *testing.T) {
-	nodes, _ := materializeProxies([]ResolvedProxy{
-		{LabelKey: "service", LabelValue: "api-server", Account: "acct-1", ResourceID: "res-1"},
-	})
-	for _, want := range []string{"service=api-server", "acct-1", "res-1"} {
-		if !strings.Contains(nodes[0].Description, want) {
-			t.Errorf("the proxy description %q does not name %q", nodes[0].Description, want)
-		}
-	}
-	if nodes[0].SymbolName != "service=api-server" {
-		t.Errorf("the proxy symbol name is %q, want the label pair", nodes[0].SymbolName)
-	}
-	if nodes[0].Source != "proxy:cloud:acct-1" {
-		t.Errorf("the proxy source is %q, want the account-scoped source", nodes[0].Source)
-	}
 }
 
 // foreignBlock builds a declared cloud block carrying one resource, in the

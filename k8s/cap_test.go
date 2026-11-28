@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
@@ -13,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/fulminate-io/knowledge-contrib/framework"
@@ -125,10 +127,15 @@ func TestCap_OverCapCustomResourceIsIncomplete(t *testing.T) {
 
 // TestCap_UnderCapCustomResourceIsComplete is the SAME-RUN CONTROL, on the same
 // reactor: under the bound, the collector walks the token to exhaustion,
-// returns every instance and asserts a complete walk.
+// returns every instance and asserts a complete walk. The reactor serves page N
+// on the Nth call whatever token it is sent, so the ListOptions of each call
+// are recorded at the client: the first call carries no token and each later
+// call carries the token the page before it returned.
 func TestCap_UnderCapCustomResourceIsComplete(t *testing.T) {
 	const total = crdPageSize*2 + 7
 	bundle, reactor := capBundle(t, total)
+	recorder := &listRecorder{Interface: bundle.dynamic}
+	bundle.dynamic = recorder
 
 	res, err := walkCluster(t.Context(), bundle, framework.ForeignContext{})
 	require.NoError(t, err)
@@ -144,6 +151,54 @@ func TestCap_UnderCapCustomResourceIsComplete(t *testing.T) {
 		}
 	}
 	assert.Equal(t, total, widgets, "every instance across every page reached the result")
+
+	var sent []metav1.ListOptions
+	for _, call := range recorder.calls {
+		if call.resource == "widgets" {
+			sent = append(sent, call.opts)
+		}
+	}
+	require.Len(t, sent, 3, "one List call per page")
+	for i, wantToken := range []string{"", "token-1", "token-2"} {
+		assert.Equal(t, wantToken, sent[i].Continue, "call %d sends the token the page before it returned", i+1)
+		assert.Equal(t, int64(crdPageSize), sent[i].Limit, "call %d asks for one page", i+1)
+	}
+}
+
+// listRecorder wraps a dynamic client and records the resource and the
+// ListOptions of every namespaced List it forwards.
+type listRecorder struct {
+	dynamic.Interface
+	calls []listCall
+}
+
+type listCall struct {
+	resource string
+	opts     metav1.ListOptions
+}
+
+func (r *listRecorder) Resource(gvr schema.GroupVersionResource) dynamic.NamespaceableResourceInterface {
+	return recordingResource{NamespaceableResourceInterface: r.Interface.Resource(gvr), recorder: r, resource: gvr.Resource}
+}
+
+type recordingResource struct {
+	dynamic.NamespaceableResourceInterface
+	recorder *listRecorder
+	resource string
+}
+
+func (r recordingResource) Namespace(ns string) dynamic.ResourceInterface {
+	return recordingNamespacedResource{ResourceInterface: r.NamespaceableResourceInterface.Namespace(ns), parent: r}
+}
+
+type recordingNamespacedResource struct {
+	dynamic.ResourceInterface
+	parent recordingResource
+}
+
+func (r recordingNamespacedResource) List(ctx context.Context, opts metav1.ListOptions) (*unstructured.UnstructuredList, error) {
+	r.parent.recorder.calls = append(r.parent.recorder.calls, listCall{resource: r.parent.resource, opts: opts})
+	return r.ResourceInterface.List(ctx, opts)
 }
 
 // TestFakeIgnoresLimitAndContinue is the CONTROL ON THE INSTRUMENT: it measures,

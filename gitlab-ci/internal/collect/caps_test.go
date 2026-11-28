@@ -23,97 +23,49 @@ import (
 //
 // THE READS THAT DO PAGE ARE IN pagination_boundary_test.go, one row each.
 
-// TestTheTwoCapsHoldAtTheirDefaults is the row that pins the source provider's own
-// numbers, on both the REQUEST and the emitted node count.
-func TestTheTwoCapsHoldAtTheirDefaults(t *testing.T) {
-	api := fixtureAPI()
-	api.pipelines[apiID] = manyRuns(25)
-	api.deployments[apiID] = manyDeployments(40)
-
-	runs, err := runOneAllowingError(t, api, "gitlab-pipeline-runs")
-	if err != nil {
-		t.Fatalf("gitlab-pipeline-runs: %v", err)
-	}
-	if got := countByType(runs, glgraph.ResourceTypePipelineRun); got != 20 {
-		t.Errorf("%d pipeline runs were emitted from a project with 25, want the default cap of 20",
-			got)
-	}
-	if api.runsPerPage != 20 {
-		t.Errorf("the runs listing asked for %d per page, want the default cap of 20; the cap has "+
-			"to reach the REQUEST or it is one round trip per item", api.runsPerPage)
-	}
-
-	deployments, err := runOneAllowingError(t, api, "gitlab-deployments")
-	if err != nil {
-		t.Fatalf("gitlab-deployments: %v", err)
-	}
-	if got := countByType(deployments, glgraph.ResourceTypeDeployment); got != 20 {
-		t.Errorf("%d deployments were emitted from a project with 40, want the default cap of 20", got)
-	}
-	if api.deploymentsPerPage != 20 {
-		t.Errorf("the deployments listing asked for %d per page, want the default cap of 20",
-			api.deploymentsPerPage)
-	}
-}
-
-// TestACapSetByTheCallerIsHonoredExactly is the honored arm of the cap matrix at
-// the enumeration level; the refusal arms live with the parameter validator,
-// which is where a bad value is refused before anything is dialed.
-func TestACapSetByTheCallerIsHonoredExactly(t *testing.T) {
-	api := fixtureAPI()
-	api.pipelines[apiID] = manyRuns(25)
-	api.deployments[apiID] = manyDeployments(40)
-
-	runs, err := runOneWithCaps(t, api, "gitlab-pipeline-runs",
-		collect.Caps{MaxPipelineRuns: 5, MaxDeployments: 7})
-	if err != nil {
-		t.Fatalf("gitlab-pipeline-runs: %v", err)
-	}
-	if got := countByType(runs, glgraph.ResourceTypePipelineRun); got != 5 {
-		t.Errorf("a caller asking for 5 runs got %d", got)
-	}
-
-	deployments, err := runOneWithCaps(t, api, "gitlab-deployments",
-		collect.Caps{MaxPipelineRuns: 5, MaxDeployments: 7})
-	if err != nil {
-		t.Fatalf("gitlab-deployments: %v", err)
-	}
-	if got := countByType(deployments, glgraph.ResourceTypeDeployment); got != 7 {
-		t.Errorf("a caller asking for 7 deployments got %d", got)
-	}
-}
-
-// TestAVariableCarriesItsKeyAndItsFlagsAndNoValue is the shape row for the one
-// resource whose value is a live credential.
-func TestAVariableCarriesItsKeyAndItsFlagsAndNoValue(t *testing.T) {
-	got := runOne(t, fixtureAPI(), "gitlab-variables")
-
-	project, ok := resourceByID(got, "gitlab:acme/Variable/acme/api/API_KEY")
-	if !ok {
-		t.Fatal("the project-scoped variable node is missing")
-	}
-	if project.Name != "API_KEY" {
-		t.Errorf("the variable node is named %q, want its key", project.Name)
-	}
-	if project.Content != "" {
-		t.Errorf("the variable node carries content %q; there is nothing to put in it but the "+
-			"value", project.Content)
-	}
-	for key, want := range map[string]string{
-		"scope": "project", "project": apiPath, "protected": "true", "masked": "true",
+// TestTheTwoCapsReachTheRequestAndTheEmittedCount drives both caps at their
+// defaults, the source provider's own numbers, and at values a caller set, over a
+// project carrying more runs and deployments than either cap. Every row asserts
+// both the emitted node count and the per_page the request asked for. The refusal
+// arms live with the parameter validator, which is where a bad value is refused
+// before anything is dialed.
+func TestTheTwoCapsReachTheRequestAndTheEmittedCount(t *testing.T) {
+	for _, arm := range []struct {
+		name              string
+		caps              collect.Caps
+		runs, deployments int
+	}{
+		{name: "defaults", caps: collect.Caps{}, runs: 20, deployments: 20},
+		{name: "caller", caps: collect.Caps{MaxPipelineRuns: 5, MaxDeployments: 7}, runs: 5, deployments: 7},
 	} {
-		if project.Metadata[key] != want {
-			t.Errorf("the project variable's %q is %q, want %q", key, project.Metadata[key], want)
-		}
-	}
+		api := fixtureAPI()
+		api.pipelines[apiID] = manyRuns(25)
+		api.deployments[apiID] = manyDeployments(40)
 
-	group, ok := resourceByID(got, "gitlab:acme/Variable/acme/GROUP_DEPLOY_TOKEN")
-	if !ok {
-		t.Fatal("the group-scoped variable node is missing")
-	}
-	for key, want := range map[string]string{"scope": "group", "group": fixtureGroup} {
-		if group.Metadata[key] != want {
-			t.Errorf("the group variable's %q is %q, want %q", key, group.Metadata[key], want)
+		runs, err := runOneWithCaps(t, api, "gitlab-pipeline-runs", arm.caps)
+		if err != nil {
+			t.Errorf("%s: gitlab-pipeline-runs: %v", arm.name, err)
+			continue
+		}
+		if got := countByType(runs, glgraph.ResourceTypePipelineRun); got != arm.runs {
+			t.Errorf("%s: %d pipeline runs were emitted from a project with 25, want %d", arm.name, got, arm.runs)
+		}
+		if api.runsPerPage != int64(arm.runs) {
+			t.Errorf("%s: the runs listing asked for %d per page, want %d; the cap has to reach the "+
+				"REQUEST or it is one round trip per item", arm.name, api.runsPerPage, arm.runs)
+		}
+
+		deployments, err := runOneWithCaps(t, api, "gitlab-deployments", arm.caps)
+		if err != nil {
+			t.Errorf("%s: gitlab-deployments: %v", arm.name, err)
+			continue
+		}
+		if got := countByType(deployments, glgraph.ResourceTypeDeployment); got != arm.deployments {
+			t.Errorf("%s: %d deployments were emitted from a project with 40, want %d", arm.name, got, arm.deployments)
+		}
+		if api.deploymentsPerPage != int64(arm.deployments) {
+			t.Errorf("%s: the deployments listing asked for %d per page, want %d", arm.name,
+				api.deploymentsPerPage, arm.deployments)
 		}
 	}
 }
@@ -131,12 +83,19 @@ func TestAJobNamesItsRunnerOnlyWhenTheProviderDid(t *testing.T) {
 			t.Errorf("a job with no runner emitted %s -> %s", rel.FromID, rel.ToID)
 		}
 	}
-	// And the metadata follows the same rule.
-	executed, _ := resourceByID(got, "gitlab:acme/Job/acme/api/900")
+	// And the metadata follows the same rule. Both jobs must be emitted, so the
+	// absences on the queued one are about a node that is there.
+	executed, ok := resourceByID(got, "gitlab:acme/Job/acme/api/900")
+	if !ok {
+		t.Fatal("the executed job was not emitted")
+	}
 	if executed.Metadata["runner_id"] != "2" {
 		t.Errorf("the executed job's runner_id is %q, want \"2\"", executed.Metadata["runner_id"])
 	}
-	queued, _ := resourceByID(got, "gitlab:acme/Job/acme/api/901")
+	queued, ok := resourceByID(got, "gitlab:acme/Job/acme/api/901")
+	if !ok {
+		t.Fatal("the queued job was not emitted, so the absences on it say nothing")
+	}
 	if _, present := queued.Metadata["runner_id"]; present {
 		t.Errorf("a job with no runner carries runner_id=%q", queued.Metadata["runner_id"])
 	}

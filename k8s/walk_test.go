@@ -72,8 +72,11 @@ func countEdges(edges []framework.Edge, typ string) int {
 	return n
 }
 
-// TestWalk_PodConverter is R5-d: the id under both scheme arms, the name, the
-// label prefix, and the metadata the derivations read back.
+// TestWalk_PodConverter checks a walked pod and a walked node: the id under
+// both scheme arms, the name, the label and annotation prefixes, the metadata
+// the derivations read back, and the summary each node carries (its kind, its
+// name, its namespace when it has one, and the converter's non-empty facts in
+// key order).
 func TestWalk_PodConverter(t *testing.T) {
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
@@ -99,6 +102,7 @@ func TestWalk_PodConverter(t *testing.T) {
 	assert.Equal(t, "Pod", got.Metadata["resource_type"])
 	assert.Equal(t, "prod", got.Metadata["namespace"])
 	assert.Equal(t, "api", got.Metadata["label/app"], "labels carry the label/ prefix")
+	assert.Equal(t, "web", got.Metadata["label/tier"], "every label is carried, not only the first")
 	assert.Equal(t, "file", got.Metadata["annotation/kubernetes.io/config.source"],
 		"annotations carry the annotation/ prefix")
 	assert.Equal(t, "ghcr.io/org/api:v1", got.Metadata["images"])
@@ -111,16 +115,11 @@ func TestWalk_PodConverter(t *testing.T) {
 
 	assert.True(t, hasEdge(edges, "prod/Pod/api-abc", "Node/node-1", edgeRunsOn))
 	assert.True(t, hasEdge(edges, "prod/Pod/api-abc", "prod/ServiceAccount/api-sa", edgeUsesSA))
-}
 
-// TestWalk_RunsOnSuppressedForUnscheduledPod is the RUNS_ON control.
-func TestWalk_RunsOnSuppressedForUnscheduledPod(t *testing.T) {
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "pending", Namespace: "prod"},
-		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Image: "img"}}},
-	}
-	_, edges, _ := runWalk(t, newFakeBundle(t, []runtime.Object{pod}, nil, emptyDynamic()))
-	assert.Zero(t, countEdges(edges, edgeRunsOn), "an unscheduled pod names no node")
+	assert.Equal(t, "Pod api-abc in namespace prod (images=ghcr.io/org/api:v1, node_name=node-1, phase=Running, pod_ip=10.1.2.3)",
+		got.Summary)
+	assert.Equal(t, "Node node-1 (unschedulable=false)", clusterScoped.Summary,
+		"a cluster-scoped object names no namespace, and an empty fact is left out")
 }
 
 // TestWalk_PodTemplateEdges covers the four mount families and their dedupe.

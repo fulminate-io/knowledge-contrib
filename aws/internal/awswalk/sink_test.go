@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/fulminate-io/knowledge-contrib/framework"
 )
 
 // sink_test.go — THE CONTENT ENCODER, tested DIFFERENTIALLY against
@@ -51,7 +53,12 @@ var escapeCorpus = []string{
 	strings.Repeat("long ", 200),
 }
 
-func TestSink_ContentEncodingAgreesWithEncodingJSON(t *testing.T) {
+// TestSink_ContentEncodingMatchesEncodingJSON checks the encoder against
+// encoding/json over every key and value pair of the corpus, byte for byte, and
+// then that a map carrying the whole corpus round-trips through json.Unmarshal
+// to the map encoding/json itself round-trips (both encoders replace an invalid
+// byte sequence, so the input is not what either one preserves).
+func TestSink_ContentEncodingMatchesEncodingJSON(t *testing.T) {
 	for _, key := range escapeCorpus {
 		for _, value := range escapeCorpus {
 			m := map[string]string{key: value}
@@ -66,12 +73,7 @@ func TestSink_ContentEncodingAgreesWithEncodingJSON(t *testing.T) {
 			}
 		}
 	}
-}
 
-// TestSink_ContentEncodingRoundTrips is the second half: agreeing with
-// encoding/json's BYTES is the strong claim, and this is the one that says the
-// output is a JSON object carrying the same map.
-func TestSink_ContentEncodingRoundTrips(t *testing.T) {
 	m := map[string]string{}
 	for i, s := range escapeCorpus {
 		if s == "" {
@@ -83,9 +85,6 @@ func TestSink_ContentEncodingRoundTrips(t *testing.T) {
 	if err := json.Unmarshal([]byte(marshalContent(m)), &back); err != nil {
 		t.Fatalf("the encoded content does not parse as JSON: %v\n%s", err, marshalContent(m))
 	}
-	// THE COMPARISON IS AGAINST WHAT encoding/json ITSELF ROUND-TRIPS, not against
-	// the input: both encoders replace an invalid byte sequence, so the input is
-	// not what either one preserves.
 	raw, err := json.Marshal(m)
 	if err != nil {
 		t.Fatalf("reference marshal: %v", err)
@@ -149,6 +148,17 @@ func TestSink_AbsentContentIsAnAbsentField(t *testing.T) {
 // directly, which the account-level tests only reach through one shape each.
 func TestSink_EdgeAndNodeDedupeKeyOnTheWholeIdentity(t *testing.T) {
 	s := newSink()
+
+	// A NODE IS KEYED ON ITS ID, AND THE FIRST WRITER WINS: two service walks
+	// can name one subnet, and the walk that owns it emits it with its detail.
+	s.addNode(framework.Node{ID: "n1", Type: NodeTypeCloudResource, Summary: "the owner's detail"})
+	s.addNode(framework.Node{ID: "n1", Type: NodeTypeCloudResource, Summary: "a later reference"})
+	s.addNode(framework.Node{ID: "n2", Type: NodeTypeCloudResource})
+	if nodes, _ := s.result(); len(nodes) != 2 {
+		t.Errorf("want 2 nodes (one id twice, one once), got %d: %+v", len(nodes), nodes)
+	} else if nodes[0].ID != "n1" || nodes[0].Summary != "the owner's detail" {
+		t.Errorf("the first node written for an id must be the one kept; got %+v", nodes[0])
+	}
 
 	// TWO EDGES BETWEEN ONE PAIR WITH DIFFERENT TYPES ARE TWO EDGES. A dedupe
 	// keyed on the endpoints alone would silently drop the second, and a pair of

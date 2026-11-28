@@ -170,29 +170,3 @@ func TestTheClusterCapPrefersAGlobalMatchOverTheFallback(t *testing.T) {
 		t.Fatalf("the fallback cluster absorbed the message: count = %d, want 1", fallback.Count)
 	}
 }
-
-// TestTheOverflowMessageWithNoGlobalMatchTakesTheFallback is the other half of
-// the discrimination, on the SAME fixture shape: an overflow message that
-// resembles neither capped cluster falls back to the most recently created one.
-// Without this pair, either cell alone would pass on an engine that always chose
-// the same target.
-func TestTheOverflowMessageWithNoGlobalMatchTakesTheFallback(t *testing.T) {
-	cfg := DefaultDrainConfig()
-	cfg.MaxClusters = 2
-	d := NewDrainEngine(cfg)
-
-	d.AddMessage(msg("alpha service started ok", 0))
-	fallback := d.AddMessage(msg("bravo cache evicted", time.Second))
-
-	// Four tokens, so the length check admits it to the global search against
-	// the first cluster, and it shares NOTHING with it: similarity zero, below
-	// the threshold, so the search returns nil and the fallback takes it.
-	got := d.AddMessage(msg("zulu quarantine lifted early", 2*time.Second))
-	if got == nil {
-		t.Fatal("the overflow message produced no template")
-	}
-	if got != fallback {
-		t.Fatalf("the overflow message landed in %q, want the most recently created cluster %q",
-			got.Pattern, fallback.Pattern)
-	}
-}

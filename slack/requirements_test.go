@@ -251,17 +251,6 @@ func TestRequirement3_DescribeDeclaresChannelsMessagesRepliesAndUsers(t *testing
 	}
 }
 
-// TestRequirement4_TheTokenIsDeclaredAsASecret is requirement 4's declared
-// half: the token is a secret-class variable, which is the class the installer
-// copies into the collector's own credential file behind a ${NAME} reference.
-func TestRequirement4_TheTokenIsDeclaredAsASecret(t *testing.T) {
-	decl := reqDescribe(t, reqDial(t))
-	if len(reqSecrets(decl)) == 0 {
-		t.Errorf("describe declares no secret-class environment variable, so no token reaches this collector "+
-			"through its credential file: environment %+v", decl.Environment)
-	}
-}
-
 // TestRequirement1_TheTargetIsOneOrMoreChannelsWithAnOptionalTimeWindow is
 // requirement 1's selection: params name one or more channels, and a time
 // window a collect may leave out.
@@ -282,6 +271,9 @@ func TestRequirement1_TheTargetIsOneOrMoreChannelsWithAnOptionalTimeWindow(t *te
 // a collect that names no channel is refused, naming the params it needs, and
 // the same-run control shows a collect that names one is refused for a
 // different cause.
+// That control is requirement 4: the collect with no token is refused naming
+// one of the secret-class variables describe declares, and a describe that
+// declares none fails the row.
 func TestRequirement1_ACollectNamingNoTargetIsRefused(t *testing.T) {
 	decl := reqDescribe(t, reqDial(t))
 	s := reqDial(t, reqPlaceholderSecrets(decl)...)
@@ -334,32 +326,5 @@ func TestRequirement1_ACollectNamingNoTargetIsRefused(t *testing.T) {
 	if !refused || !reqNamesOneOf(text, secrets) {
 		t.Errorf("control: a collect naming a channel with no token was not refused naming one of %v: refused=%v %s",
 			secrets, refused, text)
-	}
-}
-
-// TestRequirement4_AMissingTokenIsRefusedNamingIt is requirement 4's missing
-// half: a collect naming a channel with no token in its environment fails, and
-// the error names the variable it needed.
-func TestRequirement4_AMissingTokenIsRefusedNamingIt(t *testing.T) {
-	decl := reqDescribe(t, reqDial(t))
-	secrets := reqSecrets(decl)
-	if len(secrets) == 0 {
-		t.Fatalf("describe declares no secret-class variable: environment %+v", decl.Environment)
-	}
-	s := reqDial(t)
-	tool := reqCollectTool(t, s)
-	props, _ := reqParams(t, tool)
-	channels, ok := reqProperty(props, `(?i)channel`, true)
-	if !ok {
-		t.Fatalf("params declares no list of channels: %v", reqKeys(props))
-	}
-	refused, text := reqCall(t, s, tool.Name, map[string]any{
-		"id": "requirements", "params": map[string]any{channels: []any{"C0123456789"}},
-	})
-	if !refused {
-		t.Fatalf("a collect with no token was accepted: %s", text)
-	}
-	if !reqNamesOneOf(text, secrets) {
-		t.Errorf("the refusal names none of the declared token variables %v: %s", secrets, text)
 	}
 }
