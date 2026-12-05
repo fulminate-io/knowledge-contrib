@@ -5,8 +5,8 @@ package main
 import (
 	"strconv"
 
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 	"github.com/fulminate-io/knowledge-contrib/common/correlation"
-	"github.com/fulminate-io/knowledge-contrib/framework"
 )
 
 // graph.go — TURNING THE STAGES' OUTPUT INTO THE CONTRACT'S NODES AND EDGES.
@@ -48,8 +48,8 @@ const timestampMetaLayout = "2006-01-02T15:04:05.000000000Z07:00"
 // The label nodes are derived from the streams rather than passed in, because
 // they are shared: one node per distinct low-cardinality pair across the whole
 // collect, however many streams carry it.
-func assembleGraph(templates []*LogTemplate, streams []*LogStream, chunks []*LogChunk) ([]framework.Node, []framework.Edge) {
-	nodes := make([]framework.Node, 0, len(templates)+len(streams)+len(chunks))
+func assembleGraph(templates []*LogTemplate, streams []*LogStream, chunks []*LogChunk) ([]collectorclient.Node, []collectorclient.Edge) {
+	nodes := make([]collectorclient.Node, 0, len(templates)+len(streams)+len(chunks))
 	for _, t := range templates {
 		nodes = append(nodes, templateNode(t))
 	}
@@ -61,7 +61,7 @@ func assembleGraph(templates []*LogTemplate, streams []*LogStream, chunks []*Log
 	}
 	nodes = append(nodes, labelNodes(streams)...)
 
-	edges := make([]framework.Edge, 0, len(chunks)*2+len(streams))
+	edges := make([]collectorclient.Edge, 0, len(chunks)*2+len(streams))
 	for _, s := range streams {
 		edges = append(edges, hasLabelEdges(s)...)
 	}
@@ -71,8 +71,8 @@ func assembleGraph(templates []*LogTemplate, streams []*LogStream, chunks []*Log
 		// a reader walks contains from a template down to its chunks, and
 		// belongs-to from a chunk up to its stream.
 		edges = append(edges,
-			framework.Edge{FromID: c.ID, ToID: c.StreamID, Type: edgeBelongsTo},
-			framework.Edge{FromID: c.TemplateID, ToID: c.ID, Type: edgeContains},
+			collectorclient.Edge{FromID: c.ID, ToID: c.StreamID, Type: edgeBelongsTo},
+			collectorclient.Edge{FromID: c.TemplateID, ToID: c.ID, Type: edgeContains},
 		)
 	}
 	return nodes, edges
@@ -85,7 +85,7 @@ func assembleGraph(templates []*LogTemplate, streams []*LogStream, chunks []*Log
 // alias is empty the SymbolName falls back to the PATTERN — so the node stays
 // searchable — and the metadata key is OMITTED ENTIRELY rather than written
 // empty, which keeps "no alias" distinguishable from "an empty alias".
-func templateNode(t *LogTemplate) framework.Node {
+func templateNode(t *LogTemplate) collectorclient.Node {
 	meta := map[string]string{
 		"pattern":  t.Pattern,
 		"severity": t.Severity,
@@ -108,7 +108,7 @@ func templateNode(t *LogTemplate) framework.Node {
 	if symbol == "" {
 		symbol = t.Pattern
 	}
-	return framework.Node{ID: t.ID, Type: nodeLogTemplate, SymbolName: symbol, Metadata: meta}
+	return collectorclient.Node{ID: t.ID, Type: nodeLogTemplate, SymbolName: symbol, Metadata: meta}
 }
 
 // streamNode renders one stream.
@@ -119,7 +119,7 @@ func templateNode(t *LogTemplate) framework.Node {
 //
 // Unlike a template, a stream with no alias leaves SymbolName EMPTY rather than
 // falling back: there is no second readable form of a label set.
-func streamNode(s *LogStream) framework.Node {
+func streamNode(s *LogStream) collectorclient.Node {
 	meta := make(map[string]string, len(s.Labels)+2)
 	for k, v := range s.Labels {
 		meta["label:"+k] = v
@@ -132,12 +132,12 @@ func streamNode(s *LogStream) framework.Node {
 	if alias != "" {
 		meta["alias"] = alias
 	}
-	return framework.Node{ID: s.ID, Type: nodeLogStream, SymbolName: alias, Metadata: meta}
+	return collectorclient.Node{ID: s.ID, Type: nodeLogStream, SymbolName: alias, Metadata: meta}
 }
 
 // chunkNode renders one chunk. Its entry text is the node's Content, which is
 // what the embedder and the text index read.
-func chunkNode(c *LogChunk) framework.Node {
+func chunkNode(c *LogChunk) collectorclient.Node {
 	meta := map[string]string{
 		"stream_id":   c.StreamID,
 		"template_id": c.TemplateID,
@@ -149,15 +149,15 @@ func chunkNode(c *LogChunk) framework.Node {
 	if !c.EndTime.IsZero() {
 		meta["end_time"] = c.EndTime.UTC().Format(timestampMetaLayout)
 	}
-	return framework.Node{ID: c.ID, Type: nodeLogChunk, Content: c.Content, Metadata: meta}
+	return collectorclient.Node{ID: c.ID, Type: nodeLogChunk, Content: c.Content, Metadata: meta}
 }
 
 // labelNodes builds one node per distinct low-cardinality pair across every
 // stream, in first-observed order. High-cardinality labels get none: they stay
 // inline on the stream node.
-func labelNodes(streams []*LogStream) []framework.Node {
+func labelNodes(streams []*LogStream) []collectorclient.Node {
 	seen := make(map[string]struct{})
-	var nodes []framework.Node
+	var nodes []collectorclient.Node
 	for _, s := range streams {
 		for _, k := range sortedKeys(s.LowCardLabels) {
 			v := s.LowCardLabels[k]
@@ -166,7 +166,7 @@ func labelNodes(streams []*LogStream) []framework.Node {
 				continue
 			}
 			seen[id] = struct{}{}
-			nodes = append(nodes, framework.Node{
+			nodes = append(nodes, collectorclient.Node{
 				ID:         id,
 				Type:       nodeLogLabel,
 				SymbolName: k + "=" + v,
@@ -178,10 +178,10 @@ func labelNodes(streams []*LogStream) []framework.Node {
 }
 
 // hasLabelEdges links a stream to each of its low-cardinality label nodes.
-func hasLabelEdges(s *LogStream) []framework.Edge {
-	edges := make([]framework.Edge, 0, len(s.LowCardLabels))
+func hasLabelEdges(s *LogStream) []collectorclient.Edge {
+	edges := make([]collectorclient.Edge, 0, len(s.LowCardLabels))
 	for _, k := range sortedKeys(s.LowCardLabels) {
-		edges = append(edges, framework.Edge{
+		edges = append(edges, collectorclient.Edge{
 			FromID: s.ID,
 			ToID:   LabelNodeID(k, s.LowCardLabels[k]),
 			Type:   edgeHasLabel,

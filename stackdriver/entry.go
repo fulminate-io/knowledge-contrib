@@ -16,9 +16,9 @@ import "time"
 // types below are therefore declared here, and the parity that matters is the
 // EMITTED GRAPH — ids, metadata keys, edge types — not the Go shapes.
 //
-// NOTHING HERE CROSSES THE WIRE. The contract envelope is framework.Node and
-// framework.Edge; these are the intermediate values the walk builds before
-// graph.go turns them into it.
+// NOTHING HERE CROSSES THE WIRE. What the program sends is
+// collectorclient.Node and collectorclient.Edge; these are the intermediate
+// values the walk builds before graph.go turns them into those.
 
 // logEntry is a single normalized log line with its label set.
 type logEntry struct {
@@ -83,8 +83,8 @@ type logChunk struct {
 	StartTime  time.Time
 	EndTime    time.Time
 	// CompressedData is the zstd-compressed varint entry stream. graph.go is
-	// where it acquires its wire encoding; see the note there on why the
-	// envelope cannot carry it raw.
+	// where it acquires its wire encoding; see the note there on why a node's
+	// string Content cannot carry it raw.
 	CompressedData []byte
 	EntryCount     int
 }

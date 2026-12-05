@@ -5,7 +5,7 @@ package main
 import (
 	"sort"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // proxy.go — the PROXY NODE: how this collector names something that lives in
@@ -68,11 +68,11 @@ type proxyTarget struct {
 // proxyAccumulator collects the distinct proxies a walk needs, so a resource
 // referenced by twenty pods is minted once.
 type proxyAccumulator struct {
-	byID map[string]framework.Node
+	byID map[string]collectorclient.Node
 }
 
 func newProxyAccumulator() *proxyAccumulator {
-	return &proxyAccumulator{byID: map[string]framework.Node{}}
+	return &proxyAccumulator{byID: map[string]collectorclient.Node{}}
 }
 
 // proxy interns one target and returns the id an edge should point at.
@@ -117,7 +117,7 @@ func (a *proxyAccumulator) proxy(t proxyTarget) (string, bool) {
 		name = t.ID
 	}
 
-	a.byID[id] = framework.Node{
+	a.byID[id] = collectorclient.Node{
 		ID:         id,
 		Type:       nodeTypeProxy,
 		SymbolName: name,
@@ -129,8 +129,8 @@ func (a *proxyAccumulator) proxy(t proxyTarget) (string, bool) {
 
 // nodes returns the interned proxies in a stable order, so two collects of an
 // unchanged cluster produce the same result bytes.
-func (a *proxyAccumulator) nodes() []framework.Node {
-	out := make([]framework.Node, 0, len(a.byID))
+func (a *proxyAccumulator) nodes() []collectorclient.Node {
+	out := make([]collectorclient.Node, 0, len(a.byID))
 	for _, n := range a.byID {
 		out = append(out, n)
 	}
@@ -144,10 +144,10 @@ func (a *proxyAccumulator) nodes() []framework.Node {
 // THE NODES AND THE EDGES ARE RETURNED TOGETHER because they must be WRITTEN
 // together: an edge whose proxy is missing from the same result is a dangling
 // edge nothing later repairs.
-func buildProxyFamilies(nodes []framework.Node, contextName string) ([]framework.Node, []framework.Edge) {
+func buildProxyFamilies(nodes []collectorclient.Node, contextName string) ([]collectorclient.Node, []collectorclient.Edge) {
 	acc := newProxyAccumulator()
 
-	var edges []framework.Edge
+	var edges []collectorclient.Edge
 	edges = append(edges, buildExposedByEdges(nodes, acc)...)
 	edges = append(edges, buildRunsInClusterEdges(nodes, contextName, acc)...)
 	edges = append(edges, buildBackedByVMEdges(nodes, acc)...)

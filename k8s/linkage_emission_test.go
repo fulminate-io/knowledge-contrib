@@ -13,7 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // linkage_emission_test.go — THE ROUND TRIP THE RED-PENDING ROWS WAITED ON,
@@ -96,9 +96,9 @@ func TestLinkage_FourShapesReachTheResultThroughTheGraphFamilyFields(t *testing.
 // often named for the release rather than the chart, so a predicate reading the
 // path matches the wrong chart or none.
 func TestLinkage_ChartNameComesFromTheFileBodyNotThePath(t *testing.T) {
-	fc := framework.ForeignContext{framework.FamilyCode: []framework.ForeignGraph{{
+	fc := collectorclient.ForeignContext{collectorclient.FamilyCode: []collectorclient.ForeignGraph{{
 		GraphName: "infra",
-		Nodes: []framework.ForeignNode{
+		Nodes: []collectorclient.ForeignNode{
 			{
 				ID:       "deploy/prod-release/Chart.yaml",
 				FilePath: "deploy/prod-release/Chart.yaml",
@@ -173,8 +173,8 @@ func TestLinkage_TheWalkThreadsTheDeclaredContextToTheLinkPhase(t *testing.T) {
 	// THE DECLARED SLICE CARRIES A CHART FILE NODE, not just a graph name: the
 	// DEPLOYS predicate parses the chart name out of a Chart.yaml BODY, so a
 	// name-only declaration cannot exercise it end to end.
-	fc := framework.ForeignContext{framework.FamilyCode: []framework.ForeignGraph{
-		{GraphName: "infra", Nodes: []framework.ForeignNode{{
+	fc := collectorclient.ForeignContext{collectorclient.FamilyCode: []collectorclient.ForeignGraph{
+		{GraphName: "infra", Nodes: []collectorclient.ForeignNode{{
 			ID:       "charts/api/Chart.yaml",
 			Type:     "file",
 			FilePath: "charts/api/Chart.yaml",
@@ -187,7 +187,7 @@ func TestLinkage_TheWalkThreadsTheDeclaredContextToTheLinkPhase(t *testing.T) {
 
 	// THE SELECTION READS BOTH FIELDS. Filtering on TargetGraph alone would make
 	// the DEPLOYS edge invisible to the very assertion meant to observe it.
-	var linkage []framework.Edge
+	var linkage []collectorclient.Edge
 	for _, e := range res.Edges {
 		if e.SourceGraph != "" || e.TargetGraph != "" {
 			linkage = append(linkage, e)
@@ -223,7 +223,7 @@ func TestLinkage_TheWalkThreadsTheDeclaredContextToTheLinkPhase(t *testing.T) {
 	// left that reads the declared block at all, since IRSA and GCP compose
 	// their targets locally and the Azure one is not in this fixture.
 	empty, err := walkCluster(t.Context(),
-		newFakeBundle(t, []runtime.Object{sa, dep}, nil, emptyDynamic()), framework.ForeignContext{})
+		newFakeBundle(t, []runtime.Object{sa, dep}, nil, emptyDynamic()), collectorclient.ForeignContext{})
 	require.NoError(t, err)
 	assert.False(t, hasEdge(empty.Edges, "charts/api/Chart.yaml", "prod/Deployment/api-server", edgeDeploys),
 		"with nothing declared there is no chart file node, so the Helm label on the live "+

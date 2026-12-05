@@ -11,7 +11,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // sink_test.go — THE CONTENT ENCODER, tested DIFFERENTIALLY against
@@ -151,9 +151,9 @@ func TestSink_EdgeAndNodeDedupeKeyOnTheWholeIdentity(t *testing.T) {
 
 	// A NODE IS KEYED ON ITS ID, AND THE FIRST WRITER WINS: two service walks
 	// can name one subnet, and the walk that owns it emits it with its detail.
-	s.addNode(framework.Node{ID: "n1", Type: NodeTypeCloudResource, Summary: "the owner's detail"})
-	s.addNode(framework.Node{ID: "n1", Type: NodeTypeCloudResource, Summary: "a later reference"})
-	s.addNode(framework.Node{ID: "n2", Type: NodeTypeCloudResource})
+	s.addNode(collectorclient.Node{ID: "n1", Type: NodeTypeCloudResource, Summary: "the owner's detail"})
+	s.addNode(collectorclient.Node{ID: "n1", Type: NodeTypeCloudResource, Summary: "a later reference"})
+	s.addNode(collectorclient.Node{ID: "n2", Type: NodeTypeCloudResource})
 	if nodes, _ := s.result(); len(nodes) != 2 {
 		t.Errorf("want 2 nodes (one id twice, one once), got %d: %+v", len(nodes), nodes)
 	} else if nodes[0].ID != "n1" || nodes[0].Summary != "the owner's detail" {
@@ -203,7 +203,7 @@ func TestSink_ResultIsSortedAndCloned(t *testing.T) {
 		}
 	}
 	// A SECOND read is unaffected by mutating the first, which is what the clone
-	// in result() is for: the walk hands its slices to the framework, and a sink
+	// in result() is for: the walk hands its slices to the collectorclient module, and a sink
 	// that shared its backing array would let a later append reach them.
 	snapshot := append([]struct{ ID string }(nil), struct{ ID string }{nodes[0].ID})
 	nodes[0].ID = "mutated"

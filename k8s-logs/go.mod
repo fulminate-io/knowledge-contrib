@@ -5,42 +5,44 @@ go 1.26.4
 toolchain go1.27.4
 
 // Dependency-purity lock: this module is a custom collector, and the only
-// thing it may take from the knowledge tree is the collector framework. It
-// MUST NOT require cmd/knowledge, cmd/knowledge-server or the generated
-// protobuf under gen/ — the collector contract crossing is JSON over MCP, not
-// a Go type, and the client's own half of it lives under cmd/knowledge/internal,
-// which the toolchain refuses to import from another module anyway.
+// thing it may take from the knowledge tree is the shared collector client
+// module. It MUST NOT require cmd/knowledge, cmd/knowledge-server or the
+// generated protobuf under gen/ — the collector service's messages are the
+// collector client module's own generated bindings, and the client's own half
+// of the service lives under cmd/knowledge/internal, which the toolchain refuses
+// to import from another module anyway.
 //
-// The framework entry takes TWO lines and both are load-bearing. A bare
-// workspace-resolved import builds but cannot be tidied and writes no go.sum,
-// and the CI cache family names that go.sum by explicit path; a require with no
-// replace fails even the workspace build.
+// The collector client module's entry takes TWO lines and both are
+// load-bearing. A bare workspace-resolved import builds but cannot be tidied and
+// writes no go.sum, and the CI cache family names that go.sum by explicit path;
+// a require with no replace fails even the workspace build.
 //
-// The COMMON CORRELATION module is admitted on the same terms and for the same
-// reason the framework is: every logs collector needs the cross-service
-// correlation detector, no collector may import a sibling, so the detector is
-// its own module that each of them requires. It arrives as a require AND a
-// replace, exactly as the framework does.
+// The COMMON CORRELATION module is admitted on the same terms: every logs
+// collector needs the cross-service correlation detector, no collector may
+// import a sibling, so the detector is its own module that each of them
+// requires. It arrives as a require AND a replace, as the collector client
+// module does.
 //
 // A module-local import census (census_test.go) is what holds this lock rather
 // than the compiler: the compiler refuses the three forbidden paths only
 // because they belong to modules this one does not require, which is a property
 // a future require would silently remove.
 require (
+	github.com/fulminate-io/knowledge-contrib/common/collectorclient v0.0.0
 	github.com/fulminate-io/knowledge-contrib/common/correlation v0.0.0
-	github.com/fulminate-io/knowledge-contrib/framework v0.0.0
 	github.com/klauspost/compress v1.20.2
 )
 
 require (
-	github.com/modelcontextprotocol/go-sdk v1.7.0
 	github.com/stretchr/testify v1.11.1
+	google.golang.org/protobuf v1.36.12
 	k8s.io/api v0.35.3
 	k8s.io/apimachinery v0.35.3
 	k8s.io/client-go v0.35.3
 )
 
 require (
+	connectrpc.com/connect v1.19.2 // indirect
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
 	github.com/emicklei/go-restful/v3 v3.13.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect
@@ -60,7 +62,6 @@ require (
 	github.com/go-openapi/swag/typeutils v0.27.1 // indirect
 	github.com/go-openapi/swag/yamlutils v0.27.1 // indirect
 	github.com/google/gnostic-models v0.7.0 // indirect
-	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
 	github.com/kr/text v0.2.0 // indirect
@@ -68,22 +69,17 @@ require (
 	github.com/modern-go/reflect2 v1.0.3-0.20250322232337-35a7c28c31ee // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/pmezard/go-difflib v1.0.0 // indirect
-	github.com/segmentio/asm v1.1.3 // indirect
-	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/spf13/pflag v1.0.10 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
-	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	go.uber.org/goleak v1.3.0 // indirect
 	go.yaml.in/yaml/v2 v2.4.4 // indirect
 	go.yaml.in/yaml/v3 v3.0.4 // indirect
 	golang.org/x/net v0.62.0 // indirect
 	golang.org/x/oauth2 v0.36.0 // indirect
-	golang.org/x/sync v0.24.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/term v0.47.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
-	google.golang.org/protobuf v1.36.12-0.20260120151049-f2248ac996af // indirect
 	gopkg.in/evanphx/json-patch.v4 v4.13.0 // indirect
 	gopkg.in/inf.v0 v0.9.1 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
@@ -96,6 +92,6 @@ require (
 	sigs.k8s.io/yaml v1.6.0 // indirect
 )
 
-replace github.com/fulminate-io/knowledge-contrib/framework => ../framework
+replace github.com/fulminate-io/knowledge-contrib/common/collectorclient => ../common/collectorclient
 
 replace github.com/fulminate-io/knowledge-contrib/common/correlation => ../common/correlation

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // parity_compare_test.go — how the emitted graph is compared to the answer key:
@@ -16,9 +16,9 @@ import (
 // rides the wire.
 
 // checkNodes checks every node of the answer key against the walk's, by id.
-func checkNodes(want []goldenNode, got []framework.Node) error {
+func checkNodes(want []goldenNode, got []collectorclient.Node) error {
 	var errs []error
-	byID := make(map[string]framework.Node, len(got))
+	byID := make(map[string]collectorclient.Node, len(got))
 	for _, n := range got {
 		if prior, dup := byID[n.ID]; dup {
 			errs = append(errs, fmt.Errorf("the walk emitted node id %q twice, as %s and %s", n.ID, prior.Type, n.Type))
@@ -77,7 +77,7 @@ func checkMetadata(id string, want, got map[string]string) error {
 
 // checkEdges checks the edge sets as multisets, since an edge has no id and
 // EMITTED_BY is deliberately not deduplicated.
-func checkEdges(want []goldenEdge, got []framework.Edge) error {
+func checkEdges(want []goldenEdge, got []collectorclient.Edge) error {
 	var errs []error
 	wantKeys := make([]string, 0, len(want))
 	for _, e := range want {
@@ -103,7 +103,7 @@ func checkEdges(want []goldenEdge, got []framework.Edge) error {
 // edgeKey renders an edge as a comparable string carrying every field that
 // rides the wire, so a dropped Confidence or a rewritten Evidence is a
 // difference rather than a match.
-func edgeKey(e framework.Edge) string {
+func edgeKey(e collectorclient.Edge) string {
 	return jsonRender([]any{e.FromID, e.ToID, e.Type, e.Confidence, e.Method, e.Evidence})
 }
 

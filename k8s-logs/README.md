@@ -1,286 +1,71 @@
-# k8s-logs
+# k8s-logs collector
 
-A custom knowledge collector for Kubernetes pod and container logs.
-
-It is an MCP provider: a binary the knowledge daemon spawns and speaks JSON-RPC
-to over stdin and stdout. One collect call reads the pods you name, turns their
-container logs into a log graph, and returns it. It reads the cluster through
+A knowledge collector for Kubernetes pod and container logs. It is a program
+you run by hand or from a scheduler: it registers its graph type with a running
+knowledge client, reads the pods you name, turns their container logs into a
+log graph, sends it as one collection, and exits. It reads the cluster through
 the Kubernetes client library and never by running `kubectl`.
 
-## What it produces
-
-A log graph of four node types and three edge types.
-
-| Node | What it is |
-| --- | --- |
-| `log-stream` | One container's log, identified by its labels. Two pods are two streams. |
-| `log-template` | A message pattern, clustered from many lines with the variable parts replaced by wildcards. |
-| `log-chunk` | A time-bounded, compressed block of the lines that matched one template on one stream. |
-| `log-label` | A shared label value, so "every stream in this namespace" is a graph walk. |
-
-| Edge | Direction |
-| --- | --- |
-| `BELONGS_TO` | chunk to stream |
-| `CONTAINS` | template to chunk |
-| `HAS_LABEL` | stream to label |
-
-A chunk stores each line's timestamp and the tokens at its template's wildcard
-positions, compressed. The template recovers the rest of the text, which is what
-makes the graph much smaller than the log it came from.
-
-## Installing it
-
-Released builds live in the public **knowledge-contrib** repository: every
-release there carries one archive per collector per platform, named
-`knowledge-collector-k8s-logs-<os>-<arch>.tar.gz` (`.zip` on Windows) and holding a
-single binary called `knowledge-collector-k8s-logs`, plus a `checksums.txt` covering
-all of them. The install script in that repository is the way to get one: it
-picks the archive for your platform, verifies it against `checksums.txt` and
-installs nothing if the checksum is missing or does not match. Building from
-source stays supported and is described below.
-
-Install or build the binary, then add an entry to your `collectors.json`. The entry's NAME
-
-The one command is:
+## Running it
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/fulminate-io/knowledge-contrib/main/install.sh | sh -s -- k8s-logs
+export KUBECONFIG=$HOME/.kube/config              # or run it inside a cluster
+export KNOWLEDGE_CLIENT_URL=http://127.0.0.1:15023
+export KNOWLEDGE_COLLECTOR_TOKEN=...              # the graph's token, from Fulminate Desktop
+knowledge-collector-k8s-logs --graph-name dev-window \
+  --params '{"context": "my-cluster", "namespaces": ["dev"], "since": "2026-09-07T10:00:00Z"}'
 ```
 
-It takes `--version <tag>` to pin a release, and reads a GitHub token from
-`GH_TOKEN`, then `GITHUB_TOKEN`, when the release is private; a public release
-needs neither, and the token is never written to the entry, to the version
-sidecar or to any other file.
+| Flag | Variable | What it is |
+|---|---|---|
+| `--client-url URL` | `KNOWLEDGE_CLIENT_URL` | the knowledge client's address on this machine: a loopback address (127.0.0.0/8, ::1) or localhost, with no user or password (required) |
+| `--token-file PATH` or `--token TOKEN` | `KNOWLEDGE_COLLECTOR_TOKEN` | the graph's token; `--token` is visible to other processes on the machine |
+| `--graph-name NAME` | | the graph inside the type this collection is of (required) |
+| `--graph-type NAME` | | the graph type to register and collect into (default `k8s-logs`) |
+| `--params JSON` or `--params-file PATH` | | the params below, as one JSON object |
+| `--embeddable` | | register the graph as embeddable; this collector suggests it |
+| `--settings-file PATH` | | register these settings (protobuf JSON) in place of the collector's own |
+| `--print-settings` | | print the settings a run would register, and exit |
+| `--version`, `--describe-summary`, `--help` | | print and exit |
 
-**It writes no provider credential value into the entry.** For each
-credential name this collector declares that your installing shell exports,
-it copies the value into this collector's own credential file,
-`collectors.d/k8s-logs.json` beside your user-scope `collectors.json`
-(`~/.knowledge/collectors.d/k8s-logs.json` by default): a JSON object of
-variable name to value, mode 0600. The value reaches the client on standard
-input, through `knowledge desktop-collectors credentials`, and never an
-argument or a message. The entry names it with a bare `"NAME": "${NAME}"`
-reference, which the client fills from that file when it starts this
-collector. A name your shell does not export keeps its reference when the
-credential file already holds it from an earlier run. A name neither exported
-nor in the file is written nowhere; the script prints it, and exporting it and
-re-running the script adds it. A reference
-the file does not set refuses that entry by name and leaves every other
-collector in the file collecting. What the script also writes is the non-secret
-configuration and the paths below, and a credential reaches this collector the
-way the entry above shows.
+The first run with no graph token registers the graph type and exits 2: the
+token is provided once, by Fulminate Desktop's Collectors page. The exit status
+is 0 when the collection was accepted, 1 when it was refused or the walk
+failed, and 2 when a setting is missing or malformed, named on stderr.
 
-Reversing it removes the binary, its version sidecar and the config entry, and
-no graph:
+The graph type is `k8s-logs` and not `k8s`: `k8s` is the Kubernetes inventory
+collector's, which models the cluster's objects rather than its logs.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/fulminate-io/knowledge-contrib/main/uninstall.sh | sh -s -- k8s-logs
-```
+## Credentials
 
-Or write the registration yourself.
+Two sources, in order: the kubeconfig resolved by client-go's own default rules
+(`KUBECONFIG`, else `~/.kube/config`), then the in-cluster service account. The
+params carry no credential of any kind.
 
-Build the binary, then add an entry to your `collectors.json`. The entry's NAME
-is the graph family the results land in.
-
-Registration is a config file: `~/.knowledge/collectors.json` for this machine's
-operator, or `<repository root>/.knowledge/collectors.json` for one project.
-`knowledge collector add` writes the entry for you:
-
-```
-knowledge collector add --tool collect_k8s_logs k8s-logs -- /home/you/.knowledge/bin/knowledge-collector-k8s-logs
-```
-
-Options come before the name and the command follows the `--`, mirroring
-`claude mcp add`. Repeat `-e KEY=VALUE` for each environment name the entry must
-declare, and add `--embeddable=true` to opt into vectors. The same entry written
-by hand:
-
-
-THIS BLOCK IS GENERATED, not hand-written: a test renders it from the same
-function the collector ships and asserts this README contains it, so the two
-cannot drift.
-
-```json
-{
-  "collectors": {
-    "k8s-logs": {
-      "behavior": {
-        "bm25_fields": [
-          "symbol_name",
-          "description"
-        ],
-        "embed_fields": [
-          "symbol_name",
-          "description"
-        ],
-        "embeddable": true,
-        "syncable": true
-      },
-      "command": "/home/you/.knowledge/bin/knowledge-collector-k8s-logs",
-      "context": {
-        "aws": {
-          "node_types": [
-            "cloud-resource"
-          ],
-          "node_fields": [
-            "id",
-            "type"
-          ],
-          "metadata_keys": [
-            "namespace",
-            "cluster_name",
-            "resource_type",
-            "region",
-            "provider"
-          ],
-          "edge_fields": [
-            "from_id",
-            "to_id"
-          ]
-        },
-        "azure": {
-          "node_types": [
-            "cloud-resource"
-          ],
-          "node_fields": [
-            "id",
-            "type"
-          ],
-          "metadata_keys": [
-            "namespace",
-            "cluster_name",
-            "resource_type",
-            "region",
-            "provider"
-          ],
-          "edge_fields": [
-            "from_id",
-            "to_id"
-          ]
-        },
-        "gcp": {},
-        "k8s": {
-          "node_types": [
-            "cloud-resource"
-          ],
-          "node_fields": [
-            "id",
-            "type"
-          ],
-          "metadata_keys": [
-            "namespace",
-            "cluster_name",
-            "resource_type",
-            "region",
-            "provider"
-          ],
-          "edge_fields": [
-            "from_id",
-            "to_id"
-          ]
-        }
-      },
-      "env": {
-        "HOME": "/home/you",
-        "KUBECONFIG": "/home/you/.kube/config",
-        "PATH": "/usr/local/bin:/usr/bin:/bin"
-      },
-      "node_types": {
-        "log-chunk": {
-          "bm25_fields": [
-            "symbol_name"
-          ],
-          "embeddable": false
-        }
-      },
-      "tool": "collect_k8s_logs",
-      "type": "stdio"
-    }
-  }
-}
-```
-
-### The `context` block, and what each entry is for
-
-The `context` key is keyed by graph family: the name a provider collector is
-registered under. The client fills exactly what each family declares and nothing
-else, and it refuses a family this daemon has no collector registered for,
-naming it and listing the ones it can supply — so delete the entries for
-providers you do not run.
-
-`aws`, `azure` and `k8s` ask for the `cloud-resource` node type, which is the one
-node type each of those collectors emits; the resource kind rides in the
-`resource_type` metadata key. The declared metadata keys are what a log stream's
-labels are matched against, and the declared `from_id` / `to_id` edge fields are
-what CONFIRM a temporal correlation between two templates. A declaration without
-the edges yields correlations this collector cannot stand behind.
-
-`gcp` declares the family with **no node types**, and that is a disclosure rather
-than an omission: the entry receives the gcp graph names and no nodes and no
-edges, so no gcp resource is resolved and no gcp correlation is confirmed. GCP
-emits its resource type AS the node type — forty-nine `gcp:<service>:<kind>`
-values plus the `gcp-cidr-block` sentinel — and a declaration selects a type only
-by naming it exactly, at one node read per type per graph per collect.
-Enumerating forty-nine of them is the wrong artifact to ship; an explicit
-family-level selector is what restores this arm.
-
-There is no `graph` key and no `reason` key. The family is the map key, and the
-loader refuses an unknown field by name — which fails the whole config file, not
-just the entry that carried it.
-
-Then collect, naming the graph instance and the namespaces to read:
-
-```jsonc
-collect(type: "k8s-logs", id: "prod-window", params: {
-  "context": "my-cluster",
-  "namespaces": ["dev"],
-  "label_selector": "app=api",
-  "since": "2026-09-07T10:00:00Z",
-  "until": "2026-09-07T11:00:00Z"
-})
-```
-
-### The environment block is the whole environment
-
-A `type: stdio` collector receives exactly the variables its `env` block names.
-The daemon copies nothing from its own environment, so a variable the block does
-not list is ABSENT from this process however the daemon was started.
-
-The names this collector needs:
-
-| Target | Names |
-| --- | --- |
+| Where it runs | What it reads |
+|---|---|
 | Linux, macOS | `HOME`, `KUBECONFIG`, `PATH` |
 | Windows | those, plus `HOMEDRIVE`, `HOMEPATH`, `USERPROFILE`, `SYSTEMROOT` |
-| Running inside a cluster | add `KUBERNETES_SERVICE_HOST`, `KUBERNETES_SERVICE_PORT` |
+| Inside a cluster | `KUBERNETES_SERVICE_HOST`, `KUBERNETES_SERVICE_PORT` and the mounted service account |
 
 `PATH` is load-bearing even when your kubeconfig names its auth plugin by
 absolute path: the plugin itself runs another binary, and that spawn resolves
 through `PATH`.
 
-**`HOME` must be real or absent, never an empty placeholder.** This inverts the
-usual intuition. Leaving `HOME` unset works — a cloud auth plugin falls back to
-the password database. Setting it to an empty directory FAILS, because the
-plugin then looks for credentials in a home that has none.
+**`HOME` must be real or absent, never empty.** Leaving `HOME` unset works — a
+cloud auth plugin falls back to the password database. Setting it to an empty
+directory FAILS, because the plugin then looks for credentials in a home that
+has none.
 
-Nothing else is listed, and each omission is a choice with a cost:
+A run in a pod whose service-account credentials fail names the in-cluster
+source; a run anywhere else that finds neither source names both.
 
-- **Proxy variables** (`HTTP_PROXY` and its siblings) are left off so a collect
-  and your own `kubectl` cannot silently disagree about what is reachable. If
-  you are behind a corporate proxy, list them in the entry; without them you get
-  a connection error rather than an explanation.
-- **Trust roots** (`SSL_CERT_FILE`, `SSL_CERT_DIR`) are left off on the same
-  footing. On a host whose CA bundle is not at a compiled-in default, list them.
-- **`KUBERNETES_MASTER` and `POD_NAMESPACE`** are left off deliberately: each
-  would silently override a parameter this tool owns.
-- **Client feature gates** are left off: a gate flipped from outside the tool's
-  parameters changes behavior with nothing in the result saying so.
+## Params
 
-## Parameters
+Every param is optional except the namespaces. A key the collector does not
+take is refused by name.
 
-Every parameter is optional except the namespaces.
-
-| Parameter | Meaning |
+| Param | Meaning |
 | --- | --- |
 | `context` | The kubecontext to read. Empty uses the kubeconfig's current context. A context the kubeconfig does not hold is an error naming it, never a fall-through. |
 | `namespaces` | The namespaces to read. **Required.** There is no cluster-wide default: at the API an empty namespace means every namespace, so this collector makes you name them. |
@@ -305,23 +90,53 @@ them. This one does not.
 Many container runtimes surface everything a container writes to stderr as
 ERROR, whatever the application meant. So the level on each entry is read from
 the line's own text — a `level=` field, a bracketed level, a leading level word
-— and falls back to INFO. Use the `stream` parameter to choose which stream you
+— and falls back to INFO. Use the `stream` param to choose which stream you
 read; the level still comes from the body.
+
+## What it produces
+
+| Node | What it is |
+| --- | --- |
+| `log-stream` | One container's log, identified by its labels. Two pods are two streams. |
+| `log-template` | A message pattern, clustered from many lines with the variable parts replaced by wildcards. |
+| `log-chunk` | A time-bounded, compressed block of the lines that matched one template on one stream. |
+| `log-label` | A shared label value, so "every stream in this namespace" is a graph walk. |
+| `proxy` | A cloud resource a label resolved to, from the context below. |
+
+| Edge | Direction |
+| --- | --- |
+| `BELONGS_TO` | chunk to stream |
+| `CONTAINS` | template to chunk |
+| `HAS_LABEL` | stream to label |
+| `EMITTED_BY` | label to proxy |
+| `CORRELATES_WITH` | template to template |
+
+A chunk stores each line's timestamp and the tokens at its template's wildcard
+positions, compressed. The template recovers the rest of the text, which is what
+makes the graph much smaller than the log it came from. A chunk node's `content`
+is the standard base64 of that zstd frame, and its `content_encoding` metadata
+says so (`base64+zstd`): decode the base64, then decompress.
+
+The registration suggests embedding, keyword-indexes `symbol_name` and
+`description` graph-wide, and turns embedding off for `log-chunk`, whose content
+is not text. The node and edge types it registers are closed: a row of another
+type is refused by the client. This collector writes no summary.
 
 ## Completeness and deletion
 
-Every result carries an assertion about whether the walk enumerated everything
-it was asked for. A complete collect lets the server treat rows it did not carry
-as gone, so this collector asserts completeness conservatively: TRUE only when
-every container it named was read to the end of the requested window with no
-bound engaging, and FALSE the moment a bound cut a stream short, a pod could not
-be read, or a line arrived without a parseable timestamp.
+Every collection says whether the walk enumerated everything it was asked for.
+A complete collection lets the client treat rows it did not carry as gone, so
+this collector asserts completeness conservatively: complete only when every
+container it named was read to the end of the requested window with no bound
+engaging, and incomplete the moment a bound cut a stream short, a pod could not
+be read, or a line arrived without a parseable timestamp. An incomplete
+collection removes nothing.
 
-A namespace that cannot be listed does not fail the collect. It is reported as a
-reason the walk is incomplete, so the result carries what WAS read and the
-server declines to treat the rest as gone.
+A namespace that cannot be listed does not fail the run. It is a reason the
+walk is incomplete, so the collection carries what WAS read and nothing else is
+treated as gone.
 
-## Stability across collects
+## Stability across collections
 
 A stream's identity is a hash of its labels, so a re-collect of an unchanged
 source reproduces the same node ids and the graph carries forward rather than
@@ -330,55 +145,37 @@ the collector: restart counts, timestamps, pod UIDs and the stream a line
 arrived on.
 
 The chunk window is aligned to the UTC epoch rather than to the first entry, so
-two collects covering overlapping ranges agree about where the bucket
+two collections covering overlapping ranges agree about where the bucket
 boundaries are.
 
 ## Cloud resources
 
-When the collect input carries a foreign-graph context block naming cloud
-resources, this collector matches its streams' namespaces against them and emits
-proxy nodes with `EMITTED_BY` edges from the matching labels, plus
-`CORRELATES_WITH` edges between error templates in two services whose resources
-the supplied slice says depend on one another. A temporal overlap alone is a
-candidate and never an edge.
+The registration asks the client for every node of four other graph types,
+`aws`, `azure`, `gcp` and `k8s`, with `id`, `type` and the `namespace`,
+`cluster_name`, `resource_type`, `region` and `provider` metadata keys, and the
+`from_id` / `to_id` of their edges. The client answers with what it holds of
+each when the collection begins.
 
-With no cloud context supplied it emits none of the three, which is the same
-thing the built-in log pipeline does with no cloud graph attached.
+This collector matches its streams' namespaces and clusters against those
+resources and emits proxy nodes with **EMITTED_BY** edges from the matching
+labels, plus **CORRELATES_WITH** edges between error templates in two services
+whose resources the context's edges say depend on one another. A temporal
+overlap alone is a candidate and never an edge.
 
-**The block is declared, never queried.** Your config entry says which cloud
-graphs and which node fields this collector needs; the client reads them out of
-your own graphs and sends them with the call. An entry that declares nothing
-receives nothing, and the collect then emits none of the three. That zero is
+**The context is declared, never queried.** The registration says which graphs
+and which fields this collector needs; the client reads them out of your own
+graphs and answers them when the collection begins. A context that carries
+nothing gives nothing, and the run then emits none of the three. That zero is
 correct rather than degraded: nothing was dropped and no cloud read failed,
-there is simply nothing to resolve against.
+there is simply nothing to resolve against — which is also what the built-in
+log pipeline does with no cloud graph attached.
 
-## What it declares about itself
-
-This collector serves the contract's required `describe` tool: one document
-naming its suggested behavior and field lists, its five node types and its five edge types, the environment
-variables it reads with what an installer must do with each, the cloud-provider context it correlates against, and
-nothing else.
-
-`knowledge collector add` calls it once while it dials, and **writes the entry
-from the answer** — so the block above is what an install produces rather than
-what you transcribe. Two consequences worth knowing:
-
-- **The node and edge types it declares are CLOSED once registered.** A collect
-  carrying a type outside them is refused at ingest, by name, and nothing is
-  written. That is what makes the vocabulary worth reading.
-- **Embedding stays yours.** The declaration SUGGESTS it and `collector add`
-  prints the suggestion; what is written comes from your `--embed` flag alone.
-- **Summaries are a collector's own.** This collector writes none, and there is
-  no summarizer opt-in: its nodes are embedded and keyword-indexed from the
-  fields the behavior block names.
-
-Its binary answers two of the same questions on argv, which is how the installer
-builds its table without speaking MCP:
-
-```bash
-knowledge-collector-k8s-logs --describe-tool        # the tool name a config entry's `tool` field takes
-knowledge-collector-k8s-logs --describe-env-table   # one `class name` row per declared variable
-```
+**A family with no graph on this machine is answered empty.** If you run no
+gcp collector, say, the `gcp` slice arrives with no graphs, the collection
+proceeds, and the links that would have come from Google Cloud resources are
+simply absent. To ask for fewer families, print the settings with
+`--print-settings > settings.json`, delete the families you do not want from
+its `context`, and run with `--settings-file settings.json`.
 
 ## Building and testing
 
@@ -388,7 +185,7 @@ go build ./...
 go test ./...
 ```
 
-The tests need no cluster, no network and no daemon: pod listing and log
-streaming run against an in-test HTTP server serving the two real endpoints
-through a real client, and the MCP round trip re-execs the test binary as a
-stdio provider.
+The tests need no cluster, no network and no knowledge client: pod listing and
+log streaming run against an in-test HTTP server through a real client, and the
+program tests run the test binary as the collector program against a recording
+collector service.

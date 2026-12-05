@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // readoutcome_test.go — ONE TEST PER OUTCOME A CONTAINER READ CAN HAVE, each
@@ -56,7 +56,7 @@ func twoPods(t *testing.T) *fakeAPI {
 // checkNeighborSurvived is the known positive every failing row carries: the
 // pod that COULD be read is in the walk's result. It judges the walk the row
 // ran and returns what is wrong for the Test to fail on.
-func checkNeighborSurvived(res framework.Result, err error, reason string) error {
+func checkNeighborSurvived(res collectorclient.Result, err error, reason string) error {
 	if err != nil {
 		return fmt.Errorf("a single failed container read FAILED the whole collect: %w. The result must carry what "+
 			"was read, with the failure reported as incompleteness", err)
@@ -87,7 +87,7 @@ func checkNeighborSurvived(res framework.Result, err error, reason string) error
 // TestReadOutcomeSuccess is the control the five failing rows rest on.
 func TestReadOutcomeSuccess(t *testing.T) {
 	api := twoPods(t)
-	res, err := collectorOver(api, t).Walk(context.Background(), "id", devParams(), framework.ForeignContext{})
+	res, err := collectorOver(api, t).Walk(context.Background(), "id", devParams(), collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestReadOutcomeEmptyContainer(t *testing.T) {
 	api.addPod("dev", "api-1", nil, nil, []string{"api"})
 	api.addLog("dev", "api-1", "api", "")
 
-	res, err := collectorOver(api, t).Walk(context.Background(), "id", devParams(), framework.ForeignContext{})
+	res, err := collectorOver(api, t).Walk(context.Background(), "id", devParams(), collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestReadOutcomeEmptyContainer(t *testing.T) {
 func TestReadOutcomeDenied(t *testing.T) {
 	api := twoPods(t)
 	api.refuseLog("dev", "api-1", "api", http.StatusForbidden)
-	res, walkErr := collectorOver(api, t).Walk(context.Background(), "id", devParams(), framework.ForeignContext{})
+	res, walkErr := collectorOver(api, t).Walk(context.Background(), "id", devParams(), collectorclient.ForeignContext{})
 	if err := checkNeighborSurvived(res, walkErr, "a container whose log the apiserver refused"); err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestReadOutcomeStreamErrorMidRead(t *testing.T) {
 	api.addLog("dev", "api-1", "api", stamped(fixtureBase,
 		"the first line of a body that stops", "the second", "the third", "the fourth"))
 	api.abortLog("dev", "api-1", "api")
-	res, walkErr := collectorOver(api, t).Walk(context.Background(), "id", devParams(), framework.ForeignContext{})
+	res, walkErr := collectorOver(api, t).Walk(context.Background(), "id", devParams(), collectorclient.ForeignContext{})
 	if err := checkNeighborSurvived(res, walkErr, "a container whose log stream broke part way through"); err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestACancelledCollectStopsRatherThanReportingAPartialWalk(t *testing.T) {
 		api := twoPods(t)
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		if _, err := collectorOver(api, t).Walk(ctx, "id", devParams(), framework.ForeignContext{}); err == nil {
+		if _, err := collectorOver(api, t).Walk(ctx, "id", devParams(), collectorclient.ForeignContext{}); err == nil {
 			t.Fatal("a collect cancelled before it began returned no error")
 		}
 	})
@@ -185,7 +185,7 @@ func TestACancelledCollectStopsRatherThanReportingAPartialWalk(t *testing.T) {
 		api.afterLog = cancel
 		api.mu.Unlock()
 
-		res, err := collectorOver(api, t).Walk(ctx, "id", devParams(), framework.ForeignContext{})
+		res, err := collectorOver(api, t).Walk(ctx, "id", devParams(), collectorclient.ForeignContext{})
 		if err == nil {
 			t.Fatalf("a collect cancelled during its container reads returned a result rather than an error "+
 				"(complete=%v, reason=%q). A container that could not be read because the CALLER went away "+
@@ -216,7 +216,7 @@ func TestACancelledCollectStopsRatherThanReportingAPartialWalk(t *testing.T) {
 
 		params := devParams()
 		params.Namespaces = []string{"dev", "data"}
-		_, err := collectorOver(api, t).Walk(ctx, "id", params, framework.ForeignContext{})
+		_, err := collectorOver(api, t).Walk(ctx, "id", params, collectorclient.ForeignContext{})
 		if err == nil {
 			t.Fatal("a collect cancelled after its first namespace returned a result rather than an error. " +
 				"A cancellation is a fact about the caller, not about the source, so it must not be reported " +
@@ -248,7 +248,7 @@ func TestACancelledCollectStopsRatherThanReportingAPartialWalk(t *testing.T) {
 		api.duringList = cancel
 		api.mu.Unlock()
 
-		res, err := collectorOver(api, t).Walk(ctx, "id", devParams(), framework.ForeignContext{})
+		res, err := collectorOver(api, t).Walk(ctx, "id", devParams(), collectorclient.ForeignContext{})
 		if err == nil {
 			t.Fatalf("a collect whose list was cancelled in flight returned a result rather than an error "+
 				"(complete=%v, reason=%q)", res.Complete.IsComplete(), res.Complete.Reason())

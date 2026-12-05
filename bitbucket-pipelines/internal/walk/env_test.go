@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/bitbucket-pipelines/internal/enventry"
 	"github.com/fulminate-io/knowledge-contrib/bitbucket-pipelines/internal/walk"
@@ -30,7 +30,7 @@ import (
 // EVERY ARM RUNS ON A CANCELLED CONTEXT. A refusal comes before any read, and an
 // accepted credential shows itself by failing on the cancelled context instead
 // of on a variable. Every arm sets its halves with t.Setenv, so an empty one is
-// the present-and-empty state an entry writing ${NAME:-} produces.
+// present and empty.
 func TestBothCredentialHalvesAreRequiredAndAMissingOneNamesBoth(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -48,7 +48,7 @@ func TestBothCredentialHalvesAreRequiredAndAMissingOneNamesBoth(t *testing.T) {
 		t.Setenv(enventry.UsernameVariable, arm.username)
 		t.Setenv(enventry.AppPasswordVariable, arm.appPassword)
 
-		_, err := offline(t).Walk(ctx, "acme", walk.Params{}, framework.ForeignContext{})
+		_, err := offline(t).Walk(ctx, "acme", walk.Params{}, collectorclient.ForeignContext{})
 		if err == nil {
 			t.Errorf("%s: the walk succeeded against a cancelled context", arm.why)
 			continue
@@ -65,16 +65,6 @@ func TestBothCredentialHalvesAreRequiredAndAMissingOneNamesBoth(t *testing.T) {
 		for _, want := range []string{enventry.UsernameVariable, enventry.AppPasswordVariable} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("%s: the refusal does not name %q: %v", arm.why, want, err)
-			}
-			// AND IT SHOWS THE SHAPE THE ENTRY CARRIES. The installed entry
-			// names each variable as a reference to the operator's own
-			// environment; a message that told them to write the app password
-			// into the entry as a value would instruct exactly what this
-			// collector's documents forbid and what the installer will not
-			// write.
-			if !strings.Contains(err.Error(), "${"+want+"}") {
-				t.Errorf("%s: the refusal does not show the reference form for %q: %v",
-					arm.why, want, err)
 			}
 		}
 		for _, forbidden := range []string{"as the value", "with your own"} {
@@ -133,7 +123,7 @@ func TestTheHistoryDepthIsRefusedWhenItIsPresentAndUnusable(t *testing.T) {
 			os.Unsetenv(enventry.HistoryDepthVariable)
 		}
 
-		_, err := offline(t).Walk(ctx, "acme", walk.Params{}, framework.ForeignContext{})
+		_, err := offline(t).Walk(ctx, "acme", walk.Params{}, collectorclient.ForeignContext{})
 		if err == nil {
 			t.Errorf("%s: the walk succeeded against a cancelled context", label)
 			continue

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/github-actions/internal/walk"
 )
@@ -21,7 +21,7 @@ import (
 // from the walk, which is where the assertion reaches the wire.
 func TestARefusedReadMakesTheWalkIncompleteAndNamesIt(t *testing.T) {
 	api := &recordingAPI{secretsFailure: refusal(403, "Resource not accessible")}
-	got := mustWalk(t, api, "acme", walk.Params{})
+	got := mustWalk(t, api, walk.Params{})
 
 	if got.Complete.IsComplete() {
 		t.Fatal("a walk that was refused one repository's secrets asserted it saw the whole " +
@@ -47,7 +47,7 @@ func TestEveryEnumerationFailingIsAnErrorRatherThanAnIncompleteSuccess(t *testin
 	api := &recordingAPI{failure: refusal(500, "Server Error")}
 	collector := walk.Collector{API: api.build}
 
-	_, err := collector.Walk(context.Background(), "acme", walk.Params{}, framework.ForeignContext{})
+	_, err := collector.Walk(context.Background(), "acme", walk.Params{}, collectorclient.ForeignContext{})
 	if err == nil {
 		t.Fatal("a walk whose every enumeration failed returned a successful result")
 	}
@@ -64,13 +64,13 @@ func TestEveryEnumerationFailingIsAnErrorRatherThanAnIncompleteSuccess(t *testin
 // the consequence is pinned rather than described: handed a block, the walk
 // produces the same bytes.
 func TestANonEmptyForeignContextChangesNoByteOfTheOutput(t *testing.T) {
-	without := mustWalk(t, &recordingAPI{}, "acme", walk.Params{})
+	without := mustWalk(t, &recordingAPI{}, walk.Params{})
 
 	collector := walk.Collector{API: (&recordingAPI{}).build}
-	with, err := collector.Walk(context.Background(), "acme", walk.Params{}, framework.ForeignContext{
+	with, err := collector.Walk(context.Background(), "acme", walk.Params{}, collectorclient.ForeignContext{
 		"code": {{
 			GraphName: "api",
-			Nodes: []framework.ForeignNode{
+			Nodes: []collectorclient.ForeignNode{
 				{ID: "deploy/Chart.yaml", FilePath: "deploy/Chart.yaml", Content: "name: api"},
 			},
 		}},
@@ -95,25 +95,25 @@ func TestANonEmptyForeignContextChangesNoByteOfTheOutput(t *testing.T) {
 // organization.
 func TestAWalkWithNoAPIConfiguredIsRefused(t *testing.T) {
 	_, err := walk.Collector{}.Walk(context.Background(), "acme", walk.Params{},
-		framework.ForeignContext{})
+		collectorclient.ForeignContext{})
 	if err == nil {
 		t.Fatal("a collector with no API was walked")
 	}
 }
 
-// mustWalk runs one walk and fails on error.
-func mustWalk(t *testing.T, api *recordingAPI, id string, params walk.Params) framework.Result {
+// mustWalk runs one walk of the graph acme and fails on error.
+func mustWalk(t *testing.T, api *recordingAPI, params walk.Params) collectorclient.Result {
 	t.Helper()
 	got, err := walk.Collector{API: api.build}.Walk(
-		context.Background(), id, params, framework.ForeignContext{})
+		context.Background(), "acme", params, collectorclient.ForeignContext{})
 	if err != nil {
-		t.Fatalf("walking %q: %v", id, err)
+		t.Fatalf("walking acme: %v", err)
 	}
 	return got
 }
 
 // render is a walk's nodes and edges as the bytes the envelope carries.
-func render(t *testing.T, got framework.Result) string {
+func render(t *testing.T, got collectorclient.Result) string {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{"nodes": got.Nodes, "edges": got.Edges})
 	if err != nil {

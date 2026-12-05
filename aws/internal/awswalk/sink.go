@@ -11,7 +11,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // sink.go — WHERE THE WALK PUTS WHAT IT FOUND, and the two properties that make
@@ -35,8 +35,8 @@ import (
 // concurrent use by the service walks running under the fan-out.
 type sink struct {
 	mu    sync.Mutex
-	nodes []framework.Node
-	edges []framework.Edge
+	nodes []collectorclient.Node
+	edges []collectorclient.Edge
 	// seenNode is how a resource reachable from two service walks lands once.
 	// The EC2 walk and the ELB walk can both name a subnet, and a node emitted
 	// twice would be two entries with one id in the result document.
@@ -53,7 +53,7 @@ func newSink() *sink {
 // FIRST WRITER WINS, deliberately: the walk that OWNS a resource type emits it
 // with its full detail, and a later walk that merely references the same id
 // (through addRef below) must not overwrite that detail with a stub.
-func (s *sink) addNode(n framework.Node) {
+func (s *sink) addNode(n collectorclient.Node) {
 	if n.ID == "" || n.Type == "" {
 		return
 	}
@@ -84,7 +84,7 @@ func (s *sink) addEdge(from, to, edgeType string, evidence map[string]string) {
 		return
 	}
 	s.seenEdge[key] = true
-	s.edges = append(s.edges, framework.Edge{
+	s.edges = append(s.edges, collectorclient.Edge{
 		FromID:   from,
 		ToID:     to,
 		Type:     edgeType,
@@ -102,13 +102,13 @@ const collectMethod = "aws-collect"
 // SORTED BY ID, then by the edge triple: the fan-out's completion order is not
 // reproducible and neither is a map's, so this is what makes two collects of one
 // unchanged account byte-identical.
-func (s *sink) result() ([]framework.Node, []framework.Edge) {
+func (s *sink) result() ([]collectorclient.Node, []collectorclient.Edge) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	nodes := slices.Clone(s.nodes)
 	edges := slices.Clone(s.edges)
-	slices.SortFunc(nodes, func(a, b framework.Node) int { return cmp.Compare(a.ID, b.ID) })
-	slices.SortFunc(edges, func(a, b framework.Edge) int {
+	slices.SortFunc(nodes, func(a, b collectorclient.Node) int { return cmp.Compare(a.ID, b.ID) })
+	slices.SortFunc(edges, func(a, b collectorclient.Edge) int {
 		if c := cmp.Compare(a.FromID, b.FromID); c != 0 {
 			return c
 		}

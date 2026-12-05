@@ -13,7 +13,7 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // walk_network.go — Services, EndpointSlices, Ingresses and NetworkPolicies.
@@ -94,7 +94,7 @@ func walkEndpointSlices(ctx context.Context, c clientBundle, w *walkResult) erro
 		// belongs to no Service and gets no edge; that is the gate, and a
 		// fixture omitting the label must produce nothing.
 		if svc := es.Labels[discoveryv1.LabelServiceName]; svc != "" {
-			w.addEdges(framework.Edge{
+			w.addEdges(collectorclient.Edge{
 				FromID: resourceID(es.Namespace, "Service", svc),
 				ToID:   id,
 				Type:   edgeHasEndpointSlice,
@@ -113,7 +113,7 @@ func walkEndpointSlices(ctx context.Context, c clientBundle, w *walkResult) erro
 			if ns == "" {
 				ns = es.Namespace
 			}
-			w.addEdges(framework.Edge{
+			w.addEdges(collectorclient.Edge{
 				FromID: id,
 				ToID:   resourceID(ns, "Pod", ep.TargetRef.Name),
 				Type:   edgeBacks,
@@ -160,7 +160,7 @@ func walkIngresses(ctx context.Context, c clientBundle, w *walkResult) error {
 		}
 		id := resourceID(ing.Namespace, "Ingress", ing.Name)
 		for _, backend := range ingressBackends(ing) {
-			w.addEdges(framework.Edge{
+			w.addEdges(collectorclient.Edge{
 				FromID: id,
 				ToID:   resourceID(ing.Namespace, "Service", backend),
 				Type:   edgeRoutesTo,

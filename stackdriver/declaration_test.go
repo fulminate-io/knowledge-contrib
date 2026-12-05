@@ -3,27 +3,23 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
-// declaration_test.go — the DECLARE side of this module's foreign-graph context,
-// and the README that ships it.
+// declaration_test.go — the DECLARE side of this module's foreign-graph context.
 //
 // THIS MODULE HAD NO DECLARATION AT ALL. It consumed a foreign context on every
 // collect and asked for none, so the block always arrived empty and every proxy,
 // EMITTED_BY edge and CORRELATES_WITH edge the cloud half can emit was
 // unreachable in production while the read-side suite stayed green against
-// blocks the tests handed it. The rows below hold the two halves that were
-// missing: the declaration exists and names the fields the read side actually
-// reads, and the README ships exactly that declaration. The README row is
-// declaration_policing_test.go's.
+// blocks the tests handed it. The rows below hold that the declaration exists
+// and names the fields the read side actually reads; that the registration
+// carries it is main()'s --print-settings row (spawn_test.go).
 //
 // NO ASSERTION LIBRARY, and that is a constraint rather than a style: this
 // collector is PUBLISHED STANDALONE and the workspace's standalone census builds
@@ -113,11 +109,11 @@ func checkContains(family, what string, list []string, want string) error {
 func TestTheDeclaredFieldSetIsTheOneTheResolverReads(t *testing.T) {
 	const resourceName = "checkout"
 
-	build := func(decl framework.ForeignContextDeclaration) cloudContext {
-		var graphs []framework.ForeignGraph
+	build := func(decl collectorclient.ForeignContextDeclaration) cloudContext {
+		var graphs []collectorclient.ForeignGraph
 		for _, family := range decl.Families() {
 			d := decl[family]
-			node := framework.ForeignNode{}
+			node := collectorclient.ForeignNode{}
 			for _, field := range d.NodeFields {
 				if field == "id" {
 					node.ID = family + ":res-1"
@@ -135,8 +131,8 @@ func TestTheDeclaredFieldSetIsTheOneTheResolverReads(t *testing.T) {
 			if _, declared := node.Metadata[metaName]; declared {
 				node.Metadata[metaName] = resourceName
 			}
-			graphs = append(graphs, framework.ForeignGraph{
-				GraphName: family + "-acct", Nodes: []framework.ForeignNode{node},
+			graphs = append(graphs, collectorclient.ForeignGraph{
+				GraphName: family + "-acct", Nodes: []collectorclient.ForeignNode{node},
 			})
 		}
 		return newForeignCloudContext(graphs)
@@ -152,7 +148,7 @@ func TestTheDeclaredFieldSetIsTheOneTheResolverReads(t *testing.T) {
 	}
 
 	// THE MUTATION: k8s-logs' metadata keys, which omit `name` and `service`.
-	mutated := framework.ForeignContextDeclaration{}
+	mutated := collectorclient.ForeignContextDeclaration{}
 	for family, d := range DeclaredForeignContext() {
 		d.MetadataKeys = []string{"namespace", "cluster_name", "resource_type", "region", "provider"}
 		mutated[family] = d
@@ -164,45 +160,5 @@ func TestTheDeclaredFieldSetIsTheOneTheResolverReads(t *testing.T) {
 	if _, resolved := borrowed.ResolveService(nil, "service", resourceName); resolved {
 		t.Error("a declaration carrying the k8s-logs field set resolved a name it never asked for; " +
 			"those keys drop `name` and `service`, which are the two this module matches on")
-	}
-}
-
-// TestTheRenderedBlockCarriesNoGraphOrReasonKey is the loader-shape pin. The
-// client decodes `context` into a map keyed by family and calls
-// DisallowUnknownFields; a `graph` or `reason` key is refused BY NAME and the
-// refusal fails the operator's whole config file, taking every other collector
-// they registered down with it.
-func TestTheRenderedBlockCarriesNoGraphOrReasonKey(t *testing.T) {
-	body, err := json.Marshal(DeclaredForeignContext())
-	if err != nil {
-		t.Fatalf("marshaling the declaration: %v", err)
-	}
-
-	var decoded map[string]map[string]any
-	if err := json.Unmarshal(body, &decoded); err != nil {
-		t.Fatalf("decoding the rendered declaration: %v", err)
-	}
-	if len(decoded) == 0 {
-		t.Fatal("the rendered declaration is empty")
-	}
-	for family, keys := range decoded {
-		for _, banned := range []string{"graph", "reason"} {
-			if _, present := keys[banned]; present {
-				t.Errorf("the rendered %q entry carries the %q key, which the client's decoder "+
-					"refuses by name", family, banned)
-			}
-		}
-	}
-
-	// THE REASON SURVIVES ON THE GO VALUE, where a reviewer and the census read
-	// it. Asserting both halves keeps "not rendered" from drifting into "not
-	// recorded".
-	for family, d := range DeclaredForeignContext() {
-		if d.Reason == "" {
-			t.Errorf("the %q declaration lost its reason on the Go value", family)
-		}
-		if strings.Contains(string(body), d.Reason) {
-			t.Errorf("the %q reason reached the rendered entry", family)
-		}
 	}
 }

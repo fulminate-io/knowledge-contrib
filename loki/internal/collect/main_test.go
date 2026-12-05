@@ -5,10 +5,10 @@ package collect
 import (
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework/frameworktest"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient/collectortest"
 )
 
-// TestMain installs the framework's goroutine-leak gate under an EMPTY
-// allowlist. This package builds a real MCP server value and drives real HTTP
-// requests, both of which hold goroutines a test can leave running.
-func TestMain(m *testing.M) { frameworktest.VerifyNoGoroutineLeaks(m) }
+// TestMain installs the collector client's goroutine-leak gate under an EMPTY
+// allowlist. This package drives real HTTP requests, which hold goroutines a
+// test can leave running.
+func TestMain(m *testing.M) { collectortest.VerifyNoGoroutineLeaks(m) }

@@ -15,6 +15,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient/tlsprofile"
 )
 
 // client.go — the HTTP client, built from the parsed environment, and the one
@@ -58,9 +60,9 @@ type Client struct {
 // builds the transport.
 //
 // THE ADDRESS IS VALIDATED HERE, BEFORE ANY REQUEST IS BUILT. It arrives as a
-// tool parameter from an operator or an agent, and the knowledge client's
-// pre-call check enforces only that the argument is a required string — so
-// whatever the string says reaches this function. A relative reference, a
+// parameter from an operator, a scheduler or an agent, and the params decoding
+// enforces only that it is a string — so whatever the string says reaches this
+// function. A relative reference, a
 // file:// scheme or a URL with no host would otherwise become a request against
 // something nobody meant.
 func NewClient(address string, s Settings) (*Client, error) {
@@ -91,9 +93,11 @@ func (c *Client) Address() string { return c.address }
 // any trailing slash removed, so path concatenation downstream cannot produce a
 // double slash.
 //
-// It refuses anything that is not an absolute http or https URL with a host.
-// The three refused shapes each have a distinct message, because "invalid
-// address" tells an operator nothing about which part of theirs is wrong.
+// It refuses an address carrying a user or password, naming LOKI_USERNAME and
+// LOKI_PASSWORD and showing the address with its password redacted, and
+// anything that is not an absolute http or https URL with a host, each with its
+// own message. The message for an address that does not parse carries the parse
+// error's cause and not the address.
 func NormalizeAddress(address string) (string, error) {
 	trimmed := strings.TrimSpace(address)
 	if trimmed == "" {
@@ -101,7 +105,11 @@ func NormalizeAddress(address string) (string, error) {
 	}
 	u, err := url.Parse(trimmed)
 	if err != nil {
-		return "", fmt.Errorf("lokiapi: the Loki address %q does not parse as a URL: %w", address, err)
+		return "", fmt.Errorf("lokiapi: the Loki address does not parse as a URL: %w", parseCause(err))
+	}
+	if u.User != nil {
+		return "", fmt.Errorf("lokiapi: the Loki address %q carries a user or password; set them in %s and %s instead",
+			u.Redacted(), EnvUsername, EnvPassword)
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return "", fmt.Errorf(
@@ -114,12 +122,21 @@ func NormalizeAddress(address string) (string, error) {
 	return strings.TrimRight(trimmed, "/"), nil
 }
 
+// parseCause is the cause url.Parse reported, without the URL text its
+// *url.Error repeats.
+func parseCause(err error) error {
+	if ue, ok := errors.AsType[*url.Error](err); ok {
+		return ue.Err
+	}
+	return err
+}
+
 // resolveBearer reads the bearer token, from the file when one is named.
 //
 // A NAMED FILE THAT CANNOT BE READ IS AN ERROR NAMING BOTH THE VARIABLE AND THE
-// PATH. Nothing upstream sees such a failure: the collector runs as a spawned
-// child whose working directory is a temporary one and whose environment is
-// exactly its config entry, so a mistyped path would otherwise become an
+// PATH. Nothing upstream sees such a failure: the collector often runs from a
+// scheduler whose operator reads only its stderr, so a mistyped path would
+// otherwise become an
 // unauthenticated request that Loki refuses for a reason the operator cannot
 // connect to their typo.
 func resolveBearer(s Settings) (string, error) {
@@ -138,7 +155,9 @@ func resolveBearer(s Settings) (string, error) {
 	return token, nil
 }
 
-// buildTransport assembles the TLS and proxy configuration.
+// buildTransport assembles the TLS and proxy configuration. TLS connections
+// are dialed by tlsprofile.UserHostDialer with the operator's TLS
+// configuration; a proxied request uses that configuration as TLSClientConfig.
 //
 // THE PROXY DECISION IS MADE ONCE, HERE, and that placement matters: net/http's
 // environment proxy function reads its six variables at the FIRST request and
@@ -161,14 +180,15 @@ func buildTransport(s Settings) (*http.Transport, error) {
 		// sets LOKI_HTTP_COMPRESSION: it asks for gzip and decodes the reply.
 		DisableCompression: !s.HTTPCompression,
 	}
+	t.DialTLSContext = tlsprofile.UserHostDialer(t, tlsConfig)
 	switch {
 	case s.HTTPProxyURL != "":
 		proxyURL, err := url.Parse(s.HTTPProxyURL)
 		if err != nil {
-			return nil, fmt.Errorf("lokiapi: %s=%q does not parse as a URL: %w", EnvHTTPProxyURL, s.HTTPProxyURL, err)
+			return nil, fmt.Errorf("lokiapi: %s does not parse as a URL: %w", EnvHTTPProxyURL, parseCause(err))
 		}
 		if proxyURL.Host == "" {
-			return nil, fmt.Errorf("lokiapi: %s=%q names no host", EnvHTTPProxyURL, s.HTTPProxyURL)
+			return nil, fmt.Errorf("lokiapi: %s=%q names no host", EnvHTTPProxyURL, proxyURL.Redacted())
 		}
 		t.Proxy = http.ProxyURL(proxyURL)
 	case s.EnvProxy:
@@ -190,9 +210,9 @@ func buildTransport(s Settings) (*http.Transport, error) {
 // resolveBearer's is: the alternative is a TLS failure the operator cannot
 // trace back to the entry they wrote.
 func buildTLSConfig(s Settings) (*tls.Config, error) {
-	cfg := &tls.Config{MinVersion: tls.VersionTLS12} //nolint:gosec // InsecureSkipVerify is set only from the operator's own explicit LOKI_TLS_SKIP_VERIFY
+	cfg := tlsprofile.External()
 	if s.TLSSkipVerify {
-		cfg.InsecureSkipVerify = true
+		cfg.InsecureSkipVerify = true //nolint:gosec // G402: set only from the operator's LOKI_TLS_SKIP_VERIFY
 	}
 	if s.CACertPath != "" {
 		pem, err := os.ReadFile(s.CACertPath)

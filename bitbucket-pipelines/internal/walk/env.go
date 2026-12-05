@@ -24,27 +24,19 @@ const DefaultHistoryDepth = 50
 // not the other is one keystroke from working — so the message names the pair
 // rather than only the half that is missing.
 //
-// PRESENT-AND-EMPTY IS MISSING. A stdio child receives exactly what its entry
-// declares, and an entry that wrote `${BITBUCKET_APP_PASSWORD:-}` would deliver
-// the name present and empty on every collect; treating that as set would send
-// an empty password to the provider and report the refusal as the operator's
-// permissions problem. The bare `${BITBUCKET_APP_PASSWORD}` an installer writes
-// has no such default: a serving process that does not hold the name refuses
-// that ENTRY by name and this collector is never started at all.
+// PRESENT-AND-EMPTY IS MISSING: treating an empty value as set would send an
+// empty password to the provider and report the refusal as a permissions
+// problem.
 func credentials() (username, appPassword string, err error) {
 	username = os.Getenv(enventry.UsernameVariable)
 	appPassword = os.Getenv(enventry.AppPasswordVariable)
 	if username == "" || appPassword == "" {
 		return "", "", fmt.Errorf(
 			"this collector authenticates from its environment and both halves are required: "+
-				"%s and %s must each arrive non-empty in this collector's config entry's "+
-				"environment. The entry names each one as a reference to your own environment — "+
-				"%s and %s — and the process serving this collect supplies the values; neither "+
-				"value belongs in the config file. There is no flag, no parameter and no file "+
-				"this credential can come from instead",
-			enventry.UsernameVariable, enventry.AppPasswordVariable,
-			`"`+enventry.UsernameVariable+`": "${`+enventry.UsernameVariable+`}"`,
-			`"`+enventry.AppPasswordVariable+`": "${`+enventry.AppPasswordVariable+`}"`)
+				"%s and %s must each be set to a non-empty value in the environment this "+
+				"collector runs in. There is no flag, no parameter and no file this credential "+
+				"can come from instead",
+			enventry.UsernameVariable, enventry.AppPasswordVariable)
 	}
 	return username, appPassword, nil
 }
@@ -62,8 +54,6 @@ func credentials() (username, appPassword string, err error) {
 //
 // PRESENT-AND-EMPTY IS REFUSED TOO rather than treated as unset: an empty
 // selector selects the thing named by the empty string, which resolves nothing.
-// That is also why an installer omits the key entirely when the value is unset
-// rather than writing it empty.
 func historyDepth() (int, error) {
 	raw, present := os.LookupEnv(enventry.HistoryDepthVariable)
 	if !present {

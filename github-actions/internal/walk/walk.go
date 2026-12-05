@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package walk is this collector's implementation of the framework's collector
-// interface: it validates the call's parameters, fans out over the enumerations,
-// and hands back what they found together with this walk's completeness
-// assertion.
-//
-// WHAT IT IS NOT is an MCP server. The framework advertises the tool, validates
-// the arguments against the schema it advertised, encodes the envelope and
-// serves the transport; nothing about any of that is visible here. This package
-// answers exactly one question: what CI/CD does this organization have, and how
-// is it connected.
+// Package walk is this collector's implementation of the collectorclient
+// Collector interface: it validates the collect's parameters, fans out over the
+// enumerations, and hands back what they found together with this walk's
+// completeness assertion. Registering the graph, decoding --params and sending
+// the collection are collectorclient's; this package answers what CI/CD this
+// organization has, and how it is connected.
 package walk
 
 import (
@@ -19,7 +15,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/github-actions/internal/collect"
 	"github.com/fulminate-io/knowledge-contrib/github-actions/internal/ghgraph"
@@ -36,7 +32,7 @@ import (
 // binding constraint, and it becomes one only if this list grows.
 const defaultConcurrency = 10
 
-// Collector is the walk the framework serves.
+// Collector is the GitHub Actions walk.
 type Collector struct {
 	// API builds the provider clients for one walk and returns a function that
 	// releases whatever they hold. It is a field rather than a call inside Walk
@@ -45,31 +41,17 @@ type Collector struct {
 	API APIBuilder
 	// Concurrency bounds the fan-out. Zero means [defaultConcurrency].
 	Concurrency int
-	// ToolName overrides the served tool's name. Empty means the framework's
-	// default, which is what the config-file entry's own example names.
-	ToolName string
 }
 
 // APIBuilder builds the provider clients one walk enumerates through.
 type APIBuilder func(ctx context.Context) (collect.API, func(), error)
 
-// Tool names the MCP tool this collector serves.
-func (c Collector) Tool() framework.ToolSpec {
-	return framework.ToolSpec{
-		Name: c.ToolName,
-		Description: "Enumerate a GitHub organization's Actions CI/CD resources and their " +
-			"relationships: repositories, workflows, recent runs, self-hosted runners, " +
-			"environments, recent deployments and secret names.",
-		Summary: "GitHub Actions runs",
-	}
-}
-
 // Walk enumerates one organization.
 //
-// THE ID IS THE ORGANIZATION AND ALSO THE GRAPH INSTANCE. There is no second
-// place an organization could come from: this collector reads no environment
-// variable naming one, so a caller that sends a malformed id gets a refusal
-// rather than a walk of something else.
+// THE ID IS THE ORGANIZATION AND ALSO THE GRAPH NAME: the program passes its
+// --graph-name. There is no second place an organization could come from: this
+// collector reads no environment variable naming one, so a caller that sends a
+// malformed id gets a refusal rather than a walk of something else.
 //
 // THE COMPLETENESS ASSERTION IS THE LOAD-BEARING RETURN. Anything this walk did
 // not see makes it INCOMPLETE and the reason names which enumeration and which
@@ -80,9 +62,9 @@ func (c Collector) Tool() framework.ToolSpec {
 // costs a mark on the collect rather than the operator's graph.
 //
 // THE FOREIGN-CONTEXT BLOCK IS NAMED `_`, AND THAT IS A STATEMENT RATHER THAN AN
-// OMISSION. The block carries what this collector's registration entry DECLARED
-// it needs from the operator's other graphs, and this entry declares nothing — so
-// the block is always the zero value and reading it could tell this walk nothing.
+// OMISSION. The block carries what this collector's declaration asks for from
+// the operator's other graphs, and the declaration asks for nothing — so the
+// block is always empty and reading it could tell this walk nothing.
 //
 // WHY THIS COLLECTOR DECLARES NOTHING. Every relationship it emits is one the
 // provider itself states between two of its own resources. An edge from a
@@ -91,23 +73,23 @@ func (c Collector) Tool() framework.ToolSpec {
 // than an inventory of this one, and inventing one is not this collector's to do.
 // A test pins the consequence: a non-empty block changes no byte of the output.
 func (c Collector) Walk(
-	ctx context.Context, id string, params Params, _ framework.ForeignContext,
-) (framework.Result, error) {
+	ctx context.Context, id string, params Params, _ collectorclient.ForeignContext,
+) (collectorclient.Result, error) {
 	org, err := validOrganization(id)
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 	caps, err := params.caps()
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 	if c.API == nil {
-		return framework.Result{}, fmt.Errorf("github-actions walk: no API was configured")
+		return collectorclient.Result{}, fmt.Errorf("github-actions walk: no API was configured")
 	}
 
 	api, release, err := c.API(ctx)
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 	if release != nil {
 		defer release()
@@ -123,16 +105,16 @@ func (c Collector) Walk(
 	// provider answered every time, and what it answered is a real fact about
 	// this organization and this credential.
 	if len(failures) > 0 && len(enumerated.Resources) == 0 {
-		return framework.Result{}, fmt.Errorf(
+		return collectorclient.Result{}, fmt.Errorf(
 			"github-actions walk: every enumeration of the organization %q failed: %s",
 			org, strings.Join(failures, "; "))
 	}
 
 	nodes, edges, err := ghgraph.Build(enumerated)
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
-	return framework.Result{
+	return collectorclient.Result{
 		Nodes: nodes, Edges: edges,
 		Complete: completeness(org, len(subs), incomplete, failures),
 	}, nil
@@ -147,9 +129,9 @@ func (c Collector) Walk(
 // see. They are kept apart in the REASON rather than in the verdict, because an
 // operator fixes them differently: a refusal by granting a scope or a membership,
 // a failure by investigating.
-func completeness(org string, total int, incomplete, failures []string) framework.Completeness {
+func completeness(org string, total int, incomplete, failures []string) collectorclient.Completeness {
 	if len(incomplete) == 0 && len(failures) == 0 {
-		return framework.Complete()
+		return collectorclient.Complete()
 	}
 	var parts []string
 	if len(failures) > 0 {
@@ -161,7 +143,7 @@ func completeness(org string, total int, incomplete, failures []string) framewor
 				"membership, or the provider did not answer for one repository: %s",
 			len(incomplete), strings.Join(incomplete, "; ")))
 	}
-	return framework.Incomplete(fmt.Sprintf(
+	return collectorclient.Incomplete(fmt.Sprintf(
 		"%d of %d enumerations of the organization %q did not complete — %s",
 		len(incomplete)+len(failures), total, org, strings.Join(parts, "; and ")))
 }

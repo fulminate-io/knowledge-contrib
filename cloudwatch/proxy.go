@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // proxy.go — THE CLOUD-LINKED HALF OF THE VOCABULARY: the proxy node, the
@@ -51,12 +51,12 @@ const (
 // two labels resolving to one cloud resource are two facts about that resource
 // and must both be recorded, while the resource itself is one node. Collapsing
 // the edges would silently drop the second label's link.
-func materializeProxies(resolutions []ResolvedProxy) ([]framework.Node, []framework.Edge) {
+func materializeProxies(resolutions []ResolvedProxy) ([]collectorclient.Node, []collectorclient.Edge) {
 	if len(resolutions) == 0 {
 		return nil, nil
 	}
-	nodes := make([]framework.Node, 0, len(resolutions))
-	edges := make([]framework.Edge, 0, len(resolutions))
+	nodes := make([]collectorclient.Node, 0, len(resolutions))
+	edges := make([]collectorclient.Edge, 0, len(resolutions))
 	seen := make(map[string]struct{}, len(resolutions))
 	for _, r := range resolutions {
 		proxy := buildCloudProxy(r)
@@ -64,7 +64,7 @@ func materializeProxies(resolutions []ResolvedProxy) ([]framework.Node, []framew
 			seen[proxy.ID] = struct{}{}
 			nodes = append(nodes, proxy)
 		}
-		edges = append(edges, framework.Edge{
+		edges = append(edges, collectorclient.Edge{
 			FromID: LabelNodeID(r.LabelKey, r.LabelValue),
 			ToID:   proxy.ID,
 			Type:   edgeEmittedBy,
@@ -81,8 +81,8 @@ func materializeProxies(resolutions []ResolvedProxy) ([]framework.Node, []framew
 // reference plus the account and the source node's own type. The three optional
 // display keys the shared builder copies — resource_type, region and provider —
 // are absent here because a log-label source carries none of them.
-func buildCloudProxy(r ResolvedProxy) framework.Node {
-	return framework.Node{
+func buildCloudProxy(r ResolvedProxy) collectorclient.Node {
+	return collectorclient.Node{
 		ID:         proxyIDPrefix + r.Account + ":" + r.ResourceID,
 		Type:       nodeProxy,
 		SymbolName: r.LabelKey + "=" + r.LabelValue,

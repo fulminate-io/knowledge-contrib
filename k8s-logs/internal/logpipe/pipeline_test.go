@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // pipeline_test.go — the PARITY FIXTURE, asserted on exact derived values
@@ -189,7 +189,7 @@ func aliasList(templates []*Template) []string {
 	return out
 }
 
-func symbolNames(nodes []framework.Node) []string {
+func symbolNames(nodes []collectorclient.Node) []string {
 	out := make([]string, 0)
 	for _, n := range nodes {
 		if n.Type == NodeLogTemplate {

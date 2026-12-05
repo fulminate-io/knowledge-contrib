@@ -9,7 +9,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // walk_config.go — ConfigMaps, Secrets, ServiceAccounts and the four RBAC
@@ -112,13 +112,13 @@ func walkServiceAccounts(ctx context.Context, c clientBundle, w *walkResult) err
 			if ref.Name == "" {
 				continue
 			}
-			w.addEdges(framework.Edge{FromID: id, ToID: resourceID(sa.Namespace, "Secret", ref.Name), Type: edgeMountsSecret})
+			w.addEdges(collectorclient.Edge{FromID: id, ToID: resourceID(sa.Namespace, "Secret", ref.Name), Type: edgeMountsSecret})
 		}
 		for _, ref := range sa.ImagePullSecrets {
 			if ref.Name == "" {
 				continue
 			}
-			w.addEdges(framework.Edge{
+			w.addEdges(collectorclient.Edge{
 				FromID: id,
 				ToID:   resourceID(sa.Namespace, "Secret", ref.Name),
 				Type:   edgeMountsSecret,
@@ -213,8 +213,8 @@ func walkClusterRoleBindings(ctx context.Context, c clientBundle, w *walkResult)
 // THE ROLE REFERENCE'S SCOPE IS NOT THE BINDING'S. A namespaced RoleBinding may
 // bind a ClusterRole, and its target id then carries no namespace; building
 // every role target in the binding's namespace points half of them at nothing.
-func roleBindingEdges(bindingID, namespace string, ref rbacv1.RoleRef, subjects []rbacv1.Subject) []framework.Edge {
-	var out []framework.Edge
+func roleBindingEdges(bindingID, namespace string, ref rbacv1.RoleRef, subjects []rbacv1.Subject) []collectorclient.Edge {
+	var out []collectorclient.Edge
 	if ref.Name != "" {
 		kind := ref.Kind
 		if kind == "" {
@@ -224,7 +224,7 @@ func roleBindingEdges(bindingID, namespace string, ref rbacv1.RoleRef, subjects 
 		if clusterScopedKinds[kind] {
 			roleNamespace = ""
 		}
-		out = append(out, framework.Edge{
+		out = append(out, collectorclient.Edge{
 			FromID: bindingID,
 			ToID:   resourceID(roleNamespace, kind, ref.Name),
 			Type:   edgeBindsRole,
@@ -243,7 +243,7 @@ func roleBindingEdges(bindingID, namespace string, ref rbacv1.RoleRef, subjects 
 			// binding, names no resolvable object.
 			continue
 		}
-		out = append(out, framework.Edge{
+		out = append(out, collectorclient.Edge{
 			FromID: bindingID,
 			ToID:   resourceID(ns, "ServiceAccount", s.Name),
 			Type:   edgeBindsSubject,

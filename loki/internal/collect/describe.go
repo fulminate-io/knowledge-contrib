@@ -3,23 +3,22 @@
 package collect
 
 import (
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 	"github.com/fulminate-io/knowledge-contrib/loki/internal/logpipe"
-	"github.com/fulminate-io/knowledge-contrib/loki/internal/lokiapi"
 )
 
-// describe.go — WHAT THIS COLLECTOR DECLARES ABOUT ITSELF, served on the
-// contract's required describe tool.
+// describe.go — WHAT THIS COLLECTOR DECLARES ABOUT ITSELF, sent as its graph's
+// registration settings.
 //
 // THE VOCABULARY IS THE PIPELINE'S OWN, imported rather than restated: the
 // module that emits a node type is the one that names it, and a second copy here
 // would be a name that drifts the first time the pipeline gains a type.
 
 // Describe declares this collector: its suggested behavior, its vocabulary and
-// the environment it reads.
-func (c *Collector) Describe() framework.Declaration {
-	return framework.Declaration{
-		Behavior: framework.BehaviorDeclaration{
+// the foreign-graph context it resolves its labels against.
+func (c *Collector) Describe() collectorclient.Declaration {
+	return collectorclient.Declaration{
+		Behavior: collectorclient.BehaviorDeclaration{
 			Embeddable: new(true),
 			Syncable:   new(true),
 		},
@@ -31,6 +30,6 @@ func (c *Collector) Describe() framework.Declaration {
 			logpipe.EdgeHasLabel, logpipe.EdgeBelongsTo, logpipe.EdgeContains,
 			logpipe.EdgeEmittedBy, logpipe.EdgeCorrelatesWith,
 		},
-		Environment: lokiapi.DescribedEnvironment(),
+		Context: DeclaredForeignContext(),
 	}
 }

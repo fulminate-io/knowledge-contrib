@@ -13,10 +13,10 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
-// collector_test.go — the walk as the framework calls it: which subscription,
+// collector_test.go — the walk as the program calls it: which subscription,
 // which credential, and what completeness it asserts.
 
 // fakeCredential stands in for the Azure default chain in every test that needs
@@ -34,41 +34,25 @@ func testCollector(subs ...subCollector) *Collector {
 	return &Collector{
 		newCredential: func(context.Context) (azcore.TokenCredential, error) { return fakeCredential{}, nil },
 		buildSubs:     func(azcore.TokenCredential, string) []subCollector { return subs },
-		lookupEnv:     func(string) (string, bool) { return "", false },
 	}
 }
 
-// TestWalk_RefusesWithNoSubscriptionAndWithNoCredential. Both are failures
-// BEFORE the walk produced anything, so both are errors — which the framework
-// turns into a refused collect that writes nothing — rather than an empty
-// successful result.
-func TestWalk_RefusesWithNoSubscriptionAndWithNoCredential(t *testing.T) {
-	t.Run("no subscription", func(t *testing.T) {
-		c := testCollector(staticSub{name: "azure-vms"})
-		_, err := c.Walk(context.Background(), "", Params{}, framework.ForeignContext{})
-		if err == nil {
-			t.Fatal("a collect naming no subscription was accepted")
-		}
-		for _, want := range []string{"collect id", "subscription_id", envSubscriptionID} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("the refusal does not name %q: %v", want, err)
-			}
-		}
-	})
-
-	t.Run("no credential", func(t *testing.T) {
-		c := testCollector(staticSub{name: "azure-vms"})
-		c.newCredential = func(context.Context) (azcore.TokenCredential, error) {
-			return nil, errors.New("DefaultAzureCredential: failed to acquire a token")
-		}
-		_, err := c.Walk(context.Background(), "sub-1", Params{}, framework.ForeignContext{})
-		if err == nil {
-			t.Fatal("a collect with no usable credential was accepted")
-		}
-		if !strings.Contains(err.Error(), "DefaultAzureCredential") {
-			t.Errorf("the refusal does not carry the chain's own error: %v", err)
-		}
-	})
+// TestWalk_RefusesWithNoCredential. A credential failure happens BEFORE the
+// walk produced anything, so it is an error — which the program turns into a
+// refused collect that writes nothing — rather than an empty successful
+// result.
+func TestWalk_RefusesWithNoCredential(t *testing.T) {
+	c := testCollector(staticSub{name: "azure-vms"})
+	c.newCredential = func(context.Context) (azcore.TokenCredential, error) {
+		return nil, errors.New("DefaultAzureCredential: failed to acquire a token")
+	}
+	_, err := c.Walk(context.Background(), "sub-1", Params{}, collectorclient.ForeignContext{})
+	if err == nil {
+		t.Fatal("a collect with no usable credential was accepted")
+	}
+	if !strings.Contains(err.Error(), "DefaultAzureCredential") {
+		t.Errorf("the refusal does not carry the chain's own error: %v", err)
+	}
 }
 
 // TestWrapCredentialError_NamesTheChainAndWhereToFixIt.
@@ -102,9 +86,9 @@ func TestWrapCredentialError_NamesTheChainAndWhereToFixIt(t *testing.T) {
 			t.Errorf("the refusal does not name the %q arm of the chain: %v", arm, err)
 		}
 	}
-	// WHERE THE FIX IS, because the answer is a config entry rather than
-	// anything on the machine running the collector.
-	for _, want := range []string{"config entry", "env block"} {
+	// WHERE THE FIX IS: the environment the program runs in, or the sign-in of
+	// the Azure tool the chain shells out to.
+	for _, want := range []string{"the environment this program runs in", "sign-in"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal does not say where the fix is (%q): %v", want, err)
 		}
@@ -127,60 +111,23 @@ func TestWrapCredentialError_NamesTheChainAndWhereToFixIt(t *testing.T) {
 	}
 }
 
-// TestResolveSubscriptionID_EveryArm, including the one where nothing names a
-// subscription, which the framework's own id guard makes unreachable through
-// the tool and which is reachable here because the function takes its lookup.
-// AZURE_SUBSCRIPTION_ID is the one name this module reads itself, and its read
-// is `ok && v != ""`, so a present but empty value takes the absent arm and the
-// refusal is byte-identical; that is why the name is unmarked in
-// EmptySensitiveNames, and a change to the guard reds the equality below.
+// TestResolveSubscriptionID_EveryArm: params' subscription_id wins over the
+// graph name, and with none the graph name is the subscription walked.
 func TestResolveSubscriptionID_EveryArm(t *testing.T) {
-	env := func(name string) (string, bool) {
-		if name == envSubscriptionID {
-			return "from-environment", true
-		}
-		return "", false
-	}
-	empty := func(string) (string, bool) { return "", false }
-	blank := func(string) (string, bool) { return "", true }
-
 	for _, tc := range []struct {
 		name   string
 		id     string
 		params Params
-		lookup func(string) (string, bool)
 		want   string
 	}{
-		{name: "params win over everything", id: "from-id", params: Params{SubscriptionID: "from-params"}, lookup: env, want: "from-params"},
-		{name: "the collect id is the ordinary case", id: "from-id", params: Params{}, lookup: env, want: "from-id"},
-		{name: "the environment is the fallback", id: "", params: Params{}, lookup: env, want: "from-environment"},
+		{name: "params win over the graph name", id: "from-id", params: Params{SubscriptionID: "from-params"}, want: "from-params"},
+		{name: "the graph name is the ordinary case", id: "from-id", params: Params{}, want: "from-id"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := resolveSubscriptionID(tc.id, tc.params, tc.lookup)
-			if err != nil {
-				t.Fatalf("resolveSubscriptionID: %v", err)
-			}
-			if got != tc.want {
+			if got := resolveSubscriptionID(tc.id, tc.params); got != tc.want {
 				t.Errorf("resolved %q, expected %q", got, tc.want)
 			}
 		})
-	}
-
-	absentErr := func() error { _, err := resolveSubscriptionID("", Params{}, empty); return err }()
-	if absentErr == nil {
-		t.Error("nothing named a subscription and the walk was allowed to start")
-	}
-	// A variable SET TO EMPTY names no subscription either: an operator who
-	// declared the name and left it blank has not named one, and treating the
-	// empty string as a subscription would walk a graph instance called "".
-	blankErr := func() error { _, err := resolveSubscriptionID("", Params{}, blank); return err }()
-	if blankErr == nil {
-		t.Error("an empty environment value was accepted as a subscription")
-	}
-	if absentErr != nil && blankErr != nil && absentErr.Error() != blankErr.Error() {
-		t.Errorf(`%s present-and-empty produced a different refusal from absent, so it discriminates and is unmarked
-absent: %v
-empty:  %v`, envSubscriptionID, absentErr, blankErr)
 	}
 }
 
@@ -204,12 +151,12 @@ func TestWalk_IsDeterministicAcrossTwoIdenticalCollects(t *testing.T) {
 		)
 	}
 
-	first, err := build().Walk(context.Background(), "sub-1", Params{}, framework.ForeignContext{})
+	first, err := build().Walk(context.Background(), "sub-1", Params{}, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("first collect: %v", err)
 	}
 	for range 5 {
-		next, err := build().Walk(context.Background(), "sub-1", Params{}, framework.ForeignContext{})
+		next, err := build().Walk(context.Background(), "sub-1", Params{}, collectorclient.ForeignContext{})
 		if err != nil {
 			t.Fatalf("repeat collect: %v", err)
 		}
@@ -239,7 +186,7 @@ func TestWalk_ResolversRunOverTheMergedOutputOfEverySubcollector(t *testing.T) {
 		staticSub{name: "azure-appservice", result: subResult{resources: []resource{site}}},
 		staticSub{name: "azure-containerregistry", result: subResult{resources: []resource{registry}}},
 	)
-	result, err := c.Walk(context.Background(), "sub-1", Params{}, framework.ForeignContext{})
+	result, err := c.Walk(context.Background(), "sub-1", Params{}, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("Walk: %v", err)
 	}
@@ -256,7 +203,7 @@ func TestWalk_ResolversRunOverTheMergedOutputOfEverySubcollector(t *testing.T) {
 	// The control: with the registry's subcollector absent, the same walk
 	// draws no lineage, which is what shows the edge came from the merge.
 	alone := testCollector(staticSub{name: "azure-appservice", result: subResult{resources: []resource{site}}})
-	only, err := alone.Walk(context.Background(), "sub-1", Params{}, framework.ForeignContext{})
+	only, err := alone.Walk(context.Background(), "sub-1", Params{}, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("Walk: %v", err)
 	}

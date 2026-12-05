@@ -1,49 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Command gitlab-ci is a knowledge collector for GitLab CI/CD. It serves one
-// MCP tool over stdio; a daemon spawns it, calls that tool with a collect id
-// naming a GitLab group, and writes what it returns into a graph of its own.
+// Command gitlab-ci is a knowledge collector for GitLab CI/CD. Run against a
+// knowledge client, it registers its graph type and sends one collection of the
+// CI/CD resources of the GitLab group --graph-name names, then exits.
 //
-// IT READS AND NEVER WRITES. Every call it makes is a list or a get, and it
-// holds no operation that could change anything in a group.
+// IT READS AND NEVER WRITES. Every call it makes to GitLab is a list or a get,
+// and it holds no operation that could change anything in a group.
 //
-// IT AUTHENTICATES ONLY FROM ITS ENVIRONMENT and takes no credential from its
-// caller: there is no flag for one and no argument it reads. The names it
-// consults must be present in the environment block of this collector's own
-// config entry, because a stdio child receives exactly what its entry declares
-// and nothing else.
-//
-// STDOUT IS THE PROTOCOL STREAM. Nothing in this program writes to it: every
-// diagnostic goes to stderr through the framework, and a stray print anywhere in
-// the walk would corrupt the framing and reach an operator as an opaque
-// handshake failure with no message worth reading.
+// IT AUTHENTICATES ONLY FROM ITS ENVIRONMENT: the GitLab token is read from
+// GITLAB_TOKEN or GITLAB_PRIVATE_TOKEN, and no flag or param carries one.
 package main
 
 import (
-	"context"
-	"fmt"
 	"os"
-	"os/signal"
-	"syscall"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/gitlab-ci/internal/glclients"
 	"github.com/fulminate-io/knowledge-contrib/gitlab-ci/internal/walk"
 )
 
 func main() {
-	// A terminating signal cancels the walk rather than killing it mid-flight,
-	// so a partial enumeration is reported as incomplete rather than vanishing.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	collector := walk.Collector{API: glclients.API}
-	if err := framework.ServeStdio(ctx, collector); err != nil {
-		// STDERR, and a non-zero exit. The spawning daemon reads both, and a
-		// collector that failed silently with status zero would be recorded as a
-		// successful collect that found nothing.
-		fmt.Fprintf(os.Stderr, "gitlab-ci collector: %v\n", err)
-		os.Exit(1)
-	}
+	os.Exit(collectorclient.Main(collectorclient.Spec{Name: "gitlab-ci", Summary: "GitLab CI pipelines"}, walk.Collector{API: glclients.API}))
 }

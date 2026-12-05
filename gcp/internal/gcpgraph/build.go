@@ -9,7 +9,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // build.go — the ONE crossing from what a walk found to what the contract
@@ -88,7 +88,7 @@ func (r *Result) Add(other Result) {
 
 // Build turns a walk's accumulated result into contract nodes and edges, in a
 // deterministic order, refusing anything outside the parity vocabulary.
-func Build(r Result) ([]framework.Node, []framework.Edge, error) {
+func Build(r Result) ([]collectorclient.Node, []collectorclient.Edge, error) {
 	// THE RICHER EMISSION OF AN ID WINS, and it is NOT the first one.
 	//
 	// Two enumerations legitimately emit the same id: one reads the resource,
@@ -98,7 +98,7 @@ func Build(r Result) ([]framework.Node, []framework.Edge, error) {
 	// first, and the walk fans out concurrently. Two collects of an unchanged
 	// project would then differ, and a diff keyed on node content would report a
 	// change the source did not make.
-	byID := make(map[string]framework.Node, len(r.Resources))
+	byID := make(map[string]collectorclient.Node, len(r.Resources))
 	for i, res := range r.Resources {
 		node, err := buildNode(i, res)
 		if err != nil {
@@ -109,12 +109,12 @@ func Build(r Result) ([]framework.Node, []framework.Edge, error) {
 		}
 		byID[node.ID] = node
 	}
-	nodes := make([]framework.Node, 0, len(byID))
+	nodes := make([]collectorclient.Node, 0, len(byID))
 	for _, node := range byID {
 		nodes = append(nodes, node)
 	}
 
-	edges := make([]framework.Edge, 0, len(r.Relations))
+	edges := make([]collectorclient.Edge, 0, len(r.Relations))
 	for i, rel := range r.Relations {
 		edge, err := buildEdge(i, rel)
 		if err != nil {
@@ -123,7 +123,7 @@ func Build(r Result) ([]framework.Node, []framework.Edge, error) {
 		edges = append(edges, edge)
 	}
 
-	slices.SortStableFunc(nodes, func(a, b framework.Node) int { return cmp.Compare(a.ID, b.ID) })
+	slices.SortStableFunc(nodes, func(a, b collectorclient.Node) int { return cmp.Compare(a.ID, b.ID) })
 	slices.SortStableFunc(edges, compareEdges)
 	return nodes, edges, nil
 }
@@ -147,7 +147,7 @@ const MetadataCollected = "collected"
 //     PREFERENCE and is not arbitrary as a RULE: it depends on the two values
 //     and on nothing else, so two collects that produced the same pair keep the
 //     same one whatever order they arrived in.
-func richer(a, b framework.Node) bool {
+func richer(a, b collectorclient.Node) bool {
 	aRead, bRead := !referencedOnly(a), !referencedOnly(b)
 	if aRead != bRead {
 		return aRead
@@ -161,7 +161,7 @@ func richer(a, b framework.Node) bool {
 // canonical renders a node into a stable string for the final tiebreak. Encoding
 // a map sorts its keys, so the rendering depends on the node's contents and not
 // on how the map was built.
-func canonical(n framework.Node) string {
+func canonical(n collectorclient.Node) string {
 	raw, err := json.Marshal(n)
 	if err != nil {
 		// A node is a struct of strings and a string map, so this cannot fail.
@@ -173,14 +173,14 @@ func canonical(n framework.Node) string {
 }
 
 // referencedOnly reports whether a node says it was referenced rather than read.
-func referencedOnly(n framework.Node) bool {
+func referencedOnly(n collectorclient.Node) bool {
 	return n.Metadata[MetadataCollected] == "false"
 }
 
 // compareEdges orders edges on every field that distinguishes two of them. A
 // firewall rule emits several edges between the same pair whose only difference
 // is the evidence, so an order keyed on the endpoints alone would still vary.
-func compareEdges(a, b framework.Edge) int {
+func compareEdges(a, b collectorclient.Edge) int {
 	if c := cmp.Compare(a.FromID, b.FromID); c != 0 {
 		return c
 	}
@@ -196,18 +196,18 @@ func compareEdges(a, b framework.Edge) int {
 	return cmp.Compare(a.Evidence, b.Evidence)
 }
 
-func buildNode(i int, res Resource) (framework.Node, error) {
+func buildNode(i int, res Resource) (collectorclient.Node, error) {
 	if res.ID == "" {
-		return framework.Node{}, fmt.Errorf(
+		return collectorclient.Node{}, fmt.Errorf(
 			"gcp collector: resource[%d] of type %q has an empty id; the id is what every edge joins on",
 			i, res.ResourceType)
 	}
 	if res.ResourceType == "" {
-		return framework.Node{}, fmt.Errorf(
+		return collectorclient.Node{}, fmt.Errorf(
 			"gcp collector: resource[%d] (id=%q) has an empty resource type", i, res.ID)
 	}
 	if !slices.Contains(resourceTypeFloor, res.ResourceType) {
-		return framework.Node{}, fmt.Errorf(
+		return collectorclient.Node{}, fmt.Errorf(
 			"gcp collector: resource[%d] (id=%q) carries resource type %q, which is not in the resource-type floor",
 			i, res.ID, res.ResourceType)
 	}
@@ -221,7 +221,7 @@ func buildNode(i int, res Resource) (framework.Node, error) {
 	}
 	meta["resource_type"] = res.ResourceType
 
-	return framework.Node{
+	return collectorclient.Node{
 		ID:         res.ID,
 		Type:       res.ResourceType,
 		SymbolName: res.Name,
@@ -249,24 +249,24 @@ func summarize(res Resource) string {
 	return res.ResourceType + " " + name
 }
 
-func buildEdge(i int, rel Relation) (framework.Edge, error) {
+func buildEdge(i int, rel Relation) (collectorclient.Edge, error) {
 	switch {
 	case rel.From == "":
-		return framework.Edge{}, fmt.Errorf(
+		return collectorclient.Edge{}, fmt.Errorf(
 			"gcp collector: relation[%d] of type %q has an empty from_id", i, rel.Type)
 	case rel.To == "":
-		return framework.Edge{}, fmt.Errorf(
+		return collectorclient.Edge{}, fmt.Errorf(
 			"gcp collector: relation[%d] of type %q (from=%q) has an empty to_id", i, rel.Type, rel.From)
 	case rel.Type == "":
-		return framework.Edge{}, fmt.Errorf(
+		return collectorclient.Edge{}, fmt.Errorf(
 			"gcp collector: relation[%d] (from=%q to=%q) has an empty edge type", i, rel.From, rel.To)
 	case !slices.Contains(edgeTypeFloor, rel.Type):
-		return framework.Edge{}, fmt.Errorf(
+		return collectorclient.Edge{}, fmt.Errorf(
 			"gcp collector: relation[%d] (from=%q to=%q) carries edge type %q, which is not in the edge-type floor",
 			i, rel.From, rel.To, rel.Type)
 	}
 
-	edge := framework.Edge{
+	edge := collectorclient.Edge{
 		FromID: rel.From,
 		ToID:   rel.To,
 		Type:   rel.Type,
@@ -277,7 +277,7 @@ func buildEdge(i int, rel Relation) (framework.Edge, error) {
 		if err != nil {
 			// A map[string]string cannot fail to marshal, so reaching here means
 			// something about the value is not what this signature says it is.
-			return framework.Edge{}, fmt.Errorf(
+			return collectorclient.Edge{}, fmt.Errorf(
 				"gcp collector: relation[%d] (from=%q to=%q): encoding edge evidence: %w",
 				i, rel.From, rel.To, err)
 		}

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/aws/aws-sdk-go-v2/service/apigateway"
 	apigatewaytypes "github.com/aws/aws-sdk-go-v2/service/apigateway/types"
@@ -52,7 +52,7 @@ func TestPagination_EachSiteReadsPageTwo(t *testing.T) {
 	for _, tc := range []struct {
 		operation string
 		install   func(clients *Clients, calls *int)
-		probes    func(t *testing.T, res framework.Result) []edgeProbe
+		probes    func(t *testing.T, res collectorclient.Result) []edgeProbe
 	}{
 		{
 			operation: "elbv2.DescribeListeners",
@@ -74,7 +74,7 @@ func TestPagination_EachSiteReadsPageTwo(t *testing.T) {
 					}}}, nil
 				}
 			},
-			probes: func(*testing.T, framework.Result) []edgeProbe {
+			probes: func(*testing.T, collectorclient.Result) []edgeProbe {
 				return []edgeProbe{{fixtureLBARN, certPageOne, EdgeUsesCert}, {fixtureLBARN, certPageTwo, EdgeUsesCert}}
 			},
 		},
@@ -96,7 +96,7 @@ func TestPagination_EachSiteReadsPageTwo(t *testing.T) {
 					}, nil
 				}
 			},
-			probes: func(t *testing.T, res framework.Result) []edgeProbe {
+			probes: func(t *testing.T, res collectorclient.Result) []edgeProbe {
 				from := apiGWDomainNodeID(t, res)
 				return []edgeProbe{
 					{from, restAPIARN(fixtureRegion, apiPageOne), EdgeBoundTo},
@@ -122,7 +122,7 @@ func TestPagination_EachSiteReadsPageTwo(t *testing.T) {
 					}, nil
 				}
 			},
-			probes: func(*testing.T, framework.Result) []edgeProbe {
+			probes: func(*testing.T, collectorclient.Result) []edgeProbe {
 				return []edgeProbe{{fixtureRuleARN, targetPageOne, EdgeTriggers}, {fixtureRuleARN, targetPageTwo, EdgeTriggers}}
 			},
 		},
@@ -149,7 +149,7 @@ type edgeProbe struct{ from, to, edgeType string }
 // would keep passing if the walk's composition changed, because the expectation
 // would change with it. Reading the id out of the emitted node means the probe is
 // anchored to what the walk actually produced.
-func apiGWDomainNodeID(t *testing.T, res framework.Result) string {
+func apiGWDomainNodeID(t *testing.T, res collectorclient.Result) string {
 	t.Helper()
 	for _, n := range res.Nodes {
 		if n.Metadata[MetaResourceType] == ResourceTypeAPIGWDomain {
@@ -168,7 +168,7 @@ func apiGWDomainNodeID(t *testing.T, res framework.Result) string {
 // the same reason every absence claim in this repository carries a known
 // positive: without it, a walk that never called the read at all would report the
 // page-two edge as missing and be indistinguishable from a walk that dropped it.
-func checkPageEdges(res framework.Result, operation string, calls int, probes ...edgeProbe) error {
+func checkPageEdges(res collectorclient.Result, operation string, calls int, probes ...edgeProbe) error {
 	var errs []error
 	for i, p := range probes {
 		found := false

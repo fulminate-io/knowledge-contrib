@@ -8,7 +8,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // fixture_test.go — the FULLY-POPULATED FAKE ACCOUNT, and the harness that runs
@@ -107,9 +107,9 @@ func newTestCollector(clients *Clients) *Collector {
 
 // runWalk drives one collect against the supplied clients and fails the test on
 // an outright error.
-func runWalk(t *testing.T, clients *Clients, params Params) framework.Result {
+func runWalk(t *testing.T, clients *Clients, params Params) collectorclient.Result {
 	t.Helper()
-	res, err := newTestCollector(clients).Walk(context.Background(), "acct", params, framework.ForeignContext{})
+	res, err := newTestCollector(clients).Walk(context.Background(), "acct", params, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("walk returned an error: %v", err)
 	}
@@ -117,7 +117,7 @@ func runWalk(t *testing.T, clients *Clients, params Params) framework.Result {
 }
 
 // resourceTypesIn returns the set of resource_type values a result carries.
-func resourceTypesIn(res framework.Result) map[string]bool {
+func resourceTypesIn(res collectorclient.Result) map[string]bool {
 	out := map[string]bool{}
 	for _, n := range res.Nodes {
 		out[n.Metadata[MetaResourceType]] = true
@@ -126,7 +126,7 @@ func resourceTypesIn(res framework.Result) map[string]bool {
 }
 
 // edgeTypesIn returns the set of edge relationship types a result carries.
-func edgeTypesIn(res framework.Result) map[string]bool {
+func edgeTypesIn(res collectorclient.Result) map[string]bool {
 	out := map[string]bool{}
 	for _, e := range res.Edges {
 		out[e.Type] = true
@@ -135,7 +135,7 @@ func edgeTypesIn(res framework.Result) map[string]bool {
 }
 
 // nodeIDs returns the set of node ids a result carries.
-func nodeIDs(res framework.Result) map[string]bool {
+func nodeIDs(res collectorclient.Result) map[string]bool {
 	out := map[string]bool{}
 	for _, n := range res.Nodes {
 		out[n.ID] = true
@@ -144,8 +144,8 @@ func nodeIDs(res framework.Result) map[string]bool {
 }
 
 // nodesOfType returns every node of one resource type.
-func nodesOfType(res framework.Result, resourceType string) []framework.Node {
-	var out []framework.Node
+func nodesOfType(res collectorclient.Result, resourceType string) []collectorclient.Node {
+	var out []collectorclient.Node
 	for _, n := range res.Nodes {
 		if n.Metadata[MetaResourceType] == resourceType {
 			out = append(out, n)
@@ -155,8 +155,8 @@ func nodesOfType(res framework.Result, resourceType string) []framework.Node {
 }
 
 // edgesOfType returns every edge of one relationship type.
-func edgesOfType(res framework.Result, edgeType string) []framework.Edge {
-	var out []framework.Edge
+func edgesOfType(res collectorclient.Result, edgeType string) []collectorclient.Edge {
+	var out []collectorclient.Edge
 	for _, e := range res.Edges {
 		if e.Type == edgeType {
 			out = append(out, e)
@@ -166,7 +166,7 @@ func edgesOfType(res framework.Result, edgeType string) []framework.Edge {
 }
 
 // hasEdge reports whether the result carries the exact triple.
-func hasEdge(res framework.Result, from, to, edgeType string) bool {
+func hasEdge(res collectorclient.Result, from, to, edgeType string) bool {
 	for _, e := range res.Edges {
 		if e.FromID == from && e.ToID == to && e.Type == edgeType {
 			return true

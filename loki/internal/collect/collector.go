@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package collect is the collector this module serves: the params its tool
+// Package collect is the collector this module's program runs: the params it
 // accepts, and the walk that reads a Loki window and returns a log graph.
 package collect
 
@@ -9,56 +9,55 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 	"github.com/fulminate-io/knowledge-contrib/loki/internal/logpipe"
 	"github.com/fulminate-io/knowledge-contrib/loki/internal/lokiapi"
 )
 
-// collector.go — the framework.Collector this module serves.
+// collector.go — the collectorclient.Collector this module's program runs.
 //
-// THE DIVISION OF LABOR. The framework owns MCP, the two advertised contract
-// schemas, the envelope and the transport; this module owns the PARAMS schema
-// and the walk. Everything below the Walk call is this collector's; nothing
-// about JSON-RPC, schema inference or the envelope appears in this package.
+// THE DIVISION OF LABOR. The collector client module owns the flags, the params
+// decoding, the registration and the calls to the collector service; this
+// module owns the params and the walk. Everything below the Walk call is this
+// collector's.
 
-// ToolName is the tool this collector serves. It is not the framework default:
-// an operator installing several collectors reads the tool name in the config
-// entry, and "collect_loki_logs" says which one this is.
-const ToolName = "collect_loki_logs"
-
-// Params is the collect params this collector accepts, spliced into the
-// contract's input schema as the `params` property.
+// Params is the collect params this collector accepts: the JSON object a person
+// passes as --params or --params-file, decoded with every key it does not name
+// refused.
 //
 // THE ADDRESS IS A PARAMETER, NOT AN ENVIRONMENT VARIABLE, and that is a
 // decision rather than an oversight: a collect names which Loki it reads, the
 // way the built-in path takes the URL from its backend record. The CREDENTIALS
 // are the other way round — they come from the standard Loki client
-// environment, and this collector's caller passes none of them.
-//
-// EVERY FIELD IS DOCUMENTED IN ITS TAG because the tag is what an operator sees
-// in a tool listing; a field whose description lives only in this comment is
-// undocumented where it is read.
+// environment, and the params carry none of them.
 type Params struct {
-	// Address is the Loki endpoint. Required.
-	Address string `json:"address" jsonschema:"the Loki endpoint to read from, as an absolute http or https URL, for example http://localhost:3100"`
-	// Start and End bound the collect window. Required, RFC 3339.
-	Start string `json:"start" jsonschema:"the start of the collect window, RFC 3339, for example 2026-09-07T00:00:00Z"`
-	End   string `json:"end" jsonschema:"the end of the collect window, RFC 3339; it must be after the start"`
+	// Address is the Loki endpoint to read from, as an absolute http or https
+	// URL, for example http://localhost:3100. Required.
+	Address string `json:"address"`
+	// Start and End bound the collect window, RFC 3339, for example
+	// 2026-09-07T00:00:00Z. Both required; the end must be after the start.
+	Start string `json:"start"`
+	End   string `json:"end"`
 
-	// Selector is the LogQL stream selector, braces included. When it is empty
-	// the selector is built from source and field_filters, and when those name
-	// nothing it falls back to every stream carrying a namespace label.
-	Selector string `json:"selector,omitempty" jsonschema:"the LogQL stream selector including its braces, for example {app=\"checkout\"}; when empty it is built from source and field_filters"`
-	// Source selects one namespace.
-	Source string `json:"source,omitempty" jsonschema:"the namespace to read, used only when selector is empty"`
-	// FieldFilters are canonical field names mapped onto Loki's label names.
-	FieldFilters map[string]string `json:"field_filters,omitempty" jsonschema:"exact-match label filters used only when selector is empty; the canonical names service, host, namespace, pod and container are mapped to this provider's own label names"`
+	// Selector is the LogQL stream selector, braces included, for example
+	// {app="checkout"}. When it is empty the selector is built from source and
+	// field_filters, and when those name nothing it falls back to every stream
+	// carrying a namespace label.
+	Selector string `json:"selector,omitempty"`
+	// Source selects one namespace, used only when selector is empty.
+	Source string `json:"source,omitempty"`
+	// FieldFilters are exact-match label filters used only when selector is
+	// empty; the canonical names service, host, namespace, pod and container
+	// are mapped onto Loki's label names.
+	FieldFilters map[string]string `json:"field_filters,omitempty"`
 	// TextFilter keeps only entries whose message contains it, case-insensitively.
-	TextFilter string `json:"text_filter,omitempty" jsonschema:"keep only entries whose message contains this text, case-insensitively"`
-	// SeverityMin keeps only entries at or above a severity.
-	SeverityMin string `json:"severity_min,omitempty" jsonschema:"keep only entries at or above this severity: TRACE, DEBUG, INFO, WARN, ERROR or CRITICAL"`
-	// RawQuery is appended to the built LogQL verbatim.
-	RawQuery string `json:"raw_query,omitempty" jsonschema:"LogQL appended to the built query verbatim, for the stages the structured fields cannot express"`
+	TextFilter string `json:"text_filter,omitempty"`
+	// SeverityMin keeps only entries at or above a severity: TRACE, DEBUG, INFO,
+	// WARN, ERROR or CRITICAL.
+	SeverityMin string `json:"severity_min,omitempty"`
+	// RawQuery is appended to the built LogQL verbatim, for the stages the
+	// structured fields cannot express.
+	RawQuery string `json:"raw_query,omitempty"`
 }
 
 // resolved is Params after parsing and validation.
@@ -71,10 +70,9 @@ type resolved struct {
 
 // validate parses every param and refuses the ones that are not what they say.
 //
-// IT RUNS BEFORE ANY REQUEST IS BUILT. The knowledge client validates a call's
-// arguments against the schema this collector advertised, which enforces that
-// the address is a required string and nothing about what the string says, so
-// every check below is this collector's own.
+// IT RUNS BEFORE ANY REQUEST IS BUILT. The params decoding refuses an unknown
+// key and a value of the wrong JSON type, and nothing about what a string says,
+// so every check below is this collector's own.
 func (p Params) validate() (resolved, error) {
 	address, err := lokiapi.NormalizeAddress(p.Address)
 	if err != nil {
@@ -115,7 +113,7 @@ func (p Params) validate() (resolved, error) {
 // parseWindowBound reads an RFC 3339 timestamp, naming the field and the value.
 // An empty bound is refused rather than defaulted to "now" or "the epoch": a
 // window with an implied end is a different collect every time it runs, and the
-// graph it lands in is keyed on the collect id rather than on the window.
+// graph it lands in is keyed on the graph name rather than on the window.
 func parseWindowBound(field, value string) (time.Time, error) {
 	if value == "" {
 		return time.Time{}, fmt.Errorf("the collect window's %q bound is empty; both bounds are required, as RFC 3339 timestamps", field)
@@ -157,36 +155,24 @@ type Collector struct {
 	Options logpipe.Options
 }
 
-// Tool names the served tool.
-func (c *Collector) Tool() framework.ToolSpec {
-	return framework.ToolSpec{
-		Name: ToolName,
-		Description: "Collect logs from a Grafana Loki endpoint over a time window and return them as a log graph " +
-			"of templates, streams, chunks and labels. Credentials and transport settings come from the standard " +
-			"Loki client environment (LOKI_USERNAME, LOKI_BEARER_TOKEN, LOKI_ORG_ID and the rest); the endpoint " +
-			"address is a parameter of this call.",
-		Summary: "Loki log graphs",
-	}
-}
-
 // Walk reads the window and returns the graph.
 //
-// THE COLLECT ID IS NOT USED TO DERIVE ANYTHING. It names the graph INSTANCE
-// the result lands in, which is the client's business; this collector emits the
-// same nodes for the same window whatever the collect id is, which is what
-// makes a second collect under one id a diff rather than a new graph.
+// THE GRAPH NAME IS NOT USED TO DERIVE ANYTHING. It names the graph INSTANCE
+// the result lands in; this collector emits the same nodes for the same window
+// whatever the graph name is, which is what makes a second collection into one
+// graph a diff rather than a new graph.
 //
 // THE FOREIGN CONTEXT IS THE ONE INPUT THIS COLLECTOR CANNOT COMPUTE. It
-// carries the cloud graphs this collector's registration entry declared it
-// needs, read out of the operator's own graphs by the client; the log-to-cloud
-// resolutions are derived from it here, and the proxy nodes and EMITTED_BY
-// edges are emitted from those. An entry that declares nothing yields the zero
-// value and this walk resolves nothing, which is what the built-in path does
-// with no cloud graph attached.
-func (c *Collector) Walk(ctx context.Context, _ string, params Params, foreign framework.ForeignContext) (framework.Result, error) {
+// carries the cloud graphs this collector's registration declared it needs
+// (Describe's Context), read out of the operator's own graphs by the client and
+// answered at BeginCollect; the log-to-cloud resolutions are derived from it
+// here, and the proxy nodes and EMITTED_BY edges are emitted from those. A
+// context that carries nothing yields the zero value and this walk resolves
+// nothing, which is what the built-in path does with no cloud graph attached.
+func (c *Collector) Walk(ctx context.Context, _ string, params Params, foreign collectorclient.ForeignContext) (collectorclient.Result, error) {
 	r, err := params.validate()
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 	lookup := c.Lookup
 	if lookup == nil {
@@ -194,25 +180,25 @@ func (c *Collector) Walk(ctx context.Context, _ string, params Params, foreign f
 	}
 	settings, err := lokiapi.LoadSettings(lookup)
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 	client, err := lokiapi.NewClient(r.address, settings)
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 
 	read, err := client.Walk(ctx, r.query, r.start, r.end)
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 	graph, err := logpipe.Build(read.Entries, c.Options)
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 
 	// THE CLOUD CONTEXT IS BUILT ONCE and answers both cloud questions, so the
 	// resource a proxy names and the resource a correlation's evidence names
-	// cannot disagree. A collect whose entry declares no provider family gets a
+	// cannot disagree. A collect whose context carries no provider family gets a
 	// nil context, resolves nothing and confirms nothing.
 	//
 	// EVERY DECLARED FAMILY BUT code, flattened, is what the resolver takes. The
@@ -223,7 +209,7 @@ func (c *Collector) Walk(ctx context.Context, _ string, params Params, foreign f
 	// ahead of time. Naming what to EXCLUDE is what keeps that open — a list of
 	// families to include would need revising every time an operator registers a
 	// provider, and a stale one drops resolutions silently rather than failing.
-	cloud := logpipe.NewCloudContext(foreign.Except(framework.FamilyCode))
+	cloud := logpipe.NewCloudContext(foreign.Except(collectorclient.FamilyCode))
 
 	// THE RESOLUTIONS drive the proxy nodes and the EMITTED_BY edges.
 	resolutions := logpipe.ResolutionsFromContext(graph.Streams, cloud)
@@ -250,17 +236,17 @@ func (c *Collector) Walk(ctx context.Context, _ string, params Params, foreign f
 	// the logpipe package reds when the adapter swallows it.
 	correlations, err := logpipe.FindCorrelations(graph, resolutions, cloud)
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 
 	nodes, edges, err := logpipe.Emit(graph, resolutions, correlations)
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 
-	complete := framework.Complete()
+	complete := collectorclient.Complete()
 	if !read.Complete {
-		complete = framework.Incomplete(read.Incomplete)
+		complete = collectorclient.Incomplete(read.Incomplete)
 	}
-	return framework.Result{Nodes: nodes, Edges: edges, Complete: complete}, nil
+	return collectorclient.Result{Nodes: nodes, Edges: edges, Complete: complete}, nil
 }

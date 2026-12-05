@@ -9,16 +9,14 @@ import (
 
 // params.go — WHAT A COLLECT SAYS, and where it says it.
 //
-// These fields are declared INSIDE the contract's `params` object, not beside
-// it: the contract's own input requires only the collect id and describes
-// `params` as an opaque object whose shape the provider declares. The framework
-// infers the schema below from this type and splices it in, so the client
-// refuses a malformed collect against THIS declaration before the tool is
-// called.
+// These fields are the JSON object a person passes as --params or
+// --params-file. The collector client module decodes it into this type and
+// refuses a key the type does not name, so a mistyped parameter is refused by
+// name rather than ignored.
 //
-// A FIELD WITHOUT `omitempty` IS ADVERTISED AS REQUIRED. LogGroups is the only
-// one: it is what this collector cannot run without, and every other field has
-// a defined meaning when absent.
+// LogGroups is the one field this collector cannot run without, and validate
+// refuses a collect that names none; every other field has a defined meaning
+// when absent.
 
 // Params is this collector's collect parameters.
 type Params struct {

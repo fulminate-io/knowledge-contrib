@@ -1,29 +1,45 @@
 # slack collector
 
-A knowledge collector for Slack. It serves one tool over MCP on stdio: a daemon
-spawns it, calls that tool with a collect id and the targets the collect names,
-and writes what it returns into a graph of its own.
+A knowledge collector for Slack. It is a program you run by hand or from a
+scheduler: it registers its graph type with a running knowledge client, reads
+the channels, threads and searches you name, sends what it read as one
+collection, and exits.
 
-It reads. Every call it makes is a Slack Web API read method, with your own
+It reads. Every call it makes to Slack is a Web API read method, with your own
 Slack token.
 
-## Install
+## Running it
 
 ```bash
-export SLACK_TOKEN=xoxb-...   # or a user token, xoxp-...
-curl -fsSL https://raw.githubusercontent.com/fulminate-io/knowledge-contrib/main/install.sh | sh -s -- slack
+export SLACK_TOKEN=xoxb-...                      # or a user token, xoxp-...
+export KNOWLEDGE_CLIENT_URL=http://127.0.0.1:15023
+export KNOWLEDGE_COLLECTOR_TOKEN=...              # the graph's token, from Fulminate Desktop
+knowledge-collector-slack --graph-name acme --params '{"channels": ["C0123456789"]}'
 ```
 
-The install script copies `SLACK_TOKEN` from your shell into the collector's
-credential file (`~/.knowledge/collectors.d/slack.json`) and writes the
-`${SLACK_TOKEN}` reference into the entry. The value is never written into the
-entry itself.
+| Flag | Variable | What it is |
+|---|---|---|
+| `--client-url URL` | `KNOWLEDGE_CLIENT_URL` | the knowledge client's address on this machine: a loopback address (127.0.0.0/8, ::1) or localhost (required) |
+| `--token-file PATH` or `--token TOKEN` | `KNOWLEDGE_COLLECTOR_TOKEN` | the graph's token; `--token` is visible to other processes on the machine |
+| `--graph-name NAME` | | the graph inside the type this collection is of, such as a workspace name (required) |
+| `--graph-type NAME` | | the graph type to register and collect into (default `slack`) |
+| `--params JSON` or `--params-file PATH` | | the params below, as one JSON object |
+| `--embeddable` | | register the graph as embeddable; this collector suggests it |
+| `--settings-file PATH` | | register these settings (protobuf JSON) in place of the collector's own |
+| `--print-settings` | | print the settings a run would register, and exit |
+| `--version`, `--describe-summary`, `--help` | | print and exit |
+
+The first run with no graph token registers the graph type and exits 2: the
+token is provided once, by Fulminate Desktop's Collectors page. The exit status
+is 0 when the collection was accepted, 1 when it was refused or the walk
+failed, and 2 when a setting is missing or malformed, named on stderr.
 
 ## The token
 
-`SLACK_TOKEN` is the only variable the collector reads. A collect with no token,
-or with one Slack refuses (`invalid_auth`, `not_authed`, `token_revoked`,
-`token_expired`, `account_inactive`), fails and names the cause.
+`SLACK_TOKEN` is the only variable the collector reads for Slack. A collect with
+no token, or with one Slack refuses (`invalid_auth`, `not_authed`,
+`token_revoked`, `token_expired`, `account_inactive`), fails and names the
+cause.
 
 Create a Slack app in your workspace and grant the scopes for the targets you
 collect:
@@ -41,7 +57,8 @@ fails the collect, naming the method and the scopes it takes.
 
 ## Params
 
-A collect names at least one target. A collect that names none is refused.
+A collect names at least one target. A collect that names none is refused, and
+a key the collector does not take is refused by name.
 
 | Param | Type | What it selects |
 |---|---|---|
@@ -51,21 +68,19 @@ A collect names at least one target. A collect that names none is refused.
 | `start_time` | RFC 3339 timestamp, optional | the window's start, inclusive, for every target |
 | `end_time` | RFC 3339 timestamp, optional | the window's end, inclusive, for every target |
 
-```jsonc
-collect({ "type": "slack", "id": "acme", "params": {
-  "channels": ["C0123456789"],
-  "start_time": "2026-01-01T00:00:00Z"
-}})
+```json
+{"channels": ["C0123456789"], "start_time": "2026-01-01T00:00:00Z"}
 ```
 
 Each collect walks its targets completely: every history page, every reply page
 and every search page. A 429 is retried after the `Retry-After` Slack names, up
 to three requests per read and two minutes of waiting in total; a read still
-rate-limited after that is kept as far as it got and the walk is reported
-incomplete with the method named. `walk_complete` is false whenever a read did
-not return its whole scope: a free-plan workspace whose history is cut off
+rate-limited after that is kept as far as it got and the collection is sent as
+incomplete with the method named. A collection is incomplete whenever a read
+did not return its whole scope: a free-plan workspace whose history is cut off
 (`is_limited`), a search whose reported total exceeds the matches read, a
-server error mid-read, or a cancelled walk.
+server error mid-read, or an interrupted run. An incomplete collection removes
+nothing from the graph.
 
 ## What it produces
 
@@ -84,14 +99,7 @@ server error mid-read, or a cancelled walk.
 Node ids are `slack:channel:<channel id>`, `slack:message:<channel id>:<ts>` and
 `slack:user:<user id>`.
 
-A node carries no `summary`. Summaries are a collector's own to write, and
-there is no summarizer to opt into; this collector writes none, so a node is
-embedded and keyword-indexed from its name and its `content`.
+A node carries no `summary`. This collector writes none, so a node is embedded
+and keyword-indexed from its name and its `content`.
 
-## Register by hand
-
-```bash
-knowledge collector add --tool collect -e 'SLACK_TOKEN=${SLACK_TOKEN}' slack -- /absolute/path/to/knowledge-collector-slack
-```
-
-with `SLACK_TOKEN` set in `collectors.d/slack.json` beside your `collectors.json`.
+It declares no context from other graphs.

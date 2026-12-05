@@ -22,20 +22,16 @@ import (
 // enventry_policing_test.go — the declaration IS the closure, asserted by censusing the
 // module's own source.
 //
-// A NAME THE COLLECTOR READS AND THE ENTRY OMITS IS A NAME THE CHILD DOES NOT
-// HAVE. A stdio collector receives exactly the environment its config entry
-// declares — the daemon copies nothing and adds nothing — and the install
-// table is built from this declaration. So a name read but not declared is a
-// variable an operator sets and the collector never sees, and a name declared
-// but not read is a row in an install table that buys nothing.
+// A name read but not declared is a variable the README's environment table
+// does not name, and a name declared but not read is a variable documented for
+// nothing.
 
 // TestTheNamesReadAndTheNamesDeclaredAreTheSameSet is the census, over the
 // module's own source.
 //
 // IT READS THE ARGUMENT OF EVERY ENVIRONMENT LOOKUP, so a name introduced
 // somewhere else in the module — a new tuning knob, a proxy variable, a home
-// directory — is a red here rather than a variable the install table never
-// carries.
+// directory — is a red here rather than an undeclared input.
 func TestTheNamesReadAndTheNamesDeclaredAreTheSameSet(t *testing.T) {
 	read, unresolved := namesReadByTheModule(t)
 	for _, site := range unresolved {
@@ -56,8 +52,7 @@ func TestTheNamesReadAndTheNamesDeclaredAreTheSameSet(t *testing.T) {
 	}
 	for name := range read {
 		if !declared[name] {
-			t.Errorf("the module reads %q and this package does not declare it, so the install "+
-				"table will not carry it and the child will not have it", name)
+			t.Errorf("the module reads %q and this package does not declare it", name)
 		}
 	}
 	for name := range declared {

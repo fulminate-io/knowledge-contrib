@@ -47,12 +47,12 @@ var moduleSources embed.FS
 // EMPTY: no non-test file in this module may import os/exec.
 //
 // RULE 2 — ONE PATH OF OURS, NAMED. The only github.com/fulminate-io/knowledge
-// path a non-test file here may import is the collector framework. Nothing
-// under cmd/knowledge, nothing under cmd/knowledge-server, and no gen/ path.
-// The internal-package half of that is compiler-enforced; the gen/ half IS NOT,
-// which is why it needs a census. The admitted path is asserted BY NAME rather
-// than as an absence, so an import of a DIFFERENT knowledge path cannot pass as
-// the framework.
+// path a non-test file here may import is the shared collector client module.
+// Nothing under cmd/knowledge, nothing under cmd/knowledge-server, and no gen/
+// path. The internal-package half of that is compiler-enforced; the gen/ half
+// IS NOT, which is why it needs a census. The admitted path is asserted BY NAME
+// rather than as an absence, so an import of a DIFFERENT knowledge path cannot
+// pass as the collector client.
 //
 // WHY THIS IS A PORT AND NOT A REDUNDANCY. The client module carries the same
 // census, and it walks up to ITS OWN module root — so it censuses cmd/knowledge
@@ -112,7 +112,8 @@ func isOurImport(path string) bool {
 // new path of ours has to be admitted here explicitly, so it cannot arrive by
 // resembling something already allowed.
 var admittedOurImports = map[string]string{
-	"github.com/fulminate-io/knowledge-contrib/framework": "the MCP serving and contract layer every custom collector is built on",
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient": "the shared module that runs a collector as a program against the collector service",
+	"github.com/fulminate-io/knowledge-contrib/k8s/internal/sdktls":    "this module's own package that hands the TLS profile to client-go's REST config transport",
 }
 
 func TestImportCensus_NoNonTestFileSpawnsAProcess(t *testing.T) {
@@ -140,16 +141,16 @@ func TestImportCensus_NoNonTestFileSpawnsAProcess(t *testing.T) {
 	assert.Empty(t, spawnImporters, "the spawn allowlist is empty and adding to it is a deliberate act")
 }
 
-// TestImportCensus_TheOnlyPathOfOursIsTheFramework requires that a non-test
+// TestImportCensus_TheOnlyPathOfOursIsTheCollectorClient requires that a non-test
 // file imports no path of ours outside the admitted set, and that every
 // admitted path is imported, so the set stays a census rather than a standing
 // permission.
-func TestImportCensus_TheOnlyPathOfOursIsTheFramework(t *testing.T) {
+func TestImportCensus_TheOnlyPathOfOursIsTheCollectorClient(t *testing.T) {
 	found, files := censusImports(t)
 	require.NotEmpty(t, files)
 
 	var unexpected []string
-	sawFramework := false
+	sawCollectorClient := false
 	importedPaths := map[string]bool{}
 	for file, imports := range found {
 		for _, path := range imports {
@@ -160,7 +161,7 @@ func TestImportCensus_TheOnlyPathOfOursIsTheFramework(t *testing.T) {
 				continue
 			}
 			if _, ok := admittedOurImports[imported]; ok {
-				sawFramework = sawFramework || imported == "github.com/fulminate-io/knowledge-contrib/framework"
+				sawCollectorClient = sawCollectorClient || imported == "github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 				continue
 			}
 			unexpected = append(unexpected, file+" imports "+imported)
@@ -169,15 +170,15 @@ func TestImportCensus_TheOnlyPathOfOursIsTheFramework(t *testing.T) {
 	sort.Strings(unexpected)
 
 	assert.Empty(t, unexpected,
-		"a non-test file in this module may import only the collector framework of ours. "+
+		"a non-test file in this module may import only the collector client module of ours. "+
 			"cmd/knowledge and cmd/knowledge/server are refused by the compiler; a gen/ path is NOT, "+
 			"which is what this census covers: %v", unexpected)
 
 	// KNOWN POSITIVE for rule 2, and it is what makes the assertion above
 	// non-vacuous: the admitted path IS imported, so a census that found no
 	// imports of ours at all would fail here rather than pass silently.
-	require.True(t, sawFramework,
-		"no non-test file imports the framework; this module is built on it, so the census "+
+	require.True(t, sawCollectorClient,
+		"no non-test file imports the collector client module; this module is built on it, so the census "+
 			"read the wrong tree or the module stopped using it")
 
 	for path, reason := range admittedOurImports {

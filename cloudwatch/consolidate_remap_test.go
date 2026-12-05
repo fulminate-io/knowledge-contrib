@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // consolidate_remap_test.go — the RE-POINTING half of the consolidation stage:
@@ -160,7 +160,7 @@ func goStackEntries() []LogEntry {
 }
 
 // nodeIDSet indexes emitted nodes by id.
-func nodeIDSet(nodes []framework.Node) map[string]struct{} {
+func nodeIDSet(nodes []collectorclient.Node) map[string]struct{} {
 	out := make(map[string]struct{}, len(nodes))
 	for _, n := range nodes {
 		out[n.ID] = struct{}{}

@@ -18,14 +18,4 @@ func TestTheClosureIsExactlyTwoCredentialNames(t *testing.T) {
 	if want := []string{"GITHUB_TOKEN", "GH_TOKEN"}; !slices.Equal(names, want) {
 		t.Errorf("the declared closure is %v, want %v in consultation order", names, want)
 	}
-	classes := enventry.Classes()
-	for _, name := range names {
-		if classes[name] != enventry.ClassSecret {
-			t.Errorf("%q is declared as %q; both names are credentials, and a credential's value "+
-				"is never written into a config file in any state", name, classes[name])
-		}
-	}
-	if len(classes) != len(names) {
-		t.Errorf("%d names are classed and %d are declared", len(classes), len(names))
-	}
 }

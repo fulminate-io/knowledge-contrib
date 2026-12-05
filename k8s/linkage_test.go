@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // linkage_test.go — LNK-b through LNK-f: the two cross-graph edge types, on
@@ -31,8 +31,8 @@ import (
 // THE CONTEXT IS BUILT IN THE CONTRACT'S OWN SHAPE, which is what the client
 // fills and the walk receives. The code slice carries the Chart.yaml file nodes
 // with their bodies; the azure slice carries an identity keyed by its client id.
-func fullLinkageFixture() ([]framework.Node, framework.ForeignContext) {
-	nodes := []framework.Node{
+func fullLinkageFixture() ([]collectorclient.Node, collectorclient.ForeignContext) {
+	nodes := []collectorclient.Node{
 		// THE WORKLOAD'S NAME DIFFERS FROM THE CHART IT IS LABELED FOR ON
 		// PURPOSE. With both spelled "api" a predicate reading the node's own
 		// name instead of the label gives the same answer, and the DEPLOYS row
@@ -50,11 +50,11 @@ func fullLinkageFixture() ([]framework.Node, framework.ForeignContext) {
 			metaKeyAzureClientID: "11111111-2222-3333-4444-555555555555",
 		}),
 	}
-	fc := framework.ForeignContext{
-		framework.FamilyCode: []framework.ForeignGraph{
+	fc := collectorclient.ForeignContext{
+		collectorclient.FamilyCode: []collectorclient.ForeignGraph{
 			{
 				GraphName: "infra",
-				Nodes: []framework.ForeignNode{{
+				Nodes: []collectorclient.ForeignNode{{
 					ID:       "charts/api/Chart.yaml",
 					Type:     "file",
 					FilePath: "charts/api/Chart.yaml",
@@ -62,9 +62,9 @@ func fullLinkageFixture() ([]framework.Node, framework.ForeignContext) {
 				}},
 			},
 		},
-		familyAzure: []framework.ForeignGraph{{
+		familyAzure: []collectorclient.ForeignGraph{{
 			GraphName: "sub-abc",
-			Nodes: []framework.ForeignNode{{
+			Nodes: []collectorclient.ForeignNode{{
 				ID:       "/subscriptions/sub-abc/resourceGroups/rg/providers/identity/api-identity",
 				Type:     "cloud-resource",
 				Metadata: map[string]string{"client_id": "11111111-2222-3333-4444-555555555555"},
@@ -113,7 +113,7 @@ func countLinkage(edges []linkageEdge, typ string) int {
 // fixture using only the unversioned label never exercises the stripping.
 func TestLinkage_Deploys_VersionedChartLabelIsStripped(t *testing.T) {
 	_, fc := fullLinkageFixture()
-	versioned := []framework.Node{workloadNode("prod/Deployment/api-server", map[string]string{
+	versioned := []collectorclient.Node{workloadNode("prod/Deployment/api-server", map[string]string{
 		"label/helm.sh/chart": "api-1.2.3",
 	})}
 	edges := computeLinkageEdges(versioned, fc)
@@ -123,7 +123,7 @@ func TestLinkage_Deploys_VersionedChartLabelIsStripped(t *testing.T) {
 
 	// CONTROL: a node carrying neither label matches nothing.
 	assert.Zero(t, countLinkage(computeLinkageEdges(
-		[]framework.Node{workloadNode("prod/Deployment/plain", nil)}, fc), edgeDeploys))
+		[]collectorclient.Node{workloadNode("prod/Deployment/plain", nil)}, fc), edgeDeploys))
 }
 
 func TestLinkage_StripChartVersion(t *testing.T) {
@@ -151,13 +151,13 @@ func TestLinkage_WorkloadIdentityShapesUnderAFullAndAnEmptyBlock(t *testing.T) {
 	nodes = append(nodes, namespacedNode("prod", "ServiceAccount", "plain", nil))
 	blocks := []struct {
 		name  string
-		block framework.ForeignContext
+		block collectorclient.ForeignContext
 		full  bool
 	}{
 		{name: "fixture block", block: fixtureBlock, full: true},
 		{name: "declared block", block: blockFromDeclaration(declaredForeignContext(), azureNodeTypeCloudResource,
 			"11111111-2222-3333-4444-555555555555"), full: true},
-		{name: "empty block", block: framework.ForeignContext{}},
+		{name: "empty block", block: collectorclient.ForeignContext{}},
 	}
 	shapes := []struct {
 		name, from, to, family string
@@ -177,7 +177,7 @@ func TestLinkage_WorkloadIdentityShapesUnderAFullAndAnEmptyBlock(t *testing.T) {
 		edges := buildLinkageEdges(nodes, b.block)
 		for _, sh := range shapes {
 			t.Run(b.name+"/"+sh.name, func(t *testing.T) {
-				var got []framework.Edge
+				var got []collectorclient.Edge
 				for _, e := range edges {
 					if e.Type == edgeWorkloadIdentity && e.FromID == sh.from {
 						got = append(got, e)
@@ -201,7 +201,7 @@ func TestLinkage_WorkloadIdentityShapesUnderAFullAndAnEmptyBlock(t *testing.T) {
 // collector emitting WORKLOAD_IDENTITY unconditionally passes LNK-c, LNK-d and
 // LNK-e together.
 func TestLinkage_NoPredicateMeansNoEdges(t *testing.T) {
-	nodes := []framework.Node{
+	nodes := []collectorclient.Node{
 		// A ServiceAccount carrying NONE of the three identity keys.
 		namespacedNode("prod", "ServiceAccount", "plain", nil),
 		// A workload carrying neither Helm label.

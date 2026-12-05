@@ -3,7 +3,6 @@
 package lokiapi
 
 import (
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,43 +15,6 @@ import (
 // os.Setenv is a process-global write that any parallel test observes, and a
 // test that set LOKI_TLS_SKIP_VERIFY would change what an unrelated test's
 // client dialed.
-
-// TestNamesIsTheWholeSurfaceThisCollectorReads is the declaration census: the
-// eighteen Loki names, the six proxy delegates and the two trust roots, and
-// nothing else.
-func TestNamesIsTheWholeSurfaceThisCollectorReads(t *testing.T) {
-	got := Names()
-	want := []string{
-		"LOKI_USERNAME", "LOKI_PASSWORD", "LOKI_BEARER_TOKEN", "LOKI_BEARER_TOKEN_FILE",
-		"LOKI_AUTH_HEADER", "LOKI_ORG_ID",
-		"LOKI_CA_CERT_PATH", "LOKI_TLS_SKIP_VERIFY", "LOKI_CLIENT_CERT_PATH", "LOKI_CLIENT_KEY_PATH",
-		"LOKI_HTTP_PROXY_URL", "LOKI_ENV_PROXY", "LOKI_HTTP_COMPRESSION", "LOKI_NO_CACHE",
-		"LOKI_QUERY_TAGS", "LOKI_CLIENT_RETRIES", "LOKI_CLIENT_MIN_BACKOFF", "LOKI_CLIENT_MAX_BACKOFF",
-		"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy",
-		"SSL_CERT_FILE", "SSL_CERT_DIR",
-	}
-	// LOKI_ADDR IS DELIBERATELY ABSENT: the endpoint is a tool parameter, and a
-	// collector that also read it from the environment would give an operator
-	// two places to set one thing. Checked before the whole-list comparison, so a
-	// declared LOKI_ADDR is reported as itself.
-	if slices.Contains(got, "LOKI_ADDR") {
-		t.Fatal("LOKI_ADDR is in the declared set; the address is a tool parameter")
-	}
-	if len(got) != len(want) {
-		t.Fatalf("Names() has %d entries, want %d:\n got %v\nwant %v", len(got), len(want), got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("Names()[%d] = %q, want %q", i, got[i], want[i])
-		}
-	}
-
-	// The returned slice is a copy: mutating it must not reach the package.
-	got[0] = "MUTATED"
-	if Names()[0] != "LOKI_USERNAME" {
-		t.Fatal("Names() hands out the package's own slice")
-	}
-}
 
 func TestSettingsDefaultsWithAnEmptyEnvironment(t *testing.T) {
 	s, err := LoadSettings(mapLookup(nil))

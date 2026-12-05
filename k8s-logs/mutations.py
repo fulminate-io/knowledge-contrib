@@ -97,13 +97,14 @@ M = [
   "./internal/logpipe/", "TestDecodeChunkRefusesATruncatedPayload"),
 
  ("CONTAINS runs template to chunk", "internal/logpipe/graph.go",
-  "framework.Edge{FromID: c.TemplateID, ToID: c.ID, Type: EdgeContains},",
-  "framework.Edge{FromID: c.ID, ToID: c.TemplateID, Type: EdgeContains},",
+  "collectorclient.Edge{FromID: c.TemplateID, ToID: c.ID, Type: EdgeContains},",
+  "collectorclient.Edge{FromID: c.ID, ToID: c.TemplateID, Type: EdgeContains},",
   "./internal/logpipe/", "TestEdgeDirections"),
 
- ("chunk content is the compressed payload", "internal/logpipe/graph.go",
-  "\t\tContent:  string(c.CompressedData),", "",
-  "./internal/logpipe/", "TestChunkContentIsTheCompressedPayload"),
+ ("chunk content is the base64 of the compressed frame", "internal/logpipe/graph.go",
+  "\t\tContent:  base64.StdEncoding.EncodeToString(c.CompressedData),",
+  "\t\tContent:  string(c.CompressedData) + base64.StdEncoding.EncodeToString(nil),",
+  "./internal/logpipe/", "TestChunkContentIsTheBase64OfTheCompressedFrame"),
 
  # --- THE FIX ROUND'S T2-2: every emitted id and time value ---
  ("first_seen is the EARLIEST entry", "internal/logpipe/graph.go",
@@ -137,8 +138,8 @@ M = [
   "./internal/logpipe/", "TestEmittedTemplateValues"),
 
  ("a chunk names the stream and template it joins", "internal/logpipe/graph.go",
-  '\t\t"stream_id":   c.StreamID,',
-  '\t\t"stream_id":   c.TemplateID,',
+  '\t\t"stream_id":        c.StreamID,',
+  '\t\t"stream_id":        c.TemplateID,',
   "./internal/logpipe/", "TestEmittedChunkValues"),
 
  ("a label node carries its key and value", "internal/logpipe/graph.go",
@@ -343,10 +344,6 @@ M = [
   "const pythonHeaderLimit = 120", "const pythonHeaderLimit = 12",
   "./internal/logpipe/", "TestPythonTracebackMergesOnItsHeaderAlone"),
 
- ("the README ships the generated entry", "internal/k8slogs/env.go",
-  '\t\t"tool":    ToolName,', '\t\t"tool":    ToolName + "_v2",',
-  "./internal/k8slogs/", "TestTheREADMEShipsTheGeneratedEntry"),
-
  ("a named context must exist", "internal/k8slogs/kubeconfig.go",
   "\t\tif err := r.assertContextExists(rules, contextName); err != nil {\n\t\t\treturn nil, err\n\t\t}", "",
   "./internal/k8slogs/", "TestAMissingNamedContextFailsLoudNamingIt"),
@@ -364,38 +361,26 @@ M = [
   "\treturn parts[0], parts[len(parts)-1]", '\treturn "", ""',
   "./internal/k8slogs/", "TestParseKubeContext|TestTheContextNameBecomesTheClusterLabels"),
 
- ("the windows environment arm", "internal/k8slogs/env.go",
-  "\t\tnames = append(names, EnvHomeDrive, EnvHomePath, EnvUserProfile, EnvSystemRoot)", "",
-  "./internal/k8slogs/", "TestEnvTablePerTargetOS"),
-
- ("an unknown target OS is refused", "internal/k8slogs/env.go",
-  "\tdefault:\n\t\treturn nil, fmt.Errorf(", "\tdefault:\n\t\t_ = targetOS\n\tcase \"unreachable\":\n\t\treturn nil, fmt.Errorf(",
-  "./internal/k8slogs/", "TestUnknownTargetOSIsRefused"),
-
- ("chunk content is excluded graph-wide", "internal/k8slogs/env.go",
-  'GraphBM25Fields  = []string{"symbol_name", "description"}',
-  'GraphBM25Fields  = []string{"symbol_name", "description", "content"}',
+ ("chunk content is excluded graph-wide", "internal/k8slogs/describe.go",
+  'graphBM25Fields  = []string{"symbol_name", "description"}',
+  'graphBM25Fields  = []string{"symbol_name", "description", "content"}',
   "./internal/k8slogs/", "TestBehaviorDeclaresBothAndExcludesChunkContent"),
 
- ("the entry declares syncable", "internal/k8slogs/env.go",
-  '\t\t\t\t\t"syncable":     true,\n', "",
+ ("the declaration suggests syncable", "internal/k8slogs/describe.go",
+  "\t\t\tSyncable:    new(true),\n", "",
   "./internal/k8slogs/", "TestBehaviorDeclaresBothAndExcludesChunkContent"),
 
- ("the entry declares embeddable", "internal/k8slogs/env.go",
-  '\t\t\t\t\t"embeddable":   true,\n', "",
+ ("the declaration suggests embeddable", "internal/k8slogs/describe.go",
+  "\t\t\tEmbeddable:  new(true),\n", "",
   "./internal/k8slogs/", "TestBehaviorDeclaresBothAndExcludesChunkContent"),
 
- ("the log-chunk override", "internal/k8slogs/env.go",
-  '\t\t"log-chunk": map[string]any{\n\t\t\t"embeddable":  false,\n\t\t\t"bm25_fields": []string{"symbol_name"},\n\t\t},',
+ ("the log-chunk override", "internal/k8slogs/describe.go",
+  '\t\t\tlogpipe.NodeLogChunk: {\n\t\t\t\tEmbeddable: new(false),\n\t\t\t\tBm25Fields: []string{"symbol_name"},\n\t\t\t},',
   "",
   "./internal/k8slogs/", "TestBehaviorDeclaresBothAndExcludesChunkContent"),
 
- ("no env value is a bare ${VAR} reference", "internal/k8slogs/env.go",
-  '\tcase EnvKubeconfig:\n\t\treturn "/home/you/.kube/config"', '\tcase EnvKubeconfig:\n\t\treturn "${" + EnvKubeconfig + "}"',
-  "./internal/k8slogs/", "TestExampleEntryHasTheShapeTheLoaderRequires|TestTheREADMEShipsTheGeneratedEntry"),
-
  ("the walk reports incompleteness", "internal/k8slogs/collector.go",
-  "\tif len(reasons) == 0 {\n\t\treturn framework.Complete()\n\t}", "\tif true {\n\t\treturn framework.Complete()\n\t}",
+  "\tif len(reasons) == 0 {\n\t\treturn collectorclient.Complete()\n\t}", "\tif true {\n\t\treturn collectorclient.Complete()\n\t}",
   "./internal/k8slogs/", "TestWalkCompleteArms"),
 
  ("a listing failure does not fail the collect", "internal/k8slogs/collector.go",
@@ -474,17 +459,17 @@ M = [
  ("only a confirmed correlation becomes an edge", "internal/logpipe/pipeline.go",
   "\tedges = append(edges, correlation.MaterializeCorrelations(correlations)...)",
   "\tfor i := range correlations {\n\t\tcorrelations[i].StructurallyConfirmed = true\n\t}\n\tedges = append(edges, correlation.MaterializeCorrelations(correlations)...)",
-  ".", "TestARoundTripEmitsAConfirmedCorrelation"),
+  ".", "TestAConfirmedCorrelationReachesTheService"),
 
  ("the correlation detector is reached at all", "internal/logpipe/pipeline.go",
   "\tcorrelations, err := findCorrelations(templates, chunks, streams, opts)",
   "\tcorrelations, err := []correlation.Result(nil), error(nil)\n\t_ = findCorrelations",
-  ".", "TestARoundTripEmitsAConfirmedCorrelation"),
+  ".", "TestAConfirmedCorrelationReachesTheService"),
 
  ("the resolver and oracle reach the detector", "internal/k8slogs/collector.go",
   "\t\tif resolver := cloud.Correlation(streams); resolver != nil {",
   "\t\tif resolver := cloud.Correlation(streams); false {",
-  ".", "TestARoundTripEmitsAConfirmedCorrelation"),
+  ".", "TestAConfirmedCorrelationReachesTheService"),
 
  ("the oracle answers in both directions", "internal/k8slogs/cloudcontext.go",
   "\t\t\tdependsOn[dependencyKey(g.GraphName, e.ToID, e.FromID)] = struct{}{}\n",
@@ -499,7 +484,7 @@ M = [
  ("the proxy map reaches the evidence string", "internal/k8slogs/collector.go",
   "\t\topts.ProxyMap = cloud.ProxyMap(streams)",
   "",
-  ".", "TestARoundTripEmitsAConfirmedCorrelation"),
+  ".", "TestAConfirmedCorrelationReachesTheService"),
 
  ("the severity vocabulary matches the common detector's", "internal/logpipe/severity.go",
   "\tSeverityError:    4,",
@@ -515,7 +500,7 @@ M = [
  ("the declared context block reaches the walk", "internal/k8slogs/collector.go",
   "\tresult, err := c.build(entries, resolved, CloudContextFrom(foreign))",
   "\t_ = foreign\n\tresult, err := c.build(entries, resolved, CloudContext{})",
-  ".", "TestARoundTripCarriesTheDeclaredCloudContext"),
+  ".", "TestTheContextAddsExactlyTheProxy"),
 
  ("the cloud context is read", "internal/k8slogs/collector.go",
   "\tif !cloud.IsEmpty() {", "\tif false {",
@@ -528,11 +513,6 @@ M = [
  ("an ambiguous namespace is dropped", "internal/k8slogs/cloudcontext.go",
   "\t\tif n > 1 {", "\t\tif n > 1 \u0026\u0026 false {",
   "./internal/k8slogs/", "TestANamespaceResolvingToSeveralResourcesIsDroppedFromCorrelation"),
-
- ("stdout carries protocol only", "internal/k8slogs/collector.go",
-  "\tresolved, err := params.Validate()",
-  '\tfmt.Fprintln(os.Stdout, "diagnostic on stdout")\n\tresolved, err := params.Validate()',
-  ".", "TestStdioRoundTripListsTheToolAndReturnsAValidatedResult"),
 ]
 
 

@@ -35,7 +35,6 @@ func TestFindNamesTheCredentialChainWhenTheLookupFails(t *testing.T) {
 		"Application Default Credentials",
 		"GOOGLE_APPLICATION_CREDENTIALS",
 		"metadata",
-		"environment block",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the error does not mention %q, which an operator needs to fix it: %v", want, err)

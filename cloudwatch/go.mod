@@ -4,15 +4,18 @@ go 1.26.4
 
 toolchain go1.27.4
 
-// Dependency-purity lock: this module requires the collector framework, the
-// MCP Go SDK (transitively, through the framework) and exactly three
-// aws-sdk-go-v2 modules — core, config and service/cloudwatchlogs.
+// Dependency-purity lock: this module requires the shared collector client
+// module and exactly three aws-sdk-go-v2 modules — core, config and
+// service/cloudwatchlogs.
 //
 // It MUST NOT require cmd/knowledge, cmd/knowledge-server or the root contract
-// module: the collector contract crossing is JSON over MCP, never a Go type, so
-// this module needs no gen/ dependency at all. The client-side implementation of
-// that contract lives under cmd/knowledge/internal, which the toolchain refuses
-// to import from here.
+// module: the collector service's messages are the collector client module's
+// own generated bindings, so this module needs no gen/ dependency at all. The
+// client-side implementation of the service lives under cmd/knowledge/internal,
+// which the toolchain refuses to import from here.
+//
+// The collector client module is consumed with a `require` AND a
+// `replace ../common/collectorclient`.
 //
 // The common correlation module is consumed the same way, through
 // `../common/correlation`: it is NOT a sibling collector but shared code every
@@ -31,12 +34,14 @@ require (
 	github.com/aws/aws-sdk-go-v2 v1.41.5
 	github.com/aws/aws-sdk-go-v2/config v1.32.14
 	github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.68.0
+	github.com/fulminate-io/knowledge-contrib/common/collectorclient v0.0.0
 	github.com/fulminate-io/knowledge-contrib/common/correlation v0.0.0
-	github.com/fulminate-io/knowledge-contrib/framework v0.0.0
-	github.com/modelcontextprotocol/go-sdk v1.7.0
 )
 
+require google.golang.org/protobuf v1.36.12
+
 require (
+	connectrpc.com/connect v1.19.2 // indirect
 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.8 // indirect
 	github.com/aws/aws-sdk-go-v2/credentials v1.19.14 // indirect
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.18.21 // indirect
@@ -50,17 +55,9 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.35.19 // indirect
 	github.com/aws/aws-sdk-go-v2/service/sts v1.41.10 // indirect
 	github.com/aws/smithy-go v1.24.2 // indirect
-	github.com/google/jsonschema-go v0.4.3 // indirect
-	github.com/segmentio/asm v1.1.3 // indirect
-	github.com/segmentio/encoding v0.5.4 // indirect
-	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	go.uber.org/goleak v1.3.0 // indirect
-	golang.org/x/oauth2 v0.35.0 // indirect
-	golang.org/x/sync v0.20.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/time v0.15.0 // indirect
 )
 
-replace github.com/fulminate-io/knowledge-contrib/framework => ../framework
+replace github.com/fulminate-io/knowledge-contrib/common/collectorclient => ../common/collectorclient
 
 replace github.com/fulminate-io/knowledge-contrib/common/correlation => ../common/correlation

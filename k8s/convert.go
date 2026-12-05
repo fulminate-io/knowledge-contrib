@@ -11,7 +11,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // convert.go — the ONE PLACE a Kubernetes object becomes a contract node.
@@ -53,10 +53,10 @@ func metaOf(m metav1.ObjectMeta) objectMeta {
 // A MARSHAL FAILURE IS RETURNED, NOT SWALLOWED. A node whose content silently
 // became empty reads downstream as a document with no text, and the walk would
 // still assert it enumerated the object.
-func objectNode(meta objectMeta, kind string, extra map[string]string, body any) (framework.Node, error) {
+func objectNode(meta objectMeta, kind string, extra map[string]string, body any) (collectorclient.Node, error) {
 	content, err := marshalJSON(body)
 	if err != nil {
-		return framework.Node{}, fmt.Errorf("%s %s: %w", kind, resourceID(meta.Namespace, kind, meta.Name), err)
+		return collectorclient.Node{}, fmt.Errorf("%s %s: %w", kind, resourceID(meta.Namespace, kind, meta.Name), err)
 	}
 
 	m := labelsToMeta(meta.Labels)
@@ -67,7 +67,7 @@ func objectNode(meta objectMeta, kind string, extra map[string]string, body any)
 	}
 	maps.Copy(m, extra)
 
-	return framework.Node{
+	return collectorclient.Node{
 		ID:         resourceID(meta.Namespace, kind, meta.Name),
 		Type:       nodeTypeCloudResource,
 		SymbolName: meta.Name,
@@ -106,9 +106,9 @@ func summarize(meta objectMeta, kind string, extra map[string]string) string {
 // namespace (Kubernetes does not permit a cross-namespace owner), so the target
 // id is built with the child's namespace — except for a cluster-scoped owner,
 // which carries none.
-func ownerEdges(meta objectMeta, kind string) []framework.Edge {
+func ownerEdges(meta objectMeta, kind string) []collectorclient.Edge {
 	childID := resourceID(meta.Namespace, kind, meta.Name)
-	out := make([]framework.Edge, 0, len(meta.OwnerReferences))
+	out := make([]collectorclient.Edge, 0, len(meta.OwnerReferences))
 	for _, ref := range meta.OwnerReferences {
 		if ref.Kind == "" || ref.Name == "" {
 			continue
@@ -117,7 +117,7 @@ func ownerEdges(meta objectMeta, kind string) []framework.Edge {
 		if clusterScopedKinds[ref.Kind] {
 			ownerNamespace = ""
 		}
-		out = append(out, framework.Edge{
+		out = append(out, collectorclient.Edge{
 			FromID: childID,
 			ToID:   resourceID(ownerNamespace, ref.Kind, ref.Name),
 			Type:   edgeOwnedBy,
@@ -133,8 +133,8 @@ func itoa(v int32) string { return strconv.FormatInt(int64(v), 10) }
 
 // deref returns the value behind a pointer, or the zero value. Kubernetes
 // spells an optional scalar as a pointer, and a converter that dereferenced one
-// without checking would panic on an object that simply omitted the field — in
-// a process whose whole surface is one tool call.
+// without checking would panic on an object that simply omitted the field,
+// ending the program with nothing sent.
 func deref[T any](p *T) T {
 	if p == nil {
 		var zero T

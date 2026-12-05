@@ -18,7 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	k8stesting "k8s.io/client-go/testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // errors_test.go — the ERROR ARMS, one per failure a walk can meet, and the
@@ -54,7 +54,7 @@ func TestErr_NotServedAPIGroupIsRecordedAndSurvived(t *testing.T) {
 	failListReactor(t, bundle, "poddisruptionbudgets",
 		apierrors.NewNotFound(schema.GroupResource{Group: "policy", Resource: "poddisruptionbudgets"}, ""))
 
-	res, err := walkCluster(t.Context(), bundle, framework.ForeignContext{})
+	res, err := walkCluster(t.Context(), bundle, collectorclient.ForeignContext{})
 	require.NoError(t, err, "an API group the cluster does not serve is not a walk failure")
 
 	assert.False(t, res.Complete.IsComplete(),
@@ -77,21 +77,21 @@ func TestErr_PermissionRefusalIsFatal(t *testing.T) {
 	failListReactor(t, bundle, "secrets", apierrors.NewForbidden(
 		schema.GroupResource{Resource: "secrets"}, "", errors.New("no list permission")))
 
-	_, err := walkCluster(t.Context(), bundle, framework.ForeignContext{})
+	_, err := walkCluster(t.Context(), bundle, collectorclient.ForeignContext{})
 	require.Error(t, err, "a credential that cannot list a kind must NOT produce a partial graph")
 	assert.Contains(t, err.Error(), "secrets")
 }
 
 // TestErr_TransportFailureIsLoud fails the pod listing with a transport error.
 // The walk must return the error and no result at all, asserting nothing about
-// completeness: an error return becomes a tool-call error, never a successful
-// empty result the server would treat as a cluster with nothing in it. An
-// operator whose config entry omits a proxy value reaches this in the field.
+// completeness: an error return ends the run with nothing written, never a
+// successful empty result the client would treat as a cluster with nothing in
+// it. A person whose environment lacks a proxy value reaches this in the field.
 func TestErr_TransportFailureIsLoud(t *testing.T) {
 	bundle := newFakeBundle(t, nil, nil, emptyDynamic())
 	failListReactor(t, bundle, "pods", errors.New("dial tcp 10.0.0.1:443: connect: connection refused"))
 
-	res, err := walkCluster(t.Context(), bundle, framework.ForeignContext{})
+	res, err := walkCluster(t.Context(), bundle, collectorclient.ForeignContext{})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "connection refused")
 	assert.Empty(t, res.Nodes, "a failed walk returns no result at all")
@@ -100,7 +100,7 @@ func TestErr_TransportFailureIsLoud(t *testing.T) {
 
 	// SAME-RUN CONTROL: the same fixture with a reachable endpoint completes.
 	ok := newFakeBundle(t, nil, nil, emptyDynamic())
-	res, err = walkCluster(t.Context(), ok, framework.ForeignContext{})
+	res, err = walkCluster(t.Context(), ok, collectorclient.ForeignContext{})
 	require.NoError(t, err)
 	assert.True(t, res.Complete.IsComplete())
 }
@@ -117,14 +117,13 @@ func TestErr_CancelledBeforeItBegins(t *testing.T) {
 			return clientBundle{}, nil
 		},
 	}
-	_, err := c.Walk(ctx, "cluster", Params{}, framework.ForeignContext{})
+	_, err := c.Walk(ctx, "cluster", Params{}, collectorclient.ForeignContext{})
 	require.Error(t, err)
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-// TestErr_NoFailurePathPanics is ERR-panic. A panic inside an MCP tool handler
-// takes down the in-process dispatcher and breaks the JSON-RPC framing for the
-// caller, who sees a broken frame rather than an error; there is no recover at
+// TestErr_NoFailurePathPanics is ERR-panic. A panic ends the program with a
+// stack trace rather than a message naming the failure; there is no recover at
 // the call site. Every failure path here returns an error instead.
 //
 // THE INPUTS BELOW ARE THE SHAPES THAT WOULD PANIC A NAIVE IMPLEMENTATION:
@@ -140,7 +139,7 @@ func TestErr_NoFailurePathPanics(t *testing.T) {
 				&corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "p"}},
 				&corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: "v"}},
 			}, nil, emptyDynamic())
-			_, err := walkCluster(t.Context(), bundle, framework.ForeignContext{})
+			_, err := walkCluster(t.Context(), bundle, collectorclient.ForeignContext{})
 			require.NoError(t, err)
 		}},
 		{name: "custom resource whose spec is a string", run: func(t *testing.T) {
@@ -157,12 +156,12 @@ func TestErr_NoFailurePathPanics(t *testing.T) {
 		{name: "network policy whose content is not JSON", run: func(t *testing.T) {
 			n := namespacedNode("prod", "NetworkPolicy", "broken", map[string]string{"policy_types": "Ingress"})
 			n.Content = "{not json"
-			assert.Empty(t, buildNetworkPolicyReachabilityEdges([]framework.Node{n}))
+			assert.Empty(t, buildNetworkPolicyReachabilityEdges([]collectorclient.Node{n}))
 		}},
 		{name: "selector metadata that does not decode", run: func(t *testing.T) {
 			svc := namespacedNode("prod", "Service", "api", map[string]string{"selector": "{{{"})
 			pod := namespacedNode("prod", "Pod", "p", map[string]string{"label/app": "api"})
-			assert.Empty(t, buildSelectsEdges([]framework.Node{svc, pod}),
+			assert.Empty(t, buildSelectsEdges([]collectorclient.Node{svc, pod}),
 				"a selector that does not decode selects NOTHING; treating it as empty would "+
 					"match every pod in the namespace")
 		}},
@@ -218,7 +217,7 @@ func TestErr_CancellationStopsTheWalkRatherThanOnlyBeingReported(t *testing.T) {
 		return false, nil, nil
 	})
 
-	_, err := walkCluster(ctx, bundle, framework.ForeignContext{})
+	_, err := walkCluster(ctx, bundle, collectorclient.ForeignContext{})
 	require.Error(t, err)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.LessOrEqual(t, listed, 3,
@@ -238,7 +237,7 @@ func TestErr_CancellationStopsTheWalkRatherThanOnlyBeingReported(t *testing.T) {
 		controlListed++
 		return false, nil, nil
 	})
-	_, err = walkCluster(t.Context(), control, framework.ForeignContext{})
+	_, err = walkCluster(t.Context(), control, collectorclient.ForeignContext{})
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, controlListed, 25,
 		"the uncancelled walk reaches every typed kind")

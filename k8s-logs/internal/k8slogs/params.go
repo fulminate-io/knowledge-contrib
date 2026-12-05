@@ -17,44 +17,48 @@ import (
 // MEANINGLESS — an empty namespace list, a range whose end precedes its start,
 // a negative bound — and each of those is refused by name.
 
-// Params is the collector's own half of the advertised input schema.
+// Params is the JSON object a run's --params carries.
 type Params struct {
 	// Context names the kubecontext to read. Empty means the kubeconfig's
 	// current context, which is the operator declining to name one rather than
 	// a fall-through.
-	Context string `json:"context,omitempty" jsonschema:"The kubecontext to read. Empty uses the kubeconfig's current context."`
+	Context string `json:"context,omitempty"`
 
 	// Namespaces are the namespaces to read, one list call each. Empty means
 	// EVERY namespace, and this collector refuses it: at the API an empty
 	// namespace is a cluster-wide read, and a collect that reads a whole
 	// cluster should say so in its own parameters.
-	Namespaces []string `json:"namespaces,omitempty" jsonschema:"The namespaces to read. At least one is required; there is no cluster-wide default."`
+	Namespaces []string `json:"namespaces,omitempty"`
 
-	// LabelSelector narrows the pod list, in the API's own selector syntax.
-	LabelSelector string `json:"label_selector,omitempty" jsonschema:"A Kubernetes label selector narrowing which pods are read, e.g. app=api,tier!=batch."`
+	// LabelSelector narrows the pod list, in the API's own selector syntax, e.g.
+	// app=api,tier!=batch.
+	LabelSelector string `json:"label_selector,omitempty"`
 
 	// Containers narrows which containers of each pod are read, by name. Empty
 	// reads every container INCLUDING every init container.
-	Containers []string `json:"containers,omitempty" jsonschema:"Container names to read. Empty reads every container of each pod, init containers included."`
+	Containers []string `json:"containers,omitempty"`
 
 	// Since and Until bound the time range, as RFC3339 timestamps. Since is
 	// applied server-side; Until is applied client-side because the API has no
 	// end bound.
-	Since string `json:"since,omitempty" jsonschema:"RFC3339 start of the time range, applied server-side."`
-	Until string `json:"until,omitempty" jsonschema:"RFC3339 end of the time range, applied client-side: the Kubernetes API has no end bound."`
+	Since string `json:"since,omitempty"`
+	Until string `json:"until,omitempty"`
 
-	// TailLines and LimitBytes are the operator's optional self-bounds. This
+	// TailLines reads only the last N lines of each container, and LimitBytes
+	// stops each container's read after N bytes; unset, each reads the whole
+	// retained log. They are the operator's optional self-bounds. This
 	// collector imposes NEITHER by default: a bound that engaged makes the walk
 	// incomplete, and choosing one on the operator's behalf would quietly
 	// disable the server's deletion phase on every collect.
-	TailLines  *int64 `json:"tail_lines,omitempty" jsonschema:"Read only the last N lines of each container. Unset reads the whole retained log."`
-	LimitBytes *int64 `json:"limit_bytes,omitempty" jsonschema:"Stop each container's read after N bytes. Unset reads the whole retained log."`
+	TailLines  *int64 `json:"tail_lines,omitempty"`
+	LimitBytes *int64 `json:"limit_bytes,omitempty"`
 
-	// Stream selects stdout, stderr or both.
-	Stream string `json:"stream,omitempty" jsonschema:"Which container stream to read: all (the default), stdout, or stderr."`
+	// Stream selects stdout, stderr or all, the default, which reads both.
+	Stream string `json:"stream,omitempty"`
 
-	// ChunkWindowSeconds is the chunk bucket width. Zero means the default.
-	ChunkWindowSeconds int `json:"chunk_window_seconds,omitempty" jsonschema:"Chunk bucket width in seconds. Zero uses the default."`
+	// ChunkWindowSeconds is the chunk bucket width in seconds. Zero means the
+	// default.
+	ChunkWindowSeconds int `json:"chunk_window_seconds,omitempty"`
 }
 
 // Resolved is Params after validation: the same request with its strings parsed

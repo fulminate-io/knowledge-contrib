@@ -19,7 +19,7 @@
 //
 // THE UNITS BELOW ARE NOT THE CLIENT'S TYPES. They are this module's own carrier
 // structs, deliberately narrow: nothing here is a wire type, and the only thing
-// that leaves this package is the framework's node and edge shape (see emit.go).
+// that leaves this package is the collector client's node and edge shape (see emit.go).
 package logpipe
 
 import "time"

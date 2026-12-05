@@ -37,10 +37,8 @@ import (
 // one call and cannot go stale against a new region.
 const allLocations = "-"
 
-// logCloseFailure reports a client that would not close. It goes to STDERR
-// through slog and never to stdout: on the stdio transport stdout carries the
-// protocol, and a stray line there is an opaque handshake failure rather than a
-// log message.
+// logCloseFailure reports a client that would not close, on stderr through
+// slog.
 func logCloseFailure(err error) {
 	slog.Warn("a gcp client did not close cleanly", "error", err)
 }

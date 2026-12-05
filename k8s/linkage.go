@@ -5,7 +5,7 @@ package main
 import (
 	"strings"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // linkage.go — THE EDGE TYPES THAT NAME AN ENDPOINT IN ANOTHER GRAPH, emitted
@@ -86,10 +86,10 @@ const (
 // directory is often named for the release rather than the chart, and the
 // `name:` key in Chart.yaml is what a Helm label matches. A declaration
 // carrying paths alone could not produce this map, which is why this
-// collector's entry asks for the file node's id, path AND content.
-func chartFileNodes(fc framework.ForeignContext) map[string]framework.ForeignNode {
-	charts := map[string]framework.ForeignNode{}
-	for _, g := range fc.Graphs(framework.FamilyCode) {
+// collector's declaration asks for the file node's id, path AND content.
+func chartFileNodes(fc collectorclient.ForeignContext) map[string]collectorclient.ForeignNode {
+	charts := map[string]collectorclient.ForeignNode{}
+	for _, g := range fc.Graphs(collectorclient.FamilyCode) {
 		for _, n := range g.Nodes {
 			if !isChartFile(n.FilePath) {
 				continue
@@ -138,13 +138,12 @@ func chartNameFromBody(body string) string {
 // its nodes carry, which is the only key an Azure workload-identity annotation
 // gives us to resolve against.
 //
-// IT READS THE FAMILY THIS COLLECTOR'S OWN ENTRY DECLARES. The block used to
-// carry a built-in `cloud` arm; the families a client can supply are now the
-// graph types the operator registered, and the shape this predicate needs is a
-// managed identity, which is Azure's. The declaration and this read name the
-// same family, and declaredForeignContext is the one place that name is written.
-func cloudIdentitiesByClientID(fc framework.ForeignContext) map[string]framework.ForeignNode {
-	out := map[string]framework.ForeignNode{}
+// IT READS THE FAMILY THIS COLLECTOR'S DECLARATION NAMES: the shape this
+// predicate needs is a managed identity, which the azure collector emits. The
+// declaration and this read name the same family, and declaredForeignContext is
+// the one place that name is written.
+func cloudIdentitiesByClientID(fc collectorclient.ForeignContext) map[string]collectorclient.ForeignNode {
+	out := map[string]collectorclient.ForeignNode{}
 	for _, g := range fc.Graphs(familyAzure) {
 		for _, n := range g.Nodes {
 			if id := n.Metadata["client_id"]; id != "" {
@@ -163,10 +162,10 @@ func cloudIdentitiesByClientID(fc framework.ForeignContext) map[string]framework
 // SourceGraph. Both fields are copied across rather than one, so a shape's
 // direction is decided where the shape is computed and this loop stays a
 // pass-through.
-func buildLinkageEdges(nodes []framework.Node, fc framework.ForeignContext) []framework.Edge {
-	var out []framework.Edge
+func buildLinkageEdges(nodes []collectorclient.Node, fc collectorclient.ForeignContext) []collectorclient.Edge {
+	var out []collectorclient.Edge
 	for _, e := range computeLinkageEdges(nodes, fc) {
-		out = append(out, framework.Edge{
+		out = append(out, collectorclient.Edge{
 			FromID:      e.FromID,
 			ToID:        e.ToID,
 			Type:        e.Type,
@@ -196,7 +195,7 @@ type linkageEdge struct {
 // computeLinkageEdges runs all four shapes. It is kept separate from
 // buildLinkageEdges so the predicate rows can assert what each shape DECIDES
 // without going through the contract-edge conversion.
-func computeLinkageEdges(nodes []framework.Node, fc framework.ForeignContext) []linkageEdge {
+func computeLinkageEdges(nodes []collectorclient.Node, fc collectorclient.ForeignContext) []linkageEdge {
 	var out []linkageEdge
 	out = append(out, deploysEdges(nodes, fc)...)
 	out = append(out, workloadIdentityEdges(nodes, fc)...)
@@ -215,7 +214,7 @@ func computeLinkageEdges(nodes []framework.Node, fc framework.ForeignContext) []
 // TWO LABELS, AND THE SECOND NEEDS STRIPPING. app.kubernetes.io/name is the
 // chart name directly; helm.sh/chart is "<name>-<version>" and matches only
 // after the version suffix is removed.
-func deploysEdges(nodes []framework.Node, fc framework.ForeignContext) []linkageEdge {
+func deploysEdges(nodes []collectorclient.Node, fc collectorclient.ForeignContext) []linkageEdge {
 	charts := chartFileNodes(fc)
 	if len(charts) == 0 {
 		return nil
@@ -255,7 +254,7 @@ func deploysEdges(nodes []framework.Node, fc framework.ForeignContext) []linkage
 
 // helmChartCandidates returns the charts a node's labels name, mapped to the
 // evidence naming which label matched.
-func helmChartCandidates(n *framework.Node, charts map[string]framework.ForeignNode) map[string]string {
+func helmChartCandidates(n *collectorclient.Node, charts map[string]collectorclient.ForeignNode) map[string]string {
 	candidates := map[string]string{}
 	if name := n.Metadata["label/app.kubernetes.io/name"]; name != "" {
 		if _, ok := charts[name]; ok {
@@ -297,7 +296,7 @@ func stripChartVersion(chart string) string {
 //
 // ALL THREE FIT THE CONTRACT'S DIRECTION: the ServiceAccount is the FROM and
 // the cloud identity is the TO.
-func workloadIdentityEdges(nodes []framework.Node, fc framework.ForeignContext) []linkageEdge {
+func workloadIdentityEdges(nodes []collectorclient.Node, fc collectorclient.ForeignContext) []linkageEdge {
 	identities := cloudIdentitiesByClientID(fc)
 
 	var out []linkageEdge

@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+
+package knowledge.v1;
+
+option go_package = "github.com/fulminate-io/knowledge/gen/knowledge/v1;knowledgev1";
+
+// CollectorService is served by the knowledge client on its loopback
+// listener. A collector registers a custom graph with Register, then sends a
+// collection of it with BeginCollect, any number of SendRows calls and one
+// FinishCollect. Every call is unary: it is a gRPC call, or a plain HTTP POST
+// to /knowledge.v1.CollectorService/<Method> with an application/proto or
+// application/json body.
+//
+// BeginCollect, SendRows and FinishCollect carry the graph's token in the
+// header `Authorization: Bearer <token>`, as does a Register that changes an
+// existing registration's settings. A token is provided once, by Fulminate
+// Desktop. Each request message is at most 4 MiB.
+service CollectorService {
+  // Register creates the one registration of a custom graph name with its
+  // settings, and needs no token. A repeated Register with the same settings
+  // changes nothing; one with different settings is applied only with the
+  // graph's token.
+  rpc Register(RegisterRequest) returns (RegisterResponse);
+  // BeginCollect opens a collection of one graph and answers the context the
+  // registration declared from the client's other graphs.
+  rpc BeginCollect(BeginCollectRequest) returns (BeginCollectResponse);
+  // SendRows adds nodes and edges to an open collection. Nothing is written to
+  // the graph until FinishCollect.
+  rpc SendRows(SendRowsRequest) returns (SendRowsResponse);
+  // FinishCollect writes the collection and answers once its rows are in the
+  // store.
+  rpc FinishCollect(FinishCollectRequest) returns (FinishCollectResponse);
+}
+
+message RegisterRequest {
+  // The registered custom graph name: one registration per name.
+  string graph_type = 1;
+  CollectorGraphSettings settings = 2;
+}
+
+message RegisterResponse {
+  // This call made the registration.
+  bool created = 1;
+  // This call replaced an existing registration's settings.
+  bool settings_changed = 2;
+  // A token has been provided for this graph (never the token).
+  bool token_provided = 3;
+}
+
+message CollectorGraphSettings {
+  CollectorBehavior behavior = 1;
+  map<string, CollectorNodeTypeBehavior> node_types = 2;
+  // Required: the node and edge types this collector emits.
+  CollectorVocabulary vocabulary = 3;
+  // Keyed by graph type: what the client answers at BeginCollect.
+  map<string, CollectorContextRequest> context = 4;
+}
+
+message CollectorBehavior {
+  // Unset reads as true.
+  optional bool syncable = 1;
+  // Unset reads as false.
+  optional bool embeddable = 2;
+  repeated string embed_fields = 3;
+  repeated string bm25_fields = 4;
+  map<string, string> extra = 5;
+}
+
+message CollectorNodeTypeBehavior {
+  // Unset inherits the graph's.
+  optional bool embeddable = 1;
+  repeated string embed_fields = 2;
+  repeated string bm25_fields = 3;
+}
+
+message CollectorVocabulary {
+  repeated string node_types = 1;
+  repeated string edge_types = 2;
+}
+
+message CollectorContextRequest {
+  repeated string node_types = 1;
+  bool all_node_types = 2;
+  // Any of id, type, symbol_name, file_path, content.
+  repeated string node_fields = 3;
+  repeated string metadata_keys = 4;
+  // Any of from_id, to_id.
+  repeated string edge_fields = 5;
+  // The code graph type only.
+  repeated string path_basenames = 6;
+}
+
+message BeginCollectRequest {
+  string graph_type = 1;
+  // The graph inside the type this collection is of (an account, a board).
+  string graph_name = 2;
+  // Required; a change re-lands the graph in full once.
+  string collector_version = 3;
+  // The collector's own configuration of what it reports; a change uploads in
+  // full and removes nothing that once.
+  string scope = 4;
+}
+
+message BeginCollectResponse {
+  string collection_id = 1;
+  // Every declared graph type is a key, with no graphs when the client holds
+  // none. One message, which can exceed 4 MiB.
+  map<string, CollectorContextFamily> context = 2;
+  // One line: what was supplied.
+  string context_report = 3;
+}
+
+message CollectorContextFamily {
+  repeated CollectorContextGraph graphs = 1;
+}
+
+message CollectorContextGraph {
+  string graph_name = 1;
+  repeated CollectorContextNode nodes = 2;
+  repeated CollectorContextEdge edges = 3;
+}
+
+message CollectorContextNode {
+  string id = 1;
+  string type = 2;
+  string symbol_name = 3;
+  string file_path = 4;
+  string content = 5;
+  map<string, string> metadata = 6;
+}
+
+message CollectorContextEdge {
+  string from_id = 1;
+  string to_id = 2;
+}
+
+message SendRowsRequest {
+  string collection_id = 1;
+  // 1 for the first call, then one more each call; a repeat of the last
+  // accepted number is acknowledged and adds nothing.
+  uint32 sequence = 2;
+  repeated CollectorNode nodes = 3;
+  repeated CollectorEdge edges = 4;
+}
+
+message SendRowsResponse {
+  // Totals held for the collection so far.
+  uint64 nodes_received = 1;
+  uint64 edges_received = 2;
+}
+
+message CollectorNode {
+  string id = 1;
+  string type = 2;
+  string symbol_name = 3;
+  string file_path = 4;
+  string language = 5;
+  int32 start_line = 6;
+  int32 end_line = 7;
+  string content = 8;
+  string signature = 9;
+  string summary = 10;
+  string description = 11;
+  string source = 12;
+  string status = 13;
+  string keywords = 14;
+  bool is_exported = 15;
+  map<string, string> metadata = 16;
+}
+
+message CollectorEdge {
+  string from_id = 1;
+  string to_id = 2;
+  string type = 3;
+  double weight = 4;
+  double confidence = 5;
+  string method = 6;
+  string evidence = 7;
+  // The graph type from_id lives in, when it is another graph's node.
+  string source_graph = 8;
+  // The graph type to_id lives in, when it is another graph's node.
+  string target_graph = 9;
+}
+
+message FinishCollectRequest {
+  string collection_id = 1;
+  // The collector enumerated its whole source.
+  bool complete = 2;
+  // Required when complete is false, refused when it is true.
+  string incomplete_reason = 3;
+  // The sequence of the last SendRows the collector sent for this collection,
+  // 0 when it sent none. A FinishCollect whose number is not the last one the
+  // client accepted is refused and writes nothing.
+  uint32 last_sequence = 4;
+}
+
+message FinishCollectResponse {
+  string graph_type = 1;
+  string graph_name = 2;
+  uint64 nodes = 3;
+  uint64 edges = 4;
+  uint64 cross_graph_edges = 5;
+  // True when the collection was marked incomplete.
+  bool removed_nothing = 6;
+  // What was collected; carries the reason when nothing was removed.
+  string summary = 7;
+}

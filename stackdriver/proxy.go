@@ -5,8 +5,8 @@ package main
 import (
 	"fmt"
 
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 	"github.com/fulminate-io/knowledge-contrib/common/correlation"
-	"github.com/fulminate-io/knowledge-contrib/framework"
 )
 
 // proxy.go — the CLOUD-LINKED EMISSION: one proxy node per resolved cloud
@@ -46,12 +46,12 @@ const correlationMethod = correlation.CorrelationMethod
 //
 // A fully duplicated edge cannot arise, because the resolutions themselves are
 // deduplicated by (key, value) upstream in resolve.go.
-func materializeProxies(resolutions []resolvedProxyEntry) ([]framework.Node, []framework.Edge, error) {
+func materializeProxies(resolutions []resolvedProxyEntry) ([]collectorclient.Node, []collectorclient.Edge, error) {
 	if len(resolutions) == 0 {
 		return nil, nil, nil
 	}
-	nodes := make([]framework.Node, 0, len(resolutions))
-	edges := make([]framework.Edge, 0, len(resolutions))
+	nodes := make([]collectorclient.Node, 0, len(resolutions))
+	edges := make([]collectorclient.Edge, 0, len(resolutions))
 	seen := make(map[string]struct{}, len(resolutions))
 	for _, r := range resolutions {
 		proxy, err := buildCloudProxy(r)
@@ -73,20 +73,20 @@ func materializeProxies(resolutions []resolvedProxyEntry) ([]framework.Node, []f
 // skip: a proxy missing its account or its resource id has an id that names no
 // resource, and emitting it would put a node in the graph that resolves to
 // nothing while looking exactly like one that does.
-func buildCloudProxy(r resolvedProxyEntry) (framework.Node, error) {
+func buildCloudProxy(r resolvedProxyEntry) (collectorclient.Node, error) {
 	if r.Account == "" {
-		return framework.Node{}, fmt.Errorf(
+		return collectorclient.Node{}, fmt.Errorf(
 			"stackdriver: the resolution for log label %s=%s names resource %q with no account; "+
 				"a cloud proxy id is proxy:cloud:<account>:<resource> and cannot be built without one",
 			r.LabelKey, r.LabelValue, r.ResourceID)
 	}
 	if r.ResourceID == "" {
-		return framework.Node{}, fmt.Errorf(
+		return collectorclient.Node{}, fmt.Errorf(
 			"stackdriver: the resolution for log label %s=%s names account %q with no resource id; "+
 				"a cloud proxy id is proxy:cloud:<account>:<resource> and cannot be built without one",
 			r.LabelKey, r.LabelValue, r.Account)
 	}
-	return framework.Node{
+	return collectorclient.Node{
 		ID:         "proxy:cloud:" + r.Account + ":" + r.ResourceID,
 		Type:       nodeTypeProxy,
 		SymbolName: r.LabelKey + "=" + r.LabelValue,

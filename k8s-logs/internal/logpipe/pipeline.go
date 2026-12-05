@@ -8,7 +8,7 @@ import (
 
 	"github.com/fulminate-io/knowledge-contrib/common/correlation"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // pipeline.go — the one call that turns entries into the graph.
@@ -53,8 +53,8 @@ type Options struct {
 // Result is one pipeline run's output: the graph, plus the intermediate
 // products a caller may want to report on.
 type Result struct {
-	Nodes     []framework.Node
-	Edges     []framework.Edge
+	Nodes     []collectorclient.Node
+	Edges     []collectorclient.Edge
 	Templates []*Template
 	Streams   []*Stream
 	Chunks    []*Chunk
@@ -105,7 +105,7 @@ func Build(entries []Entry, opts Options) (Result, error) {
 
 // labelNodeIDs is the set of label node ids a node slice carries. It is what
 // MaterializeProxies checks a supplied resolution against.
-func labelNodeIDs(nodes []framework.Node) map[string]struct{} {
+func labelNodeIDs(nodes []collectorclient.Node) map[string]struct{} {
 	out := make(map[string]struct{})
 	for _, n := range nodes {
 		if n.Type == NodeLogLabel {

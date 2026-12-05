@@ -18,7 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	k8stesting "k8s.io/client-go/testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // walk_test.go — R5-d and the WALK-SIDE half of R5-h: the per-kind converters,
@@ -31,9 +31,9 @@ import (
 // worked emits nothing on the emitting one. One arm alone cannot tell those
 // apart.
 
-func runWalk(t *testing.T, c clientBundle) ([]framework.Node, []framework.Edge, string) {
+func runWalk(t *testing.T, c clientBundle) ([]collectorclient.Node, []collectorclient.Edge, string) {
 	t.Helper()
-	res, err := walkCluster(context.Background(), c, framework.ForeignContext{})
+	res, err := walkCluster(context.Background(), c, collectorclient.ForeignContext{})
 	require.NoError(t, err)
 	complete := ""
 	if !res.Complete.IsComplete() {
@@ -42,7 +42,7 @@ func runWalk(t *testing.T, c clientBundle) ([]framework.Node, []framework.Edge, 
 	return res.Nodes, res.Edges, complete
 }
 
-func nodeByID(t *testing.T, nodes []framework.Node, id string) framework.Node {
+func nodeByID(t *testing.T, nodes []collectorclient.Node, id string) collectorclient.Node {
 	t.Helper()
 	for _, n := range nodes {
 		if n.ID == id {
@@ -50,10 +50,10 @@ func nodeByID(t *testing.T, nodes []framework.Node, id string) framework.Node {
 		}
 	}
 	t.Fatalf("no node with id %q; got %d nodes", id, len(nodes))
-	return framework.Node{}
+	return collectorclient.Node{}
 }
 
-func hasEdge(edges []framework.Edge, from, to, typ string) bool {
+func hasEdge(edges []collectorclient.Edge, from, to, typ string) bool {
 	for _, e := range edges {
 		if e.FromID == from && e.ToID == to && e.Type == typ {
 			return true
@@ -62,7 +62,7 @@ func hasEdge(edges []framework.Edge, from, to, typ string) bool {
 	return false
 }
 
-func countEdges(edges []framework.Edge, typ string) int {
+func countEdges(edges []collectorclient.Edge, typ string) int {
 	n := 0
 	for _, e := range edges {
 		if e.Type == typ {
@@ -367,7 +367,7 @@ func TestWalk_ContinuationTokenOnATypedListingIsATruncation(t *testing.T) {
 		return true, list, nil
 	})
 
-	res, err := walkCluster(t.Context(), bundle, framework.ForeignContext{})
+	res, err := walkCluster(t.Context(), bundle, collectorclient.ForeignContext{})
 	require.NoError(t, err)
 	assert.False(t, res.Complete.IsComplete(),
 		"a listing the API server truncated leaves the rest unread")
@@ -376,7 +376,7 @@ func TestWalk_ContinuationTokenOnATypedListingIsATruncation(t *testing.T) {
 
 	// SAME-RUN CONTROL: the identical walk with no token is complete.
 	clean := newFakeBundle(t, nil, nil, emptyDynamic())
-	cleanRes, err := walkCluster(t.Context(), clean, framework.ForeignContext{})
+	cleanRes, err := walkCluster(t.Context(), clean, collectorclient.ForeignContext{})
 	require.NoError(t, err)
 	assert.True(t, cleanRes.Complete.IsComplete())
 }

@@ -3,10 +3,18 @@
 package main
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -101,6 +109,31 @@ func TestResolve_NothingToResolveFailsLoud(t *testing.T) {
 	assert.True(t, asked["KUBECONFIG"], "the resolver asks for KUBECONFIG through its own lookup")
 }
 
+// TestResolve_AVariableSetToTheEmptyStringIsUnset drives the two names a
+// person blanks rather than unsets: the in-cluster pair set to the empty string
+// beside a kubeconfig resolves that kubeconfig's current context, and HOME set
+// to the empty string fails with the same error as an environment that names
+// nothing.
+func TestResolve_AVariableSetToTheEmptyStringIsUnset(t *testing.T) {
+	dir := t.TempDir()
+	kubeconfig := writeKubeconfig(t, dir, "alpha")
+
+	got, err := resolveCredential("", credentialSources{lookupEnv: fakeEnv(map[string]string{
+		"KUBERNETES_SERVICE_HOST": "",
+		"KUBERNETES_SERVICE_PORT": "",
+		"KUBECONFIG":              kubeconfig,
+	})})
+	require.NoError(t, err, "an in-cluster pair set to the empty string selects the kubeconfig arm")
+	assert.Equal(t, "alpha", got.ContextName)
+
+	_, unsetErr := resolveCredential("", credentialSources{lookupEnv: fakeEnv(map[string]string{})})
+	require.Error(t, unsetErr)
+	_, emptyErr := resolveCredential("", credentialSources{lookupEnv: fakeEnv(map[string]string{"HOME": ""})})
+	require.Error(t, emptyErr, "HOME set to the empty string names no kubeconfig")
+	assert.Equal(t, unsetErr.Error(), emptyErr.Error(), "HOME set to the empty string fails as HOME unset does")
+	assert.Contains(t, emptyErr.Error(), "HOME is not set")
+}
+
 // TestResolve_NamedContextThatDoesNotExistFailsLoud is R4-a. It must name the
 // context, and — the control — the same kubeconfig with a context that DOES
 // exist must resolve in the same run.
@@ -130,7 +163,7 @@ func TestResolve_InCluster_Positive(t *testing.T) {
 	tokenFile := filepath.Join(dir, "token")
 	caFile := filepath.Join(dir, "ca.crt")
 	require.NoError(t, os.WriteFile(tokenFile, []byte("a-service-account-token"), 0o600))
-	require.NoError(t, os.WriteFile(caFile, []byte(testCAPEM), 0o600))
+	require.NoError(t, os.WriteFile(caFile, testCAPEM(t), 0o600))
 
 	got, err := resolveCredential("", credentialSources{
 		lookupEnv: fakeEnv(map[string]string{
@@ -171,19 +204,24 @@ func TestResolve_MalformedKubeconfigFailsLoud(t *testing.T) {
 	assert.Contains(t, err.Error(), path, "the refusal names the file it could not read")
 }
 
-// testCAPEM is a syntactically valid, expired, self-signed certificate used
-// only to satisfy the in-cluster CA loader. It authenticates nothing: no test
-// here dials anything.
-const testCAPEM = `-----BEGIN CERTIFICATE-----
-MIIBcTCCARegAwIBAgIUJ7v0nEjmPPqLpNlmVEr7uqhx4SgwCgYIKoZIzj0EAwIw
-FTETMBEGA1UEAwwKdGVzdC1jYS1jbjAeFw0yMDAxMDEwMDAwMDBaFw0yMDAxMDIw
-MDAwMDBaMBUxEzARBgNVBAMMCnRlc3QtY2EtY24wWTATBgcqhkjOPQIBBggqhkjO
-PQMBBwNCAAQ4gYYW9y+kZgAKwzUu1nMFTlrJ1oPtCkTLTRbBBIP5aLjQCJUvKdPT
-0lRuoZ8U2LLKzWCPHR6zAWFCzZBHIDPDo1MwUTAdBgNVHQ4EFgQUqLcJ7RMDpHZL
-0f0FpAWnMk6qcO0wHwYDVR0jBBgwFoAUqLcJ7RMDpHZL0f0FpAWnMk6qcO0wDwYD
-VR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNIADBFAiEA5r2rXKfKZJ1234567890
------END CERTIFICATE-----
-`
+// testCAPEM returns a self-signed certificate, PEM-encoded, that satisfies the
+// in-cluster CA loader. It authenticates nothing: no test here dials anything.
+func testCAPEM(t *testing.T) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "test-ca"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	require.NoError(t, err)
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
 
 // TestResolve_PartialInClusterEnvironmentFailsLoud is ENV-c2.
 //
@@ -195,10 +233,9 @@ VR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNIADBFAiEA5r2rXKfKZJ1234567890
 // credential, under the id the operator asked for, producing a graph that looks
 // entirely healthy.
 //
-// IT IS REACHABLE BECAUSE THE ENV BLOCK IS AN OPERATOR'S CONFIG CHOICE. The
-// entry's env block is the child's whole environment, so which of the two names
-// arrives is decided by whoever wrote the entry rather than by the kubelet, and
-// declaring one and omitting the other is an ordinary typo.
+// IT IS REACHABLE OUTSIDE A POD. Which of the two names is set is decided by
+// the person running the program rather than by the kubelet, and setting one
+// and omitting the other is an ordinary typo.
 //
 // EACH ARM ASSERTS TWO THINGS: that it errors, and that the error does NOT name
 // the reachable kubeconfig context — because an error mentioning it would mean

@@ -12,7 +12,7 @@ import (
 // THE DETECTOR ITSELF IS NOT HERE ANY MORE, and that is the point. Every logs
 // collector needs the same cross-service correlation, and no collector may
 // import a sibling, so the detector lives in cmd/collectors/common/correlation
-// and this module requires it the way it requires the framework. What stays here
+// and this module requires it the way it requires the collector client module. What stays here
 // is the only part that is genuinely this collector's: which of ITS objects
 // answer the detector's questions, and how ITS cloud context answers the two
 // questions no collector process can answer for itself.

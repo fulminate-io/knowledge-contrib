@@ -11,16 +11,18 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+
+	"github.com/fulminate-io/knowledge-contrib/k8s-logs/internal/sdktls"
 )
 
 // kubeconfig.go — where this collector's credentials come from, and nowhere
 // else.
 //
 // TWO SOURCES, IN ORDER: the kubeconfig resolved by client-go's own default
-// loading rules, then the in-cluster service account. The client that spawns
-// this collector passes NO credential of any kind; everything below is resolved
-// from the environment variables the collector's config entry lists and the
-// files they point at.
+// loading rules, then the in-cluster service account. The params carry NO
+// credential of any kind; everything below is resolved from the environment the
+// collector runs in (KUBECONFIG, HOME, and in a pod the two service variables
+// below) and the files they point at.
 //
 // THE IN-CLUSTER LOADER IS A FIELD RATHER THAN A DIRECT CALL, and that is the
 // one structural difference from the in-tree helper this mirrors. client-go's
@@ -31,6 +33,13 @@ import (
 // /var/run/secrets/kubernetes.io/serviceaccount/token. Since this module owns
 // its resolver anyway, the loader is its own dependency and the arm becomes a
 // known positive a test can supply.
+
+// The two variables a pod's own environment carries, which select the
+// in-cluster credential path.
+const (
+	EnvKubernetesServiceHost = "KUBERNETES_SERVICE_HOST"
+	EnvKubernetesServicePort = "KUBERNETES_SERVICE_PORT"
+)
 
 // InClusterLoader returns the in-cluster configuration, or the reason it could
 // not. It defaults to rest.InClusterConfig.
@@ -69,7 +78,7 @@ func (r Resolver) Config(contextName string) (*rest.Config, error) {
 
 	cfg, kubeErr := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, overrides).ClientConfig()
 	if kubeErr == nil {
-		return cfg, nil
+		return sdktls.UserHostKube(cfg), nil
 	}
 
 	cfg, inClusterErr := r.inCluster()
@@ -88,7 +97,7 @@ func (r Resolver) Config(contextName string) (*rest.Config, error) {
 	}
 	return nil, fmt.Errorf(
 		"k8s-logs: no credentials: the kubeconfig did not resolve and this process is not in-cluster; "+
-			"list KUBECONFIG or HOME in this collector's config entry, or run it inside a cluster: %w",
+			"set KUBECONFIG or HOME in the environment this collector runs in, or run it inside a cluster: %w",
 		errors.Join(kubeErr, inClusterErr))
 }
 
@@ -114,7 +123,7 @@ func inClusterFailure(err error) error {
 		"k8s-logs: the in-cluster credentials did not resolve; "+
 			"a pod reaches the apiserver through its mounted service account, so check the mount and "+
 			"that "+EnvKubernetesServiceHost+" and "+EnvKubernetesServicePort+
-			" are listed in this collector's config entry: %w",
+			" are set in the environment this collector runs in: %w",
 		err)
 }
 
@@ -123,7 +132,7 @@ func (r Resolver) inCluster() (*rest.Config, error) {
 	if r.InCluster != nil {
 		return r.InCluster()
 	}
-	return rest.InClusterConfig()
+	return sdktls.Kube(rest.InClusterConfig())
 }
 
 // assertContextExists refuses a named context the kubeconfig does not hold.

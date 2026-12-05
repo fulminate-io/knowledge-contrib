@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/slack/internal/slackapi"
 )
@@ -24,21 +24,21 @@ func UserID(user string) string { return "slack:user:" + user }
 // message read twice (history and search, or a thread parent read again by
 // conversations.replies) is emitted once.
 type graph struct {
-	nodes   map[string]framework.Node
-	edges   map[string]framework.Edge
+	nodes   map[string]collectorclient.Node
+	edges   map[string]collectorclient.Edge
 	posters map[string]bool
 }
 
 func newGraph() *graph {
 	return &graph{
-		nodes:   map[string]framework.Node{},
-		edges:   map[string]framework.Edge{},
+		nodes:   map[string]collectorclient.Node{},
+		edges:   map[string]collectorclient.Edge{},
 		posters: map[string]bool{},
 	}
 }
 
 func (g *graph) addEdge(from, to, kind string) {
-	g.edges[from+"\x00"+kind+"\x00"+to] = framework.Edge{FromID: from, ToID: to, Type: kind}
+	g.edges[from+"\x00"+kind+"\x00"+to] = collectorclient.Edge{FromID: from, ToID: to, Type: kind}
 }
 
 // addChannel emits the channel node read by conversations.info, replacing a
@@ -56,7 +56,7 @@ func (g *graph) addChannel(c slackapi.Channel) {
 	if c.Created > 0 {
 		meta["created"] = strconv.FormatInt(c.Created, 10)
 	}
-	g.nodes[ChannelID(c.ID)] = framework.Node{
+	g.nodes[ChannelID(c.ID)] = collectorclient.Node{
 		ID: ChannelID(c.ID), Type: NodeChannel, SymbolName: c.Name, Metadata: meta,
 	}
 }
@@ -69,7 +69,7 @@ func (g *graph) addChannelStub(c slackapi.MatchChannel) {
 	}
 	meta := map[string]string{"channel_id": c.ID}
 	setIf(meta, "name", c.Name)
-	g.nodes[ChannelID(c.ID)] = framework.Node{ID: ChannelID(c.ID), Type: NodeChannel, SymbolName: c.Name, Metadata: meta}
+	g.nodes[ChannelID(c.ID)] = collectorclient.Node{ID: ChannelID(c.ID), Type: NodeChannel, SymbolName: c.Name, Metadata: meta}
 }
 
 // addMessage emits a message of channel with its BELONGS_TO edge, a POSTED_BY
@@ -90,7 +90,7 @@ func (g *graph) addMessage(channel string, m slackapi.Message) {
 	if m.ReplyCount > 0 {
 		meta["reply_count"] = strconv.Itoa(m.ReplyCount)
 	}
-	g.nodes[id] = framework.Node{ID: id, Type: NodeMessage, Content: m.Text, Metadata: meta}
+	g.nodes[id] = collectorclient.Node{ID: id, Type: NodeMessage, Content: m.Text, Metadata: meta}
 	g.addEdge(id, ChannelID(channel), EdgeBelongsTo)
 	if m.User != "" {
 		g.addEdge(id, UserID(m.User), EdgePostedBy)
@@ -114,7 +114,7 @@ func (g *graph) addUser(u slackapi.User) {
 	setIf(meta, "display_name", u.Profile.DisplayName)
 	setIf(meta, "title", u.Profile.Title)
 	setIf(meta, "tz", u.TZ)
-	g.nodes[UserID(u.ID)] = framework.Node{
+	g.nodes[UserID(u.ID)] = collectorclient.Node{
 		ID: UserID(u.ID), Type: NodeUser, SymbolName: firstNonEmpty(u.Profile.DisplayName, u.RealName, u.Name), Metadata: meta,
 	}
 }
@@ -122,17 +122,17 @@ func (g *graph) addUser(u slackapi.User) {
 // addUserStub emits a user node carrying only the id, for a poster whose
 // users.info read did not answer.
 func (g *graph) addUserStub(user string) {
-	g.nodes[UserID(user)] = framework.Node{ID: UserID(user), Type: NodeUser, Metadata: map[string]string{"user_id": user}}
+	g.nodes[UserID(user)] = collectorclient.Node{ID: UserID(user), Type: NodeUser, Metadata: map[string]string{"user_id": user}}
 }
 
 // result returns the nodes sorted by id and the edges sorted by from, type, to.
-func (g *graph) result() ([]framework.Node, []framework.Edge) {
+func (g *graph) result() ([]collectorclient.Node, []collectorclient.Edge) {
 	nodeIDs := make([]string, 0, len(g.nodes))
 	for id := range g.nodes {
 		nodeIDs = append(nodeIDs, id)
 	}
 	slices.Sort(nodeIDs)
-	nodes := make([]framework.Node, 0, len(nodeIDs))
+	nodes := make([]collectorclient.Node, 0, len(nodeIDs))
 	for _, id := range nodeIDs {
 		nodes = append(nodes, g.nodes[id])
 	}
@@ -141,7 +141,7 @@ func (g *graph) result() ([]framework.Node, []framework.Edge) {
 		edgeKeys = append(edgeKeys, k)
 	}
 	slices.Sort(edgeKeys)
-	edges := make([]framework.Edge, 0, len(edgeKeys))
+	edges := make([]collectorclient.Edge, 0, len(edgeKeys))
 	for _, k := range edgeKeys {
 		edges = append(edges, g.edges[k])
 	}

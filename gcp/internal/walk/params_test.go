@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/gcp/internal/walk"
 )
@@ -66,7 +66,7 @@ func TestWalkValidatesTheProjectID(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := walk.Collector{Enumerations: fixedEnumerations()}.
 				Walk(t.Context(), "gcp-instance", walk.Params{Project: tc.project},
-					framework.ForeignContext{})
+					collectorclient.ForeignContext{})
 			if tc.wantIn == nil {
 				if err != nil {
 					t.Fatalf("the well-formed project id %q was refused: %v", tc.project, err)

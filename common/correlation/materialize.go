@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // materialize.go — THE EMITTED EDGE, and why the rendering lives here rather
@@ -40,16 +40,16 @@ const (
 // MaterializeCorrelations emits one edge per STRUCTURALLY CONFIRMED
 // correlation, with the confidence, method and evidence shape the built-in
 // pipeline emits (materialize.go:138-145 at the parity tree).
-func MaterializeCorrelations(correlations []Result) []framework.Edge {
+func MaterializeCorrelations(correlations []Result) []collectorclient.Edge {
 	if len(correlations) == 0 {
 		return nil
 	}
-	edges := make([]framework.Edge, 0, len(correlations))
+	edges := make([]collectorclient.Edge, 0, len(correlations))
 	for _, c := range correlations {
 		if !c.StructurallyConfirmed {
 			continue
 		}
-		edges = append(edges, framework.Edge{
+		edges = append(edges, collectorclient.Edge{
 			FromID:     c.TemplateA,
 			ToID:       c.TemplateB,
 			Type:       EdgeCorrelatesWith,

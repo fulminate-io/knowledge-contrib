@@ -5,7 +5,7 @@ package main
 import (
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // proxy_test.go — the cloud-linked half of the vocabulary: the proxy node and
@@ -41,7 +41,7 @@ func TestTheProxyNodeIsDedupedAndTheEdgeIsNot(t *testing.T) {
 func TestTheWalkEmitsNothingCloudSidedWithoutAContext(t *testing.T) {
 	f := loadFixture(t)
 	result, err := collectorWithFake(newFakeClient(t, f)).Walk(
-		t.Context(), "id", f.params(), framework.ForeignContext{})
+		t.Context(), "id", f.params(), collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("walk: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestTheWalkEmitsNothingCloudSidedWithoutAContext(t *testing.T) {
 		}
 	}
 	// THE KNOWN POSITIVE: the same walk with a DECLARED BLOCK does emit them,
-	// through the argument the framework hands the walk, so the zeros above are
+	// through the argument the program hands the walk, so the zeros above are
 	// the block's absence rather than a walk that never emits.
 	withContext, err := collectorWithFake(newFakeClient(t, f)).Walk(
 		t.Context(), "id", f.params(), foreignBlock("acct-1", "res-1", "api-server", "ecs:service"))
@@ -139,7 +139,7 @@ func TestResolutionMatchesByNameAndTypeRank(t *testing.T) {
 }
 
 // countType counts proxy nodes, the one type this suite's rows assert on.
-func countType(nodes []framework.Node) int {
+func countType(nodes []collectorclient.Node) int {
 	n := 0
 	for _, node := range nodes {
 		if node.Type == nodeProxy {
@@ -150,11 +150,11 @@ func countType(nodes []framework.Node) int {
 }
 
 // foreignBlock builds a declared cloud block carrying one resource, in the
-// framework's own shape.
-func foreignBlock(account, id, symbolName, resourceType string) framework.ForeignContext {
-	return framework.ForeignContext{fixtureFamily: []framework.ForeignGraph{{
+// collector client module's own shape.
+func foreignBlock(account, id, symbolName, resourceType string) collectorclient.ForeignContext {
+	return collectorclient.ForeignContext{fixtureFamily: []collectorclient.ForeignGraph{{
 		GraphName: account,
-		Nodes: []framework.ForeignNode{{
+		Nodes: []collectorclient.ForeignNode{{
 			ID:         id,
 			SymbolName: symbolName,
 			Metadata:   map[string]string{"resource_type": resourceType},
@@ -173,9 +173,9 @@ func TestTheResourceTypeIsReadFromMetadataNotTheNodeType(t *testing.T) {
 		t.Fatalf("resources = %+v, want the resource_type metadata key", withMetadata.Resources)
 	}
 
-	typeOnly := framework.ForeignContext{fixtureFamily: []framework.ForeignGraph{{
+	typeOnly := collectorclient.ForeignContext{fixtureFamily: []collectorclient.ForeignGraph{{
 		GraphName: "acct-1",
-		Nodes:     []framework.ForeignNode{{ID: "res-1", SymbolName: "api-server", Type: "ecs:service"}},
+		Nodes:     []collectorclient.ForeignNode{{ID: "res-1", SymbolName: "api-server", Type: "ecs:service"}},
 	}}}
 	got := cloudContextFrom(typeOnly)
 	if len(got.Resources) != 1 || got.Resources[0].ResourceType != "" {
@@ -193,9 +193,9 @@ func TestTheResourceTypeIsReadFromMetadataNotTheNodeType(t *testing.T) {
 // no code-graph proxy, and silently resolving against a code graph would emit a
 // proxy whose id names a cloud account that does not exist.
 func TestADeclaredCodeGraphResolvesNothing(t *testing.T) {
-	block := framework.ForeignContext{framework.FamilyCode: []framework.ForeignGraph{{
+	block := collectorclient.ForeignContext{collectorclient.FamilyCode: []collectorclient.ForeignGraph{{
 		GraphName: "knowledge",
-		Nodes: []framework.ForeignNode{{
+		Nodes: []collectorclient.ForeignNode{{
 			ID: "f.go:Handler", SymbolName: "api-server",
 			Metadata: map[string]string{"resource_type": "ecs:service"},
 		}},

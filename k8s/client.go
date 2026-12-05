@@ -12,16 +12,18 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+
+	"github.com/fulminate-io/knowledge-contrib/k8s/internal/sdktls"
 )
 
 // client.go — HOW A CREDENTIAL IS RESOLVED, and why every arm of it fails
 // loudly rather than degrading.
 //
-// THE COLLECTOR IS HANDED NO CREDENTIAL. The client passes an id and this
+// THE COLLECTOR IS HANDED NO CREDENTIAL. A run carries a graph name and this
 // collector's params, and nothing else; the credential comes from the standard
-// Kubernetes resolution, reading the environment the operator's config entry
-// declared. That is the whole story, and it is why this file reads variables
-// rather than accepting them as parameters.
+// Kubernetes resolution, reading the environment the program runs in. That is
+// the whole story, and it is why this file reads variables rather than
+// accepting them as parameters.
 //
 // THE ORDER IS IN-CLUSTER FIRST, THEN KUBECONFIG. A process running inside a
 // cluster has an unambiguous identity mounted for it; a kubeconfig found beside
@@ -133,11 +135,10 @@ func resolveCredential(contextName string, src credentialSources) (credential, e
 	// resulting graph looks entirely healthy under the id the operator asked
 	// for.
 	//
-	// It is reachable because the config entry's env block IS the child's whole
-	// environment, so WHICH of the two names arrives is decided by an
-	// operator's entry rather than by the kubelet. An entry that declares one
-	// and omits the other is an ordinary typo, and this repository's invariant
-	// is that bad input errors: never silent coercion, default or degrade.
+	// Outside a pod, WHICH of the two names is set is decided by the person
+	// running the program rather than by the kubelet, so setting one and not
+	// the other is an ordinary typo. Bad input errors: never silent coercion,
+	// default or degrade.
 	if host != "" || port != "" {
 		return resolveInCluster(contextName, host, port, src)
 	}
@@ -153,8 +154,8 @@ func resolveCredential(contextName string, src credentialSources) (credential, e
 func resolveInCluster(contextName, host, port string, src credentialSources) (credential, error) {
 	// THE PARTIAL-ENVIRONMENT REFUSAL. Reaching here means at least one of the
 	// two names is set; both are required to address an API server, and the
-	// refusal names the one that is missing so an operator can fix their entry
-	// rather than debug a graph built against the wrong cluster.
+	// refusal names the one that is missing so the person can fix their
+	// environment rather than debug a graph built against the wrong cluster.
 	//
 	// IT DELIBERATELY NAMES NEITHER THE KUBECONFIG NOR ANY CONTEXT. Mentioning
 	// a reachable kubeconfig here would suggest the fallback this arm exists to
@@ -164,12 +165,12 @@ func resolveInCluster(contextName, host, port string, src credentialSources) (cr
 		return credential{}, fmt.Errorf(
 			"the in-cluster environment is only half declared: KUBERNETES_SERVICE_PORT is set to %q "+
 				"and KUBERNETES_SERVICE_HOST is missing or empty. Both are required to address the "+
-				"API server. Declare both in this collector's env block, or neither", port)
+				"API server. Set both in the environment this collector runs in, or neither", port)
 	case host != "" && port == "":
 		return credential{}, fmt.Errorf(
 			"the in-cluster environment is only half declared: KUBERNETES_SERVICE_HOST is set to %q "+
 				"and KUBERNETES_SERVICE_PORT is missing or empty. Both are required to address the "+
-				"API server. Declare both in this collector's env block, or neither", host)
+				"API server. Set both in the environment this collector runs in, or neither", host)
 	}
 
 	if contextName != "" {
@@ -193,15 +194,16 @@ func resolveInCluster(contextName, host, port string, src credentialSources) (cr
 				"at %s could not be read: %w", host, caFile, err)
 	}
 
-	return credential{
-		ContextName: inClusterContextName,
-		Config: &rest.Config{
-			Host:            "https://" + hostPort(host, port),
-			BearerToken:     strings.TrimSpace(string(token)),
-			BearerTokenFile: tokenFile,
-			TLSClientConfig: rest.TLSClientConfig{CAFile: caFile},
-		},
-	}, nil
+	cfg, err := sdktls.Kube(&rest.Config{
+		Host:            "https://" + hostPort(host, port),
+		BearerToken:     strings.TrimSpace(string(token)),
+		BearerTokenFile: tokenFile,
+		TLSClientConfig: rest.TLSClientConfig{CAFile: caFile},
+	}, nil)
+	if err != nil {
+		return credential{}, err
+	}
+	return credential{ContextName: inClusterContextName, Config: cfg}, nil
 }
 
 // hostPort joins a host and a port, bracketing a literal IPv6 host.
@@ -227,8 +229,8 @@ func resolveKubeconfig(contextName string, src credentialSources) (credential, e
 		return credential{}, fmt.Errorf(
 			"no Kubernetes credential could be resolved: KUBECONFIG is not set, HOME is not set " +
 				"(so there is no ~/.kube/config to find), and KUBERNETES_SERVICE_HOST is not set " +
-				"(so this process is not running inside a cluster). Declare the variables this " +
-				"collector needs in its config entry's env block")
+				"(so this process is not running inside a cluster). Set KUBECONFIG or HOME in the " +
+				"environment this collector runs in")
 	}
 
 	loaded, err := clientcmd.LoadFromFile(path)
@@ -246,7 +248,7 @@ func resolveKubeconfig(contextName string, src credentialSources) (credential, e
 		return credential{}, fmt.Errorf(
 			"building a client from the kubeconfig at %s (context %q): %w", path, resolvedContext(loaded, contextName), err)
 	}
-	return credential{Config: restCfg, ContextName: resolvedContext(loaded, contextName)}, nil
+	return credential{Config: sdktls.UserHostKube(restCfg), ContextName: resolvedContext(loaded, contextName)}, nil
 }
 
 // kubeconfigPath returns the kubeconfig this resolution will read, and which

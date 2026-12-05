@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 	"github.com/fulminate-io/knowledge-contrib/gcp/internal/gcpgraph"
 )
 
@@ -243,7 +243,7 @@ func TestBuildDedupesNodesByIDWhateverTheArrivalOrder(t *testing.T) {
 		{name: "two_placeholders", first: placeholder("a"), second: placeholder("b")},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			var survivors []framework.Node
+			var survivors []collectorclient.Node
 			for _, resources := range [][]gcpgraph.Resource{{row.first, row.second}, {row.second, row.first}} {
 				nodes, _, err := gcpgraph.Build(gcpgraph.Result{Resources: resources})
 				if err != nil {

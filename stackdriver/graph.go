@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 	"github.com/fulminate-io/knowledge-contrib/common/correlation"
-	"github.com/fulminate-io/knowledge-contrib/framework"
 )
 
 // graph.go — the EMITTED VOCABULARY: four node types, three edge types, and the
@@ -51,18 +51,9 @@ const (
 // a metadata-range read needs.
 const timestampMetaLayout = "2006-01-02T15:04:05.000000000Z07:00"
 
-// chunkContentEncoding names the encoding a chunk's Content carries, and it is
-// written into every chunk's metadata so a reader never has to guess.
-//
-// WHY THE PAYLOAD IS BASE64 AND NOT THE RAW COMPRESSED BYTES. The contract
-// envelope is JSON and Content is a JSON string, and Go's encoder replaces every
-// byte sequence that is not valid UTF-8 with the Unicode replacement character
-// rather than refusing it. A zstd frame is arbitrary bytes, so writing it into
-// Content directly does not fail — it SUCCEEDS and silently corrupts the
-// payload, and the corruption is only discovered by someone trying to read the
-// entries back. Base64 is the only lossless carrier the envelope's field set
-// offers. The encoding is recorded here rather than assumed because a reader
-// that decompresses without decoding first gets a zstd error, not a hint.
+// chunkContentEncoding is the encoding a chunk node's Content carries: the
+// standard base64 of the chunk's zstd frame. Every chunk node names it under the
+// content_encoding metadata key.
 const chunkContentEncoding = "base64+zstd"
 
 // assembleGraph turns the produced objects into the contract's nodes and edges.
@@ -78,8 +69,8 @@ func assembleGraph(
 	chunks []*logChunk,
 	resolutions []resolvedProxyEntry,
 	correlations []correlation.Result,
-) ([]framework.Node, []framework.Edge, error) {
-	nodes := make([]framework.Node, 0, len(templates)+len(streams)+len(chunks))
+) ([]collectorclient.Node, []collectorclient.Edge, error) {
+	nodes := make([]collectorclient.Node, 0, len(templates)+len(streams)+len(chunks))
 	for _, t := range templates {
 		nodes = append(nodes, templateNode(t))
 	}
@@ -93,7 +84,7 @@ func assembleGraph(
 	labelNodes := buildLabelNodes(streams)
 	nodes = append(nodes, labelNodes...)
 
-	edges := make([]framework.Edge, 0, len(chunks)*2+len(streams)*2)
+	edges := make([]collectorclient.Edge, 0, len(chunks)*2+len(streams)*2)
 	for _, s := range streams {
 		edges = append(edges, buildHasLabelEdges(s)...)
 	}
@@ -122,7 +113,7 @@ func assembleGraph(
 // rather than nameless. The alias metadata key is written ONLY when non-empty,
 // so an absent key means "derived to nothing" rather than "the deriver did not
 // run".
-func templateNode(t *logTemplate) framework.Node {
+func templateNode(t *logTemplate) collectorclient.Node {
 	meta := map[string]string{
 		"pattern":  t.Pattern,
 		"severity": t.Severity,
@@ -145,7 +136,7 @@ func templateNode(t *logTemplate) framework.Node {
 	if symbol == "" {
 		symbol = t.Pattern
 	}
-	return framework.Node{
+	return collectorclient.Node{
 		ID:         t.ID,
 		Type:       nodeTypeLogTemplate,
 		SymbolName: symbol,
@@ -156,7 +147,7 @@ func templateNode(t *logTemplate) framework.Node {
 // streamNode serializes a stream. The FULL label set is written out one key at
 // a time under a `label:` prefix, so a reader can select streams by any label
 // without decoding a packed value.
-func streamNode(stream *logStream) framework.Node {
+func streamNode(stream *logStream) collectorclient.Node {
 	meta := make(map[string]string, len(stream.Labels)+2)
 	for k, v := range stream.Labels {
 		meta["label:"+k] = v
@@ -169,7 +160,7 @@ func streamNode(stream *logStream) framework.Node {
 	if alias != "" {
 		meta["alias"] = alias
 	}
-	return framework.Node{
+	return collectorclient.Node{
 		ID:         stream.ID,
 		Type:       nodeTypeLogStream,
 		SymbolName: alias,
@@ -179,7 +170,7 @@ func streamNode(stream *logStream) framework.Node {
 
 // chunkNode serializes a chunk, carrying its compressed payload as Content in
 // the encoding chunkContentEncoding names.
-func chunkNode(c *logChunk) framework.Node {
+func chunkNode(c *logChunk) collectorclient.Node {
 	meta := map[string]string{
 		"stream_id":        c.StreamID,
 		"template_id":      c.TemplateID,
@@ -192,7 +183,7 @@ func chunkNode(c *logChunk) framework.Node {
 	if !c.EndTime.IsZero() {
 		meta["end_time"] = c.EndTime.UTC().Format(timestampMetaLayout)
 	}
-	return framework.Node{
+	return collectorclient.Node{
 		ID:       c.ID,
 		Type:     nodeTypeLogChunk,
 		Content:  base64.StdEncoding.EncodeToString(c.CompressedData),
@@ -202,10 +193,10 @@ func chunkNode(c *logChunk) framework.Node {
 
 // buildLabelNodes emits one shared node per unique low-cardinality (key, value)
 // pair across every stream, sorted by id.
-func buildLabelNodes(streams []*logStream) []framework.Node {
+func buildLabelNodes(streams []*logStream) []collectorclient.Node {
 	seen := make(map[string]struct{})
 	ids := make([]string, 0)
-	byID := make(map[string]framework.Node)
+	byID := make(map[string]collectorclient.Node)
 	for _, s := range streams {
 		for k, v := range s.LowCardLabels {
 			id := labelNodeID(k, v)
@@ -214,7 +205,7 @@ func buildLabelNodes(streams []*logStream) []framework.Node {
 			}
 			seen[id] = struct{}{}
 			ids = append(ids, id)
-			byID[id] = framework.Node{
+			byID[id] = collectorclient.Node{
 				ID:         id,
 				Type:       nodeTypeLogLabel,
 				SymbolName: k + "=" + v,
@@ -223,7 +214,7 @@ func buildLabelNodes(streams []*logStream) []framework.Node {
 		}
 	}
 	sort.Strings(ids)
-	nodes := make([]framework.Node, 0, len(ids))
+	nodes := make([]collectorclient.Node, 0, len(ids))
 	for _, id := range ids {
 		nodes = append(nodes, byID[id])
 	}
@@ -232,13 +223,13 @@ func buildLabelNodes(streams []*logStream) []framework.Node {
 
 // buildHasLabelEdges links a stream to each of its shared label nodes, sorted by
 // target id so a stream's edges are emitted in a fixed order.
-func buildHasLabelEdges(stream *logStream) []framework.Edge {
+func buildHasLabelEdges(stream *logStream) []collectorclient.Edge {
 	targets := make([]string, 0, len(stream.LowCardLabels))
 	for k, v := range stream.LowCardLabels {
 		targets = append(targets, labelNodeID(k, v))
 	}
 	sort.Strings(targets)
-	edges := make([]framework.Edge, 0, len(targets))
+	edges := make([]collectorclient.Edge, 0, len(targets))
 	for _, target := range targets {
 		edges = append(edges, edgeByID(stream.ID, target, edgeTypeHasLabel))
 	}
@@ -246,6 +237,6 @@ func buildHasLabelEdges(stream *logStream) []framework.Edge {
 }
 
 // edgeByID builds an edge between two node ids.
-func edgeByID(from, to, edgeType string) framework.Edge {
-	return framework.Edge{FromID: from, ToID: to, Type: edgeType}
+func edgeByID(from, to, edgeType string) collectorclient.Edge {
+	return collectorclient.Edge{FromID: from, ToID: to, Type: edgeType}
 }

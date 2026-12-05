@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // proxy_identity.go — the three remaining proxy families: ASSUMES_IDENTITY,
@@ -34,8 +34,8 @@ import (
 // names no subscription at all.
 //
 // A ServiceAccount with none of the three annotations emits nothing.
-func buildAssumesIdentityEdges(nodes []framework.Node, acc *proxyAccumulator) []framework.Edge {
-	var out []framework.Edge
+func buildAssumesIdentityEdges(nodes []collectorclient.Node, acc *proxyAccumulator) []collectorclient.Edge {
+	var out []collectorclient.Edge
 	for i := range nodes {
 		n := &nodes[i]
 		if n.Metadata["resource_type"] != "ServiceAccount" {
@@ -46,7 +46,7 @@ func buildAssumesIdentityEdges(nodes []framework.Node, acc *proxyAccumulator) []
 			if !ok {
 				continue
 			}
-			out = append(out, framework.Edge{
+			out = append(out, collectorclient.Edge{
 				FromID: n.ID,
 				ToID:   proxyID,
 				Type:   edgeAssumesIdentity,
@@ -128,8 +128,8 @@ func gcpProjectFromEmail(email string) string {
 // separate functions rather than one generic pass because the source shapes
 // have nothing in common; a single implementation over one of them leaves the
 // other's parse untested.
-func buildUsesDiskEdges(nodes []framework.Node, acc *proxyAccumulator) []framework.Edge {
-	var out []framework.Edge
+func buildUsesDiskEdges(nodes []collectorclient.Node, acc *proxyAccumulator) []collectorclient.Edge {
+	var out []collectorclient.Edge
 	for i := range nodes {
 		n := &nodes[i]
 		if n.Metadata["resource_type"] != "PersistentVolume" {
@@ -143,7 +143,7 @@ func buildUsesDiskEdges(nodes []framework.Node, acc *proxyAccumulator) []framewo
 		if !ok {
 			continue
 		}
-		out = append(out, framework.Edge{
+		out = append(out, collectorclient.Edge{
 			FromID: n.ID,
 			ToID:   proxyID,
 			Type:   edgeUsesDisk,
@@ -247,8 +247,8 @@ var externalPatterns = []externalPattern{
 // THE DEDUPE: two matches to the same target from one workload collapse to one
 // edge. A workload naming the same database in a URL and in a hostname variable
 // has one dependency, not two.
-func buildConnectsToEdges(nodes []framework.Node, acc *proxyAccumulator) []framework.Edge {
-	var out []framework.Edge
+func buildConnectsToEdges(nodes []collectorclient.Node, acc *proxyAccumulator) []collectorclient.Edge {
+	var out []collectorclient.Edge
 	seen := map[string]bool{}
 	for i := range nodes {
 		n := &nodes[i]
@@ -270,7 +270,7 @@ func buildConnectsToEdges(nodes []framework.Node, acc *proxyAccumulator) []frame
 				continue
 			}
 			seen[key] = true
-			out = append(out, framework.Edge{
+			out = append(out, collectorclient.Edge{
 				FromID: n.ID,
 				ToID:   proxyID,
 				Type:   edgeConnectsTo,
@@ -299,7 +299,7 @@ type externalReference struct {
 // bodies: this collector strips Secret values before they ever reach a node, so
 // there is no secret value in scope here to leak. The prefix names the metadata
 // KEY the match came from, which is a name rather than a value.
-func externalReferences(n *framework.Node) []externalReference {
+func externalReferences(n *collectorclient.Node) []externalReference {
 	var out []externalReference
 	keys := sortedUnique(mapKeys(n.Metadata))
 	for _, key := range keys {

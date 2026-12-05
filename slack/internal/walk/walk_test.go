@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/slack/internal/walk"
 )
@@ -174,7 +174,7 @@ func TestWalkCompleteIsTruthful(t *testing.T) {
 		cancel     bool
 		wantReason string
 		keptID     string
-		check      func(t *testing.T, res framework.Result)
+		check      func(t *testing.T, res collectorclient.Result)
 	}{
 		{name: "is_limited", routes: withRoute(historyKey("C0123RANDOM", ""), ok(limitedHistory)),
 			wantReason: "free-plan", keptID: "slack:message:C0123RANDOM:1512200000.000100"},
@@ -191,7 +191,7 @@ func TestWalkCompleteIsTruthful(t *testing.T) {
 			wantReason: `search "deploy": search.messages answered ratelimited`},
 		{name: "user_not_found", routes: withRoute(userKey("U0123BOB"), ok(`{"ok": false, "error": "user_not_found"}`)),
 			wantReason: "user U0123BOB: users.info answered user_not_found",
-			check: func(t *testing.T, res framework.Result) {
+			check: func(t *testing.T, res collectorclient.Result) {
 				stub, ok := nodesOfType(res, walk.NodeUser)["slack:user:U0123BOB"]
 				if !ok || stub.Metadata["user_id"] != "U0123BOB" {
 					t.Errorf("the unread poster has no user node to end its POSTED_BY edges: %+v", stub)
@@ -199,7 +199,7 @@ func TestWalkCompleteIsTruthful(t *testing.T) {
 			}},
 		{name: "conversations.info 5xx", routes: withRoute(infoKey("C0123GENERAL"), answer{status: http.StatusBadGateway, body: "bad gateway"}),
 			wantReason: "channel C0123GENERAL: slack conversations.info answered HTTP 502",
-			check: func(t *testing.T, res framework.Result) {
+			check: func(t *testing.T, res collectorclient.Result) {
 				if _, ok := nodesOfType(res, walk.NodeChannel)["slack:channel:C0123GENERAL"]; !ok {
 					t.Errorf("the channel whose info read failed has no node to end its BELONGS_TO edges")
 				}

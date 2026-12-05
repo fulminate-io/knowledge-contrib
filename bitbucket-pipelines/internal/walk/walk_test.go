@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/bitbucket-pipelines/internal/walk"
 )
@@ -22,7 +22,7 @@ import (
 func TestACleanWalkIsCompleteAndCarriesTheWholeGraph(t *testing.T) {
 	withCredentials(t)
 	result, err := newFixture(t).collector().Walk(
-		context.Background(), "acme", walk.Params{}, framework.ForeignContext{})
+		context.Background(), "acme", walk.Params{}, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("the clean walk: %v", err)
 	}
@@ -91,7 +91,7 @@ func TestACleanWalkIsCompleteAndCarriesTheWholeGraph(t *testing.T) {
 func TestTheResultCarriesNoGraphIdentityOfItsOwn(t *testing.T) {
 	withCredentials(t)
 	result, err := newFixture(t).collector().Walk(
-		context.Background(), "acme", walk.Params{}, framework.ForeignContext{})
+		context.Background(), "acme", walk.Params{}, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("the walk: %v", err)
 	}
@@ -99,8 +99,7 @@ func TestTheResultCarriesNoGraphIdentityOfItsOwn(t *testing.T) {
 		t.Fatal("the walk produced no nodes; every scan below would pass over nothing")
 	}
 
-	// The contract result carries three fields and this asserts it as the ENCODED
-	// shape, which is what the framework puts on the wire.
+	// This asserts the result as its ENCODED shape.
 	encoded, err := json.Marshal(struct {
 		Nodes any `json:"nodes"`
 		Edges any `json:"edges"`
@@ -138,18 +137,18 @@ func TestANonEmptyForeignContextChangesNoByteOfTheOutput(t *testing.T) {
 	fixture := newFixture(t)
 
 	empty, err := fixture.collector().Walk(
-		context.Background(), "acme", walk.Params{}, framework.ForeignContext{})
+		context.Background(), "acme", walk.Params{}, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("the walk with an empty block: %v", err)
 	}
 	populated, err := fixture.collector().Walk(context.Background(), "acme", walk.Params{},
-		framework.ForeignContext{
+		collectorclient.ForeignContext{
 			"code": {{
 				GraphName: "knowledge",
-				Nodes: []framework.ForeignNode{{
+				Nodes: []collectorclient.ForeignNode{{
 					ID: "cmd/main.go:main", Type: "function", SymbolName: "main",
 				}},
-				Edges: []framework.ForeignEdge{{FromID: "a", ToID: "b"}},
+				Edges: []collectorclient.ForeignEdge{{FromID: "a", ToID: "b"}},
 			}},
 		})
 	if err != nil {
@@ -175,7 +174,7 @@ func TestANonEmptyForeignContextChangesNoByteOfTheOutput(t *testing.T) {
 // the 404 produces an error of the partial class carrying the path; that is the
 // value at the seam, not the verdict an operator reads. What decides whether the
 // receiving server may treat what this collect did not carry as deleted is
-// [framework.Result].Complete, and the only thing that had driven a partial-class
+// [collectorclient.Result].Complete, and the only thing that had driven a partial-class
 // value across that seam was a refusal. A status that reaches the verdict only
 // through a mapping nothing exercises end to end is a requirement observed one
 // layer below where it is written.
@@ -200,7 +199,7 @@ func TestAnEnumerationErrorMakesTheWalkIncompleteAndNamesIt(t *testing.T) {
 		fixture.status[path] = arm.status
 
 		result, err := fixture.collector().Walk(
-			context.Background(), "acme", walk.Params{}, framework.ForeignContext{})
+			context.Background(), "acme", walk.Params{}, collectorclient.ForeignContext{})
 		if err != nil {
 			t.Errorf("a %d on one listing failed the whole walk: %v", arm.status, err)
 			continue
@@ -242,7 +241,7 @@ func TestAFailureListingTheRepositoriesFailsTheWholeWalk(t *testing.T) {
 	fixture.status["repositories/acme"] = http.StatusInternalServerError
 
 	_, err := fixture.collector().Walk(
-		context.Background(), "acme", walk.Params{}, framework.ForeignContext{})
+		context.Background(), "acme", walk.Params{}, collectorclient.ForeignContext{})
 	if err == nil {
 		t.Fatal("a walk that could not list the workspace's repositories returned a result")
 	}
@@ -302,7 +301,7 @@ func TestTheWorkspaceRootIsMintedOnlyWhenSomethingBelongsToIt(t *testing.T) {
 			}
 
 			result, err := fixture.collector().Walk(
-				context.Background(), "acme", walk.Params{}, framework.ForeignContext{})
+				context.Background(), "acme", walk.Params{}, collectorclient.ForeignContext{})
 			if err != nil {
 				t.Fatalf("the walk failed: %v", err)
 			}
@@ -365,7 +364,7 @@ func TestACancelledWalkIsIncompleteAndSaysSo(t *testing.T) {
 
 	one := 1
 	result, err := fixture.collector().Walk(ctx, "acme", walk.Params{MaxConcurrency: &one},
-		framework.ForeignContext{})
+		collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("the cancelled walk failed rather than reporting itself incomplete: %v", err)
 	}
@@ -377,25 +376,8 @@ func TestACancelledWalkIsIncompleteAndSaysSo(t *testing.T) {
 	}
 }
 
-// TestTheToolIsNamedByTheFrameworksDefaultAndCarriesADescription.
-func TestTheToolIsNamedByTheFrameworksDefaultAndCarriesADescription(t *testing.T) {
-	spec := walk.Collector{}.Tool()
-	if spec.Name != "" {
-		t.Errorf("the collector names its tool %q; an empty name takes the framework's default, "+
-			"which is what the config entry's own example names", spec.Name)
-	}
-	if spec.Description == "" {
-		t.Error("the served tool carries no description; an operator installing it reads that")
-	}
-	for _, want := range []string{"Bitbucket", "workspace"} {
-		if !strings.Contains(spec.Description, want) {
-			t.Errorf("the description does not name %q: %q", want, spec.Description)
-		}
-	}
-}
-
 // marshal renders a result as the bytes the envelope carries.
-func marshal(t *testing.T, result framework.Result) string {
+func marshal(t *testing.T, result collectorclient.Result) string {
 	t.Helper()
 	raw, err := json.Marshal(struct {
 		Nodes any `json:"nodes"`

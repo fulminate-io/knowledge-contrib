@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/github-actions/internal/ghgraph"
 )
@@ -283,13 +283,13 @@ Two copies of one id that agree on every ORDERED field compare equal, and the st
 
 // sameNode compares two built nodes on everything a consumer reads, so a
 // difference in any of it counts as a different surviving copy.
-func sameNode(a, b framework.Node) bool {
+func sameNode(a, b collectorclient.Node) bool {
 	return render(a) == render(b)
 }
 
 // render is a node as the bytes that go on the wire, which is what "changed"
 // means to the receiving server.
-func render(node framework.Node) string {
+func render(node collectorclient.Node) string {
 	raw, err := json.Marshal(node)
 	if err != nil {
 		return "unmarshalable node: " + node.ID

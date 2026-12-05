@@ -36,6 +36,7 @@ import (
 
 	"github.com/fulminate-io/knowledge-contrib/gcp/internal/collect"
 	"github.com/fulminate-io/knowledge-contrib/gcp/internal/gcpauth"
+	"github.com/fulminate-io/knowledge-contrib/gcp/internal/sdktls"
 )
 
 // clients holds every open handle one walk uses, so a single release closes
@@ -101,7 +102,7 @@ func Enumerations(ctx context.Context, projectID string) ([]collect.Subcollector
 	if err != nil {
 		return nil, nil, err
 	}
-	opts := []option.ClientOption{option.WithCredentials(creds)}
+	opts := []option.ClientOption{option.WithCredentials(creds), sdktls.Google()}
 
 	c := &clients{}
 	release := func() {

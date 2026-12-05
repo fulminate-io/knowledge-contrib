@@ -22,8 +22,8 @@ import (
 // which is a stronger gate than any test. What the compiler does NOT catch is
 // the shape this ticket actually forbids — a file COPIED out of the client with
 // its import path rewritten to something that resolves — and what a compile
-// cannot state is the ALLOWLIST: that the framework is the one path under our
-// own module root this module may require.
+// cannot state is the ALLOWLIST: the paths under our own module root this
+// module may require.
 //
 // SO THE CENSUS ASSERTS THREE REFUSED PREFIXES AND TWO ADMITTED ONES, and it
 // fails in BOTH directions: a refused prefix appearing is a failure, and an
@@ -31,7 +31,8 @@ import (
 // permission slip for a dependency that has moved on.
 //
 // THE ADMITTED SET IS TWO PATHS, NOT ONE, AND NEITHER IS A COLLECTOR. The
-// framework, and the common correlation module every logs collector shares. What
+// shared collector client module, and the common correlation module every logs
+// collector shares. What
 // is refused is unchanged in the direction that matters most here: a SIBLING
 // COLLECTOR. scripts/collectors-isolation-census.sh asserts that rule across the
 // whole workspace, because it needs to know which module a file belongs to and
@@ -53,7 +54,7 @@ var refusedImportPrefixes = []string{
 // against the bare module root from passing: such a census would refuse these
 // too.
 var admittedOurImports = []string{
-	"github.com/fulminate-io/knowledge-contrib/framework",
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient",
 	"github.com/fulminate-io/knowledge-contrib/common/correlation",
 }
 
@@ -121,12 +122,13 @@ func TestTheRefusedPrefixesWouldActuallyFire(t *testing.T) {
 			t.Errorf("%q is not refused", bad)
 		}
 	}
-	// THE NEAR MISSES: the framework and the common correlation module share the
-	// module root and must NOT be refused. A census written against the bare root
-	// would fail here, which is why the subject is three paths rather than one.
+	// THE NEAR MISSES: the collector client module and the common correlation
+	// module share the module root and must NOT be refused. A census written
+	// against the bare root would fail here, which is why the subject is three
+	// paths rather than one.
 	for _, good := range []string{
 		admittedOurImports[0],
-		admittedOurImports[0] + "/frameworktest",
+		admittedOurImports[0] + "/collectortest",
 		admittedOurImports[1],
 		"cloud.google.com/go/logging/logadmin",
 		"github.com/klauspost/compress/zstd",
@@ -134,41 +136,6 @@ func TestTheRefusedPrefixesWouldActuallyFire(t *testing.T) {
 		if refuse(good) {
 			t.Errorf("%q is refused", good)
 		}
-	}
-}
-
-// TestNoFileWritesToStdout is the stdio-protocol census. On the transport this
-// collector is installed under, stdout is the JSON-RPC stream: a stray write
-// there is a corrupt frame that surfaces as an opaque handshake failure with
-// nothing pointing at its cause. Every diagnostic goes through logDiagnostic,
-// which writes to stderr.
-func TestNoFileWritesToStdout(t *testing.T) {
-	names := moduleFiles(t)
-	found := 0
-	for _, name := range names {
-		body, err := os.ReadFile(name)
-		if err != nil {
-			t.Fatalf("reading %s: %v", name, err)
-		}
-		text := string(body)
-		for _, banned := range []string{"fmt.Print", "println(", "os.Stdout"} {
-			if strings.Contains(text, banned) {
-				t.Errorf("%s names %q; stdout is the protocol stream on this collector's transport", name, banned)
-			}
-		}
-		found++
-	}
-	// KNOWN POSITIVE: the census read files, and the one legitimate stderr
-	// writer is still there.
-	if found < 10 {
-		t.Fatalf("the census read %d files, too few to be this module", found)
-	}
-	body, err := os.ReadFile("client.go")
-	if err != nil {
-		t.Fatalf("reading client.go: %v", err)
-	}
-	if !strings.Contains(string(body), "os.Stderr") {
-		t.Fatalf("client.go no longer writes diagnostics to stderr; this census is reading the wrong file")
 	}
 }
 

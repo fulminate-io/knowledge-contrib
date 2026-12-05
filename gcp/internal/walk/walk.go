@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package walk is this collector's implementation of the framework's collector
-// interface: it validates the call's parameters, fans out over the enumerations,
-// runs the derivations over what they found, and hands back the result.
-//
-// WHAT IT IS NOT is an MCP server. The framework advertises the tool, validates
-// the arguments against the schema it advertised, encodes the envelope and
-// serves the transport; nothing about any of that is visible here. This package
-// answers exactly one question: what is in this project, and how is it connected.
+// Package walk is this collector's implementation of the collectorclient
+// Collector interface: it validates the collect's parameters, fans out over the
+// enumerations, runs the derivations over what they found, and hands back the
+// result. Registering the graph, decoding --params and sending the collection
+// are collectorclient's; this package answers what is in this project, and how
+// it is connected.
 package walk
 
 import (
@@ -17,7 +15,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/gcp/internal/collect"
 	"github.com/fulminate-io/knowledge-contrib/gcp/internal/gcpgraph"
@@ -34,15 +32,14 @@ import (
 // different one needs a reason.
 const defaultConcurrency = 10
 
-// Params is the collect tool's own parameter object. The framework infers its
-// schema, advertises it inside the contract's input schema, and validates a
-// call's arguments against it before [Collector.Walk] is reached.
+// Params is the collect's parameter object, decoded from --params or
+// --params-file before [Collector.Walk] is reached.
 type Params struct {
 	// Project is the project to enumerate. It is REQUIRED and it is the only
 	// place a project comes from: this collector reads no environment variable
 	// to resolve one, so a caller that omits it gets a refusal rather than a
 	// walk of whatever project the host happened to be configured for.
-	Project string `json:"project" jsonschema:"the Google Cloud project id to enumerate"`
+	Project string `json:"project"`
 }
 
 // Enumerations builds the enumerations for one project and returns them with a
@@ -51,24 +48,12 @@ type Params struct {
 // responses, with no credential and no network.
 type Enumerations func(ctx context.Context, projectID string) ([]collect.Subcollector, func(), error)
 
-// Collector is the walk the framework serves.
+// Collector is the Google Cloud walk.
 type Collector struct {
 	// Enumerations builds this walk's enumerations. Required.
 	Enumerations Enumerations
 	// Concurrency bounds the fan-out. Zero means [defaultConcurrency].
 	Concurrency int
-	// ToolName overrides the served tool's name. Empty means the framework's
-	// default, which is what the config-file entry's own example names.
-	ToolName string
-}
-
-// Tool names the MCP tool this collector serves.
-func (c Collector) Tool() framework.ToolSpec {
-	return framework.ToolSpec{
-		Name:        c.ToolName,
-		Description: "Enumerate a Google Cloud project's resources and their relationships.",
-		Summary:     "GCP resource inventory",
-	}
 }
 
 // Walk enumerates one project.
@@ -81,10 +66,10 @@ func (c Collector) Tool() framework.ToolSpec {
 // partial read is reported as partial, and the operator gets a graph that is
 // short rather than one that is wrong.
 // THE FOREIGN-CONTEXT BLOCK IS NAMED `_`, AND THAT IS A STATEMENT RATHER THAN
-// AN OMISSION. The block carries what this collector's registration entry
-// DECLARED it needs from the operator's other graphs, and this entry declares
-// nothing — so the block is always the zero value and reading it could tell this
-// walk nothing about the operator's graphs.
+// AN OMISSION. The block carries what this collector's declaration asks for
+// from the operator's other graphs, and the declaration asks for nothing — so
+// the block is always empty and reading it could tell this walk nothing about
+// the operator's graphs.
 //
 // WHY THIS COLLECTOR DECLARES NOTHING. The cross-graph edges the client's
 // retired post-collect pass produced for this provider family were all
@@ -94,22 +79,22 @@ func (c Collector) Tool() framework.ToolSpec {
 // across a process boundary for nothing.
 //
 // A test pins the consequence: a non-empty block changes no byte of the output,
-// so wiring the block in without also declaring it in the entry is a red rather
-// than a graph that silently depends on data the entry never asked for.
+// so wiring the block in without also declaring it is a red rather than a graph
+// that silently depends on data the declaration never asked for.
 func (c Collector) Walk(
-	ctx context.Context, id string, params Params, _ framework.ForeignContext,
-) (framework.Result, error) {
+	ctx context.Context, id string, params Params, _ collectorclient.ForeignContext,
+) (collectorclient.Result, error) {
 	project, err := validProject(params.Project)
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 	if c.Enumerations == nil {
-		return framework.Result{}, fmt.Errorf("gcp walk: no enumerations were configured")
+		return collectorclient.Result{}, fmt.Errorf("gcp walk: no enumerations were configured")
 	}
 
 	subs, release, err := c.Enumerations(ctx, project)
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 	if release != nil {
 		defer release()
@@ -126,7 +111,7 @@ func (c Collector) Walk(
 	// this credential" or "not all of it". Both are real, reportable facts about
 	// the project, and the walk reports them as incomplete rather than as broken.
 	if len(failures) > 0 && len(enumerated.Resources) == 0 {
-		return framework.Result{}, fmt.Errorf(
+		return collectorclient.Result{}, fmt.Errorf(
 			"gcp walk: every enumeration of project %q failed: %s", project, strings.Join(failures, "; "))
 	}
 
@@ -135,16 +120,16 @@ func (c Collector) Walk(
 	// walk says so rather than logging it.
 	derived, err := resolve.All(project, enumerated)
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 
 	nodes, edges, err := gcpgraph.Build(derived)
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 
-	_ = id // the collect id names the graph instance; the walk itself does not use it.
-	return framework.Result{
+	_ = id // id is --graph-name; the walk does not use it.
+	return collectorclient.Result{
 		Nodes: nodes, Edges: edges,
 		Complete: completeness(project, len(subs), incomplete, failures),
 	}, nil
@@ -168,9 +153,9 @@ func validProject(raw string) (string, error) {
 	project := strings.TrimSpace(raw)
 	if project == "" {
 		return "", fmt.Errorf(
-			"no project was named: pass the project id in the collect params as " +
-				"{\"project\": \"<project-id>\"}. This collector reads no environment variable to " +
-				"resolve one, so there is nothing to fall back to")
+			"no project was named: pass the project id with --params '{\"project\": \"<project-id>\"}'. " +
+				"This collector reads no environment variable to resolve one, so there is nothing to " +
+				"fall back to")
 	}
 	if len(project) < projectMinLen || len(project) > projectMaxLen {
 		return "", fmt.Errorf(
@@ -209,9 +194,9 @@ func validProject(raw string) (string, error) {
 // because an operator fixes them differently: a refusal by granting a role or
 // enabling an API, a partial read usually by waiting for the provider, a failure
 // by investigating.
-func completeness(project string, total int, incomplete, failures []string) framework.Completeness {
+func completeness(project string, total int, incomplete, failures []string) collectorclient.Completeness {
 	if len(incomplete) == 0 && len(failures) == 0 {
-		return framework.Complete()
+		return collectorclient.Complete()
 	}
 	var parts []string
 	if len(failures) > 0 {
@@ -223,7 +208,7 @@ func completeness(project string, total int, incomplete, failures []string) fram
 				"is not granted, or a location was unreachable: %s",
 			len(incomplete), strings.Join(incomplete, "; ")))
 	}
-	return framework.Incomplete(fmt.Sprintf(
+	return collectorclient.Incomplete(fmt.Sprintf(
 		"%d of %d enumerations of project %q did not complete — %s",
 		len(incomplete)+len(failures), total, project, strings.Join(parts, "; and ")))
 }

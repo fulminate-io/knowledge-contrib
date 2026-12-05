@@ -107,7 +107,7 @@ func TestCompleteness_ADeniedSubReadMakesTheAccountIncomplete(t *testing.T) {
 
 			// ONE: the account is not complete.
 			if !res.Complete.IsAsserted() {
-				t.Fatal("the walk returned an unasserted Completeness, which the framework refuses")
+				t.Fatal("the walk returned an unasserted Completeness, which the collectorclient module refuses")
 			}
 			if res.Complete.IsComplete() {
 				t.Fatalf("%s was DENIED and the walk still asserts a COMPLETE enumeration of the account. "+

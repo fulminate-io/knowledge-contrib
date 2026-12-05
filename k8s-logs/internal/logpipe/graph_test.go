@@ -3,10 +3,12 @@
 package logpipe
 
 import (
+	"bytes"
+	"encoding/base64"
 	"testing"
 	"time"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // graph_test.go — the seven type strings, the three edge DIRECTIONS, and the
@@ -108,7 +110,7 @@ func TestEmittedGraphUsesOnlyTheDeclaredVocabulary(t *testing.T) {
 // reader would guess.
 func TestEdgeDirections(t *testing.T) {
 	res := buildFixtureGraph(t)
-	byType := map[string][]framework.Edge{}
+	byType := map[string][]collectorclient.Edge{}
 	for _, e := range res.Edges {
 		byType[e.Type] = append(byType[e.Type], e)
 	}
@@ -135,32 +137,47 @@ func TestEdgeDirections(t *testing.T) {
 	}
 }
 
-// TestChunkContentIsTheCompressedPayload is the fact the registration's field
-// lists depend on: a chunk's Content is not text.
-func TestChunkContentIsTheCompressedPayload(t *testing.T) {
+// TestChunkContentIsTheBase64OfTheCompressedFrame: a chunk node's Content is the
+// standard base64 of the chunk's zstd frame and decodes back to that frame byte
+// for byte, and its content_encoding metadata names the encoding.
+func TestChunkContentIsTheBase64OfTheCompressedFrame(t *testing.T) {
 	res := buildFixtureGraph(t)
 	node, ok := firstNodeOfType(res.Nodes, NodeLogChunk)
 	if !ok {
 		t.Fatal("no chunk node was emitted")
 	}
-	if node.Content == "" {
-		t.Fatal("the chunk node carries no content; the compressed payload is what it stores")
-	}
 	if node.SymbolName != "" {
 		t.Fatalf("the chunk node carries the symbol name %q; a chunk has no readable name", node.SymbolName)
 	}
+	if got, want := node.Metadata["content_encoding"], "base64+zstd"; got != want {
+		t.Errorf("the chunk node's content_encoding is %q, want %q", got, want)
+	}
+	var chunk *Chunk
 	for _, c := range res.Chunks {
-		if c.ID == node.ID && string(c.CompressedData) != node.Content {
-			t.Fatal("the chunk node's content is not the chunk's compressed payload")
+		if c.ID == node.ID {
+			chunk = c
 		}
+	}
+	if chunk == nil || len(chunk.CompressedData) == 0 {
+		t.Fatalf("no chunk with a compressed frame has the node's id %s", node.ID)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(node.Content)
+	if err != nil {
+		t.Fatalf("the chunk node's content is not standard base64: %v", err)
+	}
+	if !bytes.Equal(decoded, chunk.CompressedData) {
+		t.Fatal("the chunk node's content does not decode to the chunk's compressed frame")
+	}
+	if _, err := decompressBytes(decoded); err != nil {
+		t.Fatalf("the decoded content is not a zstd frame: %v", err)
 	}
 }
 
-func firstNodeOfType(nodes []framework.Node, nodeType string) (framework.Node, bool) {
+func firstNodeOfType(nodes []collectorclient.Node, nodeType string) (collectorclient.Node, bool) {
 	for _, n := range nodes {
 		if n.Type == nodeType {
 			return n, true
 		}
 	}
-	return framework.Node{}, false
+	return collectorclient.Node{}, false
 }

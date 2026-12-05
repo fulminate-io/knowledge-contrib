@@ -3,7 +3,7 @@
 package awswalk
 
 import (
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // node.go — HOW A RESOURCE BECOMES A NODE. One constructor, used by every
@@ -11,7 +11,7 @@ import (
 
 // resource describes one AWS resource a service walk found. It is the walk's own
 // vocabulary: the walk fills it from the SDK's types and hands it to newNode,
-// which owns the mapping onto the contract's node shape.
+// which owns the mapping onto collectorclient's Node.
 type resource struct {
 	// id is the node id: the real ARN wherever the API returns one. See arn.go.
 	id string
@@ -34,13 +34,13 @@ type resource struct {
 	region string
 }
 
-// newNode maps one resource onto the contract's node shape.
+// newNode maps one resource onto collectorclient's Node.
 //
 // EVERY NODE CARRIES resource_type AND account; region only when the resource
 // has one. An empty-string region metadata value would read to a consumer as a
 // region named "", which is a different claim from a global resource having no
 // region at all, so the key is omitted instead.
-func newNode(r resource, account string) framework.Node {
+func newNode(r resource, account string) collectorclient.Node {
 	meta := map[string]string{
 		MetaResourceType: r.resourceType,
 		MetaAccount:      account,
@@ -48,7 +48,7 @@ func newNode(r resource, account string) framework.Node {
 	if r.region != "" {
 		meta[MetaRegion] = r.region
 	}
-	return framework.Node{
+	return collectorclient.Node{
 		ID:         r.id,
 		Type:       NodeTypeCloudResource,
 		SymbolName: r.name,

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 	"github.com/fulminate-io/knowledge-contrib/common/correlation"
-	"github.com/fulminate-io/knowledge-contrib/framework"
 )
 
 // pipeline.go — the ORDER THE STAGES RUN IN, which is the one thing about this
@@ -175,21 +175,22 @@ func resolveEntryTemplateIDs(entryTemplates []*logTemplate, remap map[string]str
 // produced a real graph of what it saw, so the nodes are emitted — but the walk
 // says so, which is what stops the server from treating everything this collect
 // did not carry as deleted.
-func buildResult(out pipelineOutput, truncated bool, bound int) (framework.Result, error) {
+func buildResult(out pipelineOutput, truncated bool, bound int) (collectorclient.Result, error) {
 	nodes, edges, err := assembleGraph(out.Templates, out.Streams, out.Chunks, out.Resolutions, out.Correlations)
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
-	complete := framework.Complete()
+	complete := collectorclient.Complete()
 	if truncated {
-		complete = framework.Incomplete(incompleteReason(bound))
+		complete = collectorclient.Incomplete(incompleteReason(bound))
 	}
-	return framework.Result{Nodes: nodes, Edges: edges, Complete: complete}, nil
+	return collectorclient.Result{Nodes: nodes, Edges: edges, Complete: complete}, nil
 }
 
-// incompleteReason names why a walk stopped short. It rides the envelope as
-// walk_incomplete_reason, and the client prints it when it refuses the collect's
-// deletion phase, so it names the lever the operator can pull.
+// incompleteReason names why a walk stopped short. It is sent as the
+// collection's incomplete_reason, and the program prints it when the client
+// removes nothing for an incomplete collection, so it names the lever the
+// operator can pull.
 func incompleteReason(bound int) string {
 	return fmt.Sprintf(
 		"the entry bound of %d stopped the read before Cloud Logging was exhausted; "+

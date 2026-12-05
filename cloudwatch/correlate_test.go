@@ -5,23 +5,26 @@ package main
 import (
 	"testing"
 
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient/collectortest"
+	knowledgev1 "github.com/fulminate-io/knowledge-contrib/common/collectorclient/knowledge/v1"
 	"github.com/fulminate-io/knowledge-contrib/common/correlation"
 )
 
 // correlate_test.go — the correlation half, end to end and at its seams.
 //
-// THE ROUND TRIP IS THE LOAD-BEARING ARM and it runs through a spawned child, so
-// what it observes is a collect: the envelope decoded by the framework, the
-// declared block handed to the walk as an argument, this collect's own templates
-// and streams fed to the common detector, the declared edges answering the
-// confirmation, and the common module rendering the edge. Nothing in that path
-// is substituted except the CloudWatch client, which serves recorded pages.
+// THE ROUND TRIP IS THE LOAD-BEARING ARM and it runs the program as a child
+// process, so what it observes is a collection: the context BeginCollect
+// answered handed to the walk as an argument, this collect's own templates and
+// streams fed to the common detector, the declared edges answering the
+// confirmation, the common module rendering the edge, and the rows sent to the
+// service. Nothing in that path is substituted except the CloudWatch client,
+// which serves recorded pages.
 
-// correlationEdgesOf returns the envelope's correlation edges.
-func correlationEdgesOf(envelope map[string]any) []map[string]any {
-	var out []map[string]any
-	for _, e := range rows(envelope, "edges") {
-		if e["type"] == correlation.EdgeCorrelatesWith {
+// correlationEdgesOf returns the collection's correlation edges.
+func correlationEdgesOf(c collectortest.Collection) []*knowledgev1.CollectorEdge {
+	var out []*knowledgev1.CollectorEdge
+	for _, e := range c.Edges {
+		if e.GetType() == correlation.EdgeCorrelatesWith {
 			out = append(out, e)
 		}
 	}

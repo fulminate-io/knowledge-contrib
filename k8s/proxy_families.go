@@ -5,7 +5,7 @@ package main
 import (
 	"strings"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // proxy_families.go — the SIX PROXY FAMILIES, one function each, with the gate
@@ -31,8 +31,8 @@ import (
 // THE EVIDENCE NAMES WHICH LOOKUP KEY MATCHED, so an operator auditing a
 // mis-linkage can see whether the ip or the hostname produced it without
 // re-running anything.
-func buildExposedByEdges(nodes []framework.Node, acc *proxyAccumulator) []framework.Edge {
-	var out []framework.Edge
+func buildExposedByEdges(nodes []collectorclient.Node, acc *proxyAccumulator) []collectorclient.Edge {
+	var out []collectorclient.Edge
 	seen := map[string]bool{}
 	for i := range nodes {
 		n := &nodes[i]
@@ -62,7 +62,7 @@ func buildExposedByEdges(nodes []framework.Node, acc *proxyAccumulator) []framew
 				continue
 			}
 			seen[dedupe] = true
-			out = append(out, framework.Edge{
+			out = append(out, collectorclient.Edge{
 				FromID:   n.ID,
 				ToID:     proxyID,
 				Type:     edgeExposedBy,
@@ -92,7 +92,7 @@ func buildExposedByEdges(nodes []framework.Node, acc *proxyAccumulator) []framew
 //
 // AN UNRESOLVABLE CONTEXT YIELDS NO CLUSTER AND ZERO EDGES. That arm is also
 // what proves a fixture reached this function at all.
-func buildRunsInClusterEdges(nodes []framework.Node, contextName string, acc *proxyAccumulator) []framework.Edge {
+func buildRunsInClusterEdges(nodes []collectorclient.Node, contextName string, acc *proxyAccumulator) []collectorclient.Edge {
 	cluster, ok := parseManagedCluster(contextName)
 	if !ok {
 		return nil
@@ -102,7 +102,7 @@ func buildRunsInClusterEdges(nodes []framework.Node, contextName string, acc *pr
 		return nil
 	}
 
-	out := make([]framework.Edge, 0, len(nodes))
+	out := make([]collectorclient.Edge, 0, len(nodes))
 	for i := range nodes {
 		n := &nodes[i]
 		if n.ID == proxyID {
@@ -111,7 +111,7 @@ func buildRunsInClusterEdges(nodes []framework.Node, contextName string, acc *pr
 		if n.Type == nodeTypeProxy {
 			continue
 		}
-		out = append(out, framework.Edge{FromID: n.ID, ToID: proxyID, Type: edgeRunsInCluster})
+		out = append(out, collectorclient.Edge{FromID: n.ID, ToID: proxyID, Type: edgeRunsInCluster})
 	}
 	return out
 }
@@ -177,8 +177,8 @@ func parseManagedCluster(contextName string) (proxyTarget, bool) {
 // So this family requires BOTH and emits nothing otherwise, which is the
 // opposite choice from the two identity families below and is deliberate: a VM
 // always belongs to a determinable account, an identity binding does not.
-func buildBackedByVMEdges(nodes []framework.Node, acc *proxyAccumulator) []framework.Edge {
-	var out []framework.Edge
+func buildBackedByVMEdges(nodes []collectorclient.Node, acc *proxyAccumulator) []collectorclient.Edge {
+	var out []collectorclient.Edge
 	for i := range nodes {
 		n := &nodes[i]
 		if n.Metadata["resource_type"] != "Node" {
@@ -195,7 +195,7 @@ func buildBackedByVMEdges(nodes []framework.Node, acc *proxyAccumulator) []frame
 		if !ok {
 			continue
 		}
-		out = append(out, framework.Edge{FromID: n.ID, ToID: proxyID, Type: edgeBackedByVM})
+		out = append(out, collectorclient.Edge{FromID: n.ID, ToID: proxyID, Type: edgeBackedByVM})
 	}
 	return out
 }

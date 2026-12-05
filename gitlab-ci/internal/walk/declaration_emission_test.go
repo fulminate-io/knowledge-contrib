@@ -8,7 +8,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/gitlab-ci/internal/walk"
 )
@@ -43,11 +43,11 @@ import (
 // takes the group, and every row in this file wants the fixture one, so routing
 // through it would add callers that pin its parameter to one value and say
 // nothing about it.
-func walkTheFixtureGroup(t *testing.T) framework.Result {
+func walkTheFixtureGroup(t *testing.T) collectorclient.Result {
 	t.Helper()
 	api := &recordingAPI{}
 	got, err := walk.Collector{API: api.build}.Walk(
-		context.Background(), fixtureGroup, walk.Params{}, framework.ForeignContext{})
+		context.Background(), fixtureGroup, walk.Params{}, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("walking the fixture group: %v", err)
 	}

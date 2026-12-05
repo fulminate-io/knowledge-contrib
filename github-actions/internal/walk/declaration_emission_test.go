@@ -8,7 +8,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/github-actions/internal/walk"
 )
@@ -43,11 +43,11 @@ import (
 // helper takes the organization and the parameters, and every row in this file
 // wants the defaults, so routing through it would add callers that pin its two
 // parameters to one value each and say nothing about either.
-func walkTheFixtureOrganization(t *testing.T) framework.Result {
+func walkTheFixtureOrganization(t *testing.T) collectorclient.Result {
 	t.Helper()
 	api := &recordingAPI{}
 	got, err := walk.Collector{API: api.build}.Walk(
-		context.Background(), "acme", walk.Params{}, framework.ForeignContext{})
+		context.Background(), "acme", walk.Params{}, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("walking the fixture organization: %v", err)
 	}

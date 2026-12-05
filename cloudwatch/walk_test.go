@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // walk_test.go — the completeness assertion in all four cells, every error arm,
@@ -52,7 +52,7 @@ func TestWalkFailsWholeOnAPageError(t *testing.T) {
 			client.err = errors.New("throttled")
 			client.errAtCall = tc.errAtCall
 
-			result, err := collectorWithFake(client).Walk(context.Background(), "id", Params{LogGroups: []string{"/g"}}, framework.ForeignContext{})
+			result, err := collectorWithFake(client).Walk(context.Background(), "id", Params{LogGroups: []string{"/g"}}, collectorclient.ForeignContext{})
 			if err == nil {
 				t.Fatalf("the walk returned %d nodes instead of an error", len(result.Nodes))
 			}

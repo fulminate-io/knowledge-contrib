@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // resolve_test.go — the rules that turn a declared cloud slice into
@@ -31,23 +31,23 @@ func streamsWithLabels(t *testing.T, sets ...map[string]string) []*Stream {
 // resolve against it. The tests call it rather than a wrapper of their own,
 // because a wrapper with no production caller is a surface the walk does not
 // use and a suite that drives one is testing something nobody runs.
-func resolutionsFor(streams []*Stream, cloud []framework.ForeignGraph) []Resolution {
+func resolutionsFor(streams []*Stream, cloud []collectorclient.ForeignGraph) []Resolution {
 	return ResolutionsFromContext(streams, NewCloudContext(cloud))
 }
 
-func cloudGraph(name string, nodes ...framework.ForeignNode) framework.ForeignGraph {
-	return framework.ForeignGraph{GraphName: name, Nodes: nodes}
+func cloudGraph(name string, nodes ...collectorclient.ForeignNode) collectorclient.ForeignGraph {
+	return collectorclient.ForeignGraph{GraphName: name, Nodes: nodes}
 }
 
-func resource(id, symbol string) framework.ForeignNode {
-	return framework.ForeignNode{ID: id, Type: "ec2:instance", SymbolName: symbol}
+func resource(id, symbol string) collectorclient.ForeignNode {
+	return collectorclient.ForeignNode{ID: id, Type: "ec2:instance", SymbolName: symbol}
 }
 
 // TestOnlyServiceIdentifyingLabelsResolve covers rule 2: a stream carries many
 // labels and most of them name an instance, a container or a file. Only the four
 // that name a SERVICE are looked up, because a cloud graph holds services.
 func TestOnlyServiceIdentifyingLabelsResolve(t *testing.T) {
-	cloud := []framework.ForeignGraph{cloudGraph("acct-1",
+	cloud := []collectorclient.ForeignGraph{cloudGraph("acct-1",
 		resource("i-service", "checkout"),
 		resource("i-pod", "checkout-7b6f"),
 		resource("i-container", "app"),
@@ -83,7 +83,7 @@ func TestOnlyServiceIdentifyingLabelsResolve(t *testing.T) {
 // carries `app` on every stream, but with enough distinct values to cross the
 // threshold it stops being a shared label and stops being resolved.
 func TestAHighCardinalityLabelIsNotResolved(t *testing.T) {
-	cloud := []framework.ForeignGraph{cloudGraph("acct-1", resource("i-1", "svc-0"))}
+	cloud := []collectorclient.ForeignGraph{cloudGraph("acct-1", resource("i-1", "svc-0"))}
 
 	low := streamsWithLabels(t, map[string]string{"app": "svc-0"}, map[string]string{"app": "svc-0"})
 	if got := resolutionsFor(low, cloud); len(got) != 1 {
@@ -111,7 +111,7 @@ func TestAHighCardinalityLabelIsNotResolved(t *testing.T) {
 // TestTwoStreamsNamingOneServiceResolveOnce covers rule 3, which is what makes
 // one proxy node stand for one resource however many streams point at it.
 func TestTwoStreamsNamingOneServiceResolveOnce(t *testing.T) {
-	cloud := []framework.ForeignGraph{cloudGraph("acct-1", resource("i-1", "checkout"))}
+	cloud := []collectorclient.ForeignGraph{cloudGraph("acct-1", resource("i-1", "checkout"))}
 	got := resolutionsFor(streamsWithLabels(t,
 		map[string]string{"app": "checkout", "zone": "a"},
 		map[string]string{"app": "checkout", "zone": "b"},
@@ -129,7 +129,7 @@ func TestTwoStreamsNamingOneServiceResolveOnce(t *testing.T) {
 // and discriminates nothing. Here the first-declared graph sorts LAST, so a
 // resolver that ordered its candidates by name would pick the other one.
 func TestTheFirstDeclaredGraphCarryingTheNodeWins(t *testing.T) {
-	cloud := []framework.ForeignGraph{
+	cloud := []collectorclient.ForeignGraph{
 		cloudGraph("z-acct-declared-first", resource("i-first", "checkout")),
 		cloudGraph("a-acct-declared-second", resource("i-second", "checkout")),
 	}
@@ -144,7 +144,7 @@ func TestTheFirstDeclaredGraphCarryingTheNodeWins(t *testing.T) {
 
 	// THE CONTROL, the same two graphs declared the other way round: the winner
 	// follows the DECLARATION and not the names, so it changes.
-	swapped := []framework.ForeignGraph{cloud[1], cloud[0]}
+	swapped := []collectorclient.ForeignGraph{cloud[1], cloud[0]}
 	got = resolutionsFor(streamsWithLabels(t, map[string]string{"app": "checkout"}), swapped)
 	if len(got) != 1 || got[0].Account != "a-acct-declared-second" {
 		t.Fatalf("resolutions = %+v, want the newly-first-declared graph; the winner does not follow the declaration", got)
@@ -155,7 +155,7 @@ func TestTheFirstDeclaredGraphCarryingTheNodeWins(t *testing.T) {
 // down: two nodes of ONE declared graph carrying the name resolve to the one
 // declared first, again with a fixture whose two orders disagree.
 func TestTheFirstMatchingNodeWithinAGraphWins(t *testing.T) {
-	cloud := []framework.ForeignGraph{cloudGraph("acct-1",
+	cloud := []collectorclient.ForeignGraph{cloudGraph("acct-1",
 		resource("i-z-declared-first", "checkout"),
 		resource("i-a-declared-second", "checkout"),
 	)}
@@ -175,17 +175,17 @@ func TestTheFirstMatchingNodeWithinAGraphWins(t *testing.T) {
 func TestANodeMatchesOnItsSymbolNameOrEitherMetadataName(t *testing.T) {
 	cases := []struct {
 		name string
-		node framework.ForeignNode
+		node collectorclient.ForeignNode
 	}{
-		{name: "symbol name", node: framework.ForeignNode{ID: "i-1", SymbolName: "checkout"}},
-		{name: "metadata name", node: framework.ForeignNode{ID: "i-1", Metadata: map[string]string{"name": "checkout"}}},
-		{name: "metadata service", node: framework.ForeignNode{ID: "i-1", Metadata: map[string]string{"service": "checkout"}}},
+		{name: "symbol name", node: collectorclient.ForeignNode{ID: "i-1", SymbolName: "checkout"}},
+		{name: "metadata name", node: collectorclient.ForeignNode{ID: "i-1", Metadata: map[string]string{"name": "checkout"}}},
+		{name: "metadata service", node: collectorclient.ForeignNode{ID: "i-1", Metadata: map[string]string{"service": "checkout"}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := resolutionsFor(
 				streamsWithLabels(t, map[string]string{"app": "checkout"}),
-				[]framework.ForeignGraph{cloudGraph("acct-1", tc.node)})
+				[]collectorclient.ForeignGraph{cloudGraph("acct-1", tc.node)})
 			if len(got) != 1 {
 				t.Fatalf("a node matching on its %s resolved %d times, want 1", tc.name, len(got))
 			}
@@ -200,7 +200,7 @@ func TestANodeMatchesOnItsSymbolNameOrEitherMetadataName(t *testing.T) {
 	// than about every declared node resolving.
 	got := resolutionsFor(
 		streamsWithLabels(t, map[string]string{"app": "checkout"}),
-		[]framework.ForeignGraph{cloudGraph("acct-1", framework.ForeignNode{
+		[]collectorclient.ForeignGraph{cloudGraph("acct-1", collectorclient.ForeignNode{
 			ID: "i-1", SymbolName: "payments", Metadata: map[string]string{"name": "payments", "service": "payments"},
 		})})
 	if len(got) != 0 {
@@ -211,7 +211,7 @@ func TestANodeMatchesOnItsSymbolNameOrEitherMetadataName(t *testing.T) {
 	// checkout-service is not the service named checkout.
 	got = resolutionsFor(
 		streamsWithLabels(t, map[string]string{"app": "checkout"}),
-		[]framework.ForeignGraph{cloudGraph("acct-1", resource("i-1", "checkout-service"))})
+		[]collectorclient.ForeignGraph{cloudGraph("acct-1", resource("i-1", "checkout-service"))})
 	if len(got) != 0 {
 		t.Fatalf("a node whose name merely contains the label resolved to %+v", got)
 	}
@@ -220,7 +220,7 @@ func TestANodeMatchesOnItsSymbolNameOrEitherMetadataName(t *testing.T) {
 // TestALabelMatchingNothingIsSkipped covers rule 5, and the empty-slice arm
 // beside it: neither is an error, and both leave the base graph untouched.
 func TestALabelMatchingNothingIsSkipped(t *testing.T) {
-	cloud := []framework.ForeignGraph{cloudGraph("acct-1", resource("i-1", "payments"))}
+	cloud := []collectorclient.ForeignGraph{cloudGraph("acct-1", resource("i-1", "payments"))}
 	if got := resolutionsFor(streamsWithLabels(t, map[string]string{"app": "checkout"}), cloud); len(got) != 0 {
 		t.Fatalf("an unmatched label resolved to %+v", got)
 	}
@@ -241,8 +241,8 @@ func TestALabelMatchingNothingIsSkipped(t *testing.T) {
 // declared symbol_name and not id yields nodes no proxy can be built from, and a
 // proxy id with an empty resource is a node nothing can join to.
 func TestANodeWithNoIDIsSkipped(t *testing.T) {
-	cloud := []framework.ForeignGraph{cloudGraph("acct-1",
-		framework.ForeignNode{SymbolName: "checkout"},
+	cloud := []collectorclient.ForeignGraph{cloudGraph("acct-1",
+		collectorclient.ForeignNode{SymbolName: "checkout"},
 		resource("i-real", "payments"),
 	)}
 	if got := resolutionsFor(streamsWithLabels(t, map[string]string{"app": "checkout"}), cloud); len(got) != 0 {
@@ -257,8 +257,8 @@ func TestANodeWithNoIDIsSkipped(t *testing.T) {
 // account is the graph's name, so a slice arriving without one cannot stamp a
 // proxy.
 func TestAGraphWithNoNameIsSkipped(t *testing.T) {
-	cloud := []framework.ForeignGraph{
-		{Nodes: []framework.ForeignNode{resource("i-1", "checkout")}},
+	cloud := []collectorclient.ForeignGraph{
+		{Nodes: []collectorclient.ForeignNode{resource("i-1", "checkout")}},
 		cloudGraph("acct-1", resource("i-2", "checkout")),
 	}
 	got := resolutionsFor(streamsWithLabels(t, map[string]string{"app": "checkout"}), cloud)
@@ -272,7 +272,7 @@ func TestAGraphWithNoNameIsSkipped(t *testing.T) {
 // iteration Go randomizes, so the same input yields the resolutions — and the
 // EMITTED_BY edges built from them — in a different order on different runs.
 func TestResolutionOrderIsDeterministic(t *testing.T) {
-	cloud := []framework.ForeignGraph{cloudGraph("acct-1",
+	cloud := []collectorclient.ForeignGraph{cloudGraph("acct-1",
 		resource("i-app", "checkout"),
 		resource("i-ns", "prod"),
 		resource("i-dep", "web"),
@@ -319,7 +319,7 @@ func TestResolutionsReachTheProxyEmitter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
-	cloud := []framework.ForeignGraph{cloudGraph("acct-1", resource("i-0abc123", "checkout"))}
+	cloud := []collectorclient.ForeignGraph{cloudGraph("acct-1", resource("i-0abc123", "checkout"))}
 
 	nodes, edges, err := Emit(graph, resolutionsFor(graph.Streams, cloud), nil)
 	if err != nil {

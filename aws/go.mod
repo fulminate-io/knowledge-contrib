@@ -4,17 +4,18 @@ go 1.26.4
 
 toolchain go1.27.4
 
-// Dependency-purity lock: this module is a pure PEER-CONSUMER of the collector
-// contract, which is JSON over MCP rather than a Go type. It requires the
-// collector framework and NOTHING ELSE OF OURS: not cmd/knowledge, not
-// cmd/knowledge-server, not gen/, and not the root module. The client's own
-// implementation of the contract lives under cmd/knowledge/internal, which the
-// toolchain refuses to import from here in any case.
+// Dependency-purity lock: this module requires the shared collector client
+// module, cmd/collectors/common/collectorclient, and NOTHING ELSE OF OURS: not
+// cmd/knowledge, not cmd/knowledge-server, not gen/, and not the root module.
+// The collector service's contract is the published proto, and the client's
+// own side of it lives under cmd/knowledge/internal, which the toolchain
+// refuses to import from here in any case.
 //
-// The framework arrives as a `require` AND a `replace ../framework`. A bare
-// workspace-resolved import builds but cannot be tidied and writes no go.sum,
-// and the CI cache family names this module's go.sum by explicit path.
-require github.com/fulminate-io/knowledge-contrib/framework v0.0.0-00010101000000-000000000000
+// The client module arrives as a `require` AND a `replace
+// ../common/collectorclient`. A bare workspace-resolved import builds but cannot
+// be tidied and writes no go.sum, and the CI cache family names this module's
+// go.sum by explicit path.
+require github.com/fulminate-io/knowledge-contrib/common/collectorclient v0.0.0
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.46.0
@@ -51,10 +52,10 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sqs v1.51.0
 	github.com/aws/aws-sdk-go-v2/service/sts v1.41.10
 	github.com/google/go-cmp v0.7.0
-	github.com/modelcontextprotocol/go-sdk v1.7.0
 )
 
 require (
+	connectrpc.com/connect v1.19.2 // indirect
 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.20 // indirect
 	github.com/aws/aws-sdk-go-v2/credentials v1.19.14 // indirect
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.18.21 // indirect
@@ -71,15 +72,8 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sso v1.30.15 // indirect
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.35.19 // indirect
 	github.com/aws/smithy-go v1.28.1 // indirect
-	github.com/google/jsonschema-go v0.4.3 // indirect
-	github.com/segmentio/asm v1.1.3 // indirect
-	github.com/segmentio/encoding v0.5.4 // indirect
-	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	go.uber.org/goleak v1.3.0 // indirect
-	golang.org/x/oauth2 v0.35.0 // indirect
-	golang.org/x/sync v0.20.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/time v0.15.0 // indirect
+	google.golang.org/protobuf v1.36.12 // indirect
 )
 
-replace github.com/fulminate-io/knowledge-contrib/framework => ../framework
+replace github.com/fulminate-io/knowledge-contrib/common/collectorclient => ../common/collectorclient

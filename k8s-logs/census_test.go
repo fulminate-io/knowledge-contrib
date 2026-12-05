@@ -33,14 +33,13 @@ import (
 // TWO: THIS MODULE IMPORTS NOTHING OF OURS BUT THE TWO COMMON MODULES. The
 // compiler refuses cmd/knowledge, cmd/knowledge-server and gen/ today, but only
 // because they belong to modules this one does not require — a property a future
-// require would silently remove, and the framework and correlation requires are
-// proof that adding one is a thing this module does. The census states the rule
+// require would silently remove, and the collector client and correlation
+// requires are proof that adding one is a thing this module does. The census states the rule
 // rather than resting on the toolchain's current answer.
 //
 // BOTH ARE WALKED WITH go/parser OVER THE MODULE'S OWN NON-TEST SOURCE.
-// _test.go files are excluded deliberately: the stdio round trip re-execs this
-// test binary, which is a spawn by design and one no deployed collector
-// performs.
+// _test.go files are excluded deliberately: the program tests re-exec this test
+// binary, which is a spawn by design and one no deployed collector performs.
 
 // spawnPackages are the packages whose use is a process spawn or can be one.
 //
@@ -94,8 +93,9 @@ func isKnowledgeImport(path string) bool {
 // Each is ADMITTED rather than tolerated: a census written as a bare "no
 // knowledge-tree import" assertion would be red on a correct module.
 //
-// TWO COMMON MODULES AND THIS MODULE ITSELF, and nothing else. The framework is
-// the MCP serving and contract layer; the correlation module is the
+// TWO COMMON MODULES AND THIS MODULE ITSELF, and nothing else. The collector
+// client module runs the program and calls the collector service; the
+// correlation module is the
 // cross-service detector every logs collector needs, which lives in a module of
 // its own precisely BECAUSE no collector may import a sibling. That rule is what
 // the sibling arm below exists to hold: a path under cmd/collectors that is not
@@ -103,7 +103,7 @@ func isKnowledgeImport(path string) bool {
 // common modules exist to prevent.
 var allowedKnowledgeImports = []string{
 	"github.com/fulminate-io/knowledge-contrib/common/correlation",
-	"github.com/fulminate-io/knowledge-contrib/framework",
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient",
 	"github.com/fulminate-io/knowledge-contrib/k8s-logs",
 }
 
@@ -207,20 +207,20 @@ func TestOnlyTheCommonModulesAreImportedFromTheKnowledgeTree(t *testing.T) {
 	}
 	if len(refused) != 0 {
 		sort.Strings(refused)
-		t.Fatalf(`this module imports the knowledge tree outside the framework and the common modules:
+		t.Fatalf(`this module imports the knowledge tree outside the common modules:
   %s
-The collector contract crossing is JSON over MCP, never a Go type`,
+The collector service is called through the collector client module's bindings, never a client package`,
 			strings.Join(refused, "\n  "))
 	}
 
-	// The known positive: the framework IS imported, so a clean result means the
-	// walk read imports rather than finding none.
+	// The known positive: the collector client module IS imported, so a clean
+	// result means the walk read imports rather than finding none.
 	for _, expected := range []string{
-		"github.com/fulminate-io/knowledge-contrib/framework",
+		"github.com/fulminate-io/knowledge-contrib/common/collectorclient",
 		"github.com/fulminate-io/knowledge-contrib/common/correlation",
 	} {
 		if _, ok := seen[expected]; !ok {
-			t.Fatalf("the census saw no %s import at all; this module serves MCP through the framework and "+
+			t.Fatalf("the census saw no %s import at all; this module runs through the collector client module and "+
 				"correlates through the common detector, so seeing neither means the walk read nothing", expected)
 		}
 	}
@@ -245,8 +245,8 @@ func TestThePurityCensusRefusesTheForbiddenTrees(t *testing.T) {
 		"github.com/fulminate-io/knowledge-contrib/k8s",
 	} {
 		if allowedKnowledgeImport(imp) {
-			t.Errorf("%s is admitted by the purity census; the module may import only the framework and "+
-				"cmd/collectors/common/*", imp)
+			t.Errorf("%s is admitted by the purity census; the module may import only "+
+				"cmd/collectors/common/collectorclient and cmd/collectors/common/correlation", imp)
 		}
 	}
 	for _, imp := range allowedKnowledgeImports {
@@ -254,10 +254,10 @@ func TestThePurityCensusRefusesTheForbiddenTrees(t *testing.T) {
 			t.Errorf("%s is refused by the purity census; it is on the allowlist", imp)
 		}
 	}
-	// A prefix that merely LOOKS like the framework must not be admitted.
-	if allowedKnowledgeImport("github.com/fulminate-io/knowledge-contrib/frameworkextra") {
-		t.Error("a path that only shares a prefix with the framework is admitted; the match must be on a " +
-			"whole path segment")
+	// A prefix that merely LOOKS like an admitted module must not be admitted.
+	if allowedKnowledgeImport("github.com/fulminate-io/knowledge-contrib/common/collectorclientextra") {
+		t.Error("a path that only shares a prefix with the collector client module is admitted; the match must " +
+			"be on a whole path segment")
 	}
 }
 

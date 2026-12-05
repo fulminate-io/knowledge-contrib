@@ -10,7 +10,7 @@ import (
 
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 	"github.com/fulminate-io/knowledge-contrib/k8s-logs/internal/logpipe"
 )
 
@@ -33,7 +33,7 @@ func TestWalkProducesTheFourNodeTypesAndThreeEdgeTypes(t *testing.T) {
 	api.addLog("dev", "api-1", "api", stamped(fixtureBase, "connection to database failed for alpha", "connection to database failed for beta"))
 	api.addLog("dev", "api-1", "istio-init", stamped(fixtureBase, "sidecar ready"))
 
-	res, err := collectorOver(api, t).Walk(context.Background(), "dev-window", devParams(), framework.ForeignContext{})
+	res, err := collectorOver(api, t).Walk(context.Background(), "dev-window", devParams(), collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestWalkCompleteArms(t *testing.T) {
 		api := newFakeAPI(t)
 		api.addPod("dev", "api-1", nil, nil, []string{"api"})
 		api.addLog("dev", "api-1", "api", stamped(fixtureBase, "one"))
-		res, err := collectorOver(api, t).Walk(context.Background(), "id", devParams(), framework.ForeignContext{})
+		res, err := collectorOver(api, t).Walk(context.Background(), "id", devParams(), collectorclient.ForeignContext{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -83,7 +83,7 @@ func TestWalkCompleteArms(t *testing.T) {
 
 	t.Run("zero pods is complete with no nodes", func(t *testing.T) {
 		api := newFakeAPI(t)
-		res, err := collectorOver(api, t).Walk(context.Background(), "id", devParams(), framework.ForeignContext{})
+		res, err := collectorOver(api, t).Walk(context.Background(), "id", devParams(), collectorclient.ForeignContext{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -102,7 +102,7 @@ func TestWalkCompleteArms(t *testing.T) {
 		params := devParams()
 		tail := int64(2)
 		params.TailLines = &tail
-		res, err := collectorOver(api, t).Walk(context.Background(), "id", params, framework.ForeignContext{})
+		res, err := collectorOver(api, t).Walk(context.Background(), "id", params, collectorclient.ForeignContext{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -120,7 +120,7 @@ func TestWalkCompleteArms(t *testing.T) {
 		api := newFakeAPI(t)
 		api.addPod("dev", "api-1", nil, nil, []string{"api"})
 		api.addLog("dev", "api-1", "api", "no timestamp on this line\n")
-		res, err := collectorOver(api, t).Walk(context.Background(), "id", devParams(), framework.ForeignContext{})
+		res, err := collectorOver(api, t).Walk(context.Background(), "id", devParams(), collectorclient.ForeignContext{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -152,7 +152,7 @@ func TestAListingFailureIsReportedRatherThanFailingTheCollect(t *testing.T) {
 	params := devParams()
 	params.Namespaces = []string{"dev"}
 
-	res, err := c.Walk(context.Background(), "id", params, framework.ForeignContext{})
+	res, err := c.Walk(context.Background(), "id", params, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestAListingFailureIsReportedRatherThanFailingTheCollect(t *testing.T) {
 	}
 
 	api.srv.Close()
-	broken, err := c.Walk(context.Background(), "id", params, framework.ForeignContext{})
+	broken, err := c.Walk(context.Background(), "id", params, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("a namespace that could not be listed FAILED the collect: %v. It must be reported as a "+
 			"reason the walk is incomplete, so the result carries what was read and the server declines "+
@@ -189,12 +189,12 @@ func TestTwoCollectsOfUnchangedInputProduceIdenticalIDs(t *testing.T) {
 	api.addLog("dev", "api-2", "api", stamped(fixtureBase, "connection to database failed for beta"))
 	c := collectorOver(api, t)
 
-	first, err := c.Walk(context.Background(), "id", devParams(), framework.ForeignContext{})
+	first, err := c.Walk(context.Background(), "id", devParams(), collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i := range 10 {
-		again, err := c.Walk(context.Background(), "id", devParams(), framework.ForeignContext{})
+		again, err := c.Walk(context.Background(), "id", devParams(), collectorclient.ForeignContext{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -217,13 +217,13 @@ func TestADifferentWindowLandsInTheSameGraph(t *testing.T) {
 	api.addLog("dev", "api-1", "api", stamped(fixtureBase, "one", "two"))
 	c := collectorOver(api, t)
 
-	wide, err := c.Walk(context.Background(), "id", devParams(), framework.ForeignContext{})
+	wide, err := c.Walk(context.Background(), "id", devParams(), collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	narrow := devParams()
 	narrow.Since = fixtureBase.Format(time.RFC3339)
-	narrowRes, err := c.Walk(context.Background(), "id", narrow, framework.ForeignContext{})
+	narrowRes, err := c.Walk(context.Background(), "id", narrow, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestTheContextParameterReachesTheClientBuilder(t *testing.T) {
 	}}
 	params := devParams()
 	params.Context = "gke_fulminate-services_us-central1_main"
-	if _, err := c.Walk(context.Background(), "id", params, framework.ForeignContext{}); err != nil {
+	if _, err := c.Walk(context.Background(), "id", params, collectorclient.ForeignContext{}); err != nil {
 		t.Fatal(err)
 	}
 	if seen != params.Context {
@@ -265,7 +265,7 @@ func TestTheContextNameBecomesTheClusterLabels(t *testing.T) {
 
 	params := devParams()
 	params.Context = "gke_fulminate-services_us-central1_main-us-central1"
-	res, err := c.Walk(context.Background(), "id", params, framework.ForeignContext{})
+	res, err := c.Walk(context.Background(), "id", params, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestTheContextNameBecomesTheClusterLabels(t *testing.T) {
 	}
 
 	params.Context = "minikube"
-	plain, err := c.Walk(context.Background(), "id", params, framework.ForeignContext{})
+	plain, err := c.Walk(context.Background(), "id", params, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,28 +300,12 @@ func TestTheContextNameBecomesTheClusterLabels(t *testing.T) {
 func TestValidationRefusalsReachTheCaller(t *testing.T) {
 	api := newFakeAPI(t)
 	c := collectorOver(api, t)
-	if _, err := c.Walk(context.Background(), "id", Params{}, framework.ForeignContext{}); err == nil {
+	if _, err := c.Walk(context.Background(), "id", Params{}, collectorclient.ForeignContext{}); err == nil {
 		t.Fatal("a collect naming no namespaces was walked")
 	}
 }
 
-// TestToolSpec — the served name is the one the config entry's `tool` field
-// names, and the family is not the cloud collector's.
-func TestToolSpec(t *testing.T) {
-	spec := (&Collector{}).Tool()
-	if spec.Name != ToolName {
-		t.Fatalf("the served tool is %q, want %q", spec.Name, ToolName)
-	}
-	if spec.Description == "" {
-		t.Fatal("the tool carries no description; a human installing it reads that in a tool listing")
-	}
-	if GraphFamily == "k8s" {
-		t.Fatal("the graph family is `k8s`, which the Kubernetes CLOUD collector holds; a registration " +
-			"name IS the family, so two collectors under one name write two vocabularies into one graph")
-	}
-}
-
-func streamIDs(res framework.Result) string {
+func streamIDs(res collectorclient.Result) string {
 	out := make([]string, 0)
 	for _, n := range res.Nodes {
 		if n.Type == logpipe.NodeLogStream {
@@ -331,11 +315,11 @@ func streamIDs(res framework.Result) string {
 	return strings.Join(out, ",")
 }
 
-func streamNodeOf(res framework.Result) (framework.Node, bool) {
+func streamNodeOf(res collectorclient.Result) (collectorclient.Node, bool) {
 	for _, n := range res.Nodes {
 		if n.Type == logpipe.NodeLogStream {
 			return n, true
 		}
 	}
-	return framework.Node{}, false
+	return collectorclient.Node{}, false
 }

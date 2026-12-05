@@ -9,7 +9,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/bitbucket-pipelines/internal/walk"
 )
@@ -39,11 +39,11 @@ import (
 // set and an emitted set that are not the same set.
 
 // walkTheRecordedWorkspace runs one whole walk over the recorded workspace.
-func walkTheRecordedWorkspace(t *testing.T) framework.Result {
+func walkTheRecordedWorkspace(t *testing.T) collectorclient.Result {
 	t.Helper()
 	withCredentials(t)
 	result, err := newFixture(t).collector().Walk(
-		context.Background(), "acme", walk.Params{}, framework.ForeignContext{})
+		context.Background(), "acme", walk.Params{}, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("walking the recorded workspace: %v", err)
 	}

@@ -28,25 +28,26 @@ import (
 // module and pull its whole surface in without importing anything private. That
 // is the half this asserts.
 //
-// WHY THE RULE EXISTS. This collector speaks the collector contract over MCP, a
-// JSON crossing, and it does not speak the knowledge wire. A dependency on the
-// client would put this collector back inside the binary the project exists to
-// take it out of, and it would do so silently: the build would still work.
+// WHY THE RULE EXISTS. This collector sends its collection through the collector
+// client module's generated bindings, and it does not speak the knowledge wire. A
+// dependency on the client would put this collector back inside the binary the
+// project exists to take it out of, and it would do so silently: the build would
+// still work.
 
 // ourModulePrefix is the module path every module in this repository shares.
 const ourModulePrefix = "github.com/fulminate-io/knowledge"
 
-// theOnlyAdmittedRequire is the ONE module of ours this collector may require,
-// with the reason. It is the common MCP serving and contract layer; a collector
-// that carried its own would have re-derived what that module settled.
+// theOnlyAdmittedRequire is the ONE module of ours this collector may require:
+// the collector client module, which runs a collector as a program against the
+// collector service.
 //
 // WRITTEN AS ONE WHOLE LITERAL, not as ourModulePrefix + the rest:
 // scripts/sync-to-contrib.sh publishes these modules to knowledge-contrib by
 // rewriting the module path github.com/fulminate-io/knowledge-contrib
 // across *.go, go.mod and go.sum, and a path split across a concatenation is
 // invisible to that rewrite, so in the published repository this constant would
-// name the upstream framework while the module requires the contrib one.
-const theOnlyAdmittedRequire = "github.com/fulminate-io/knowledge-contrib/framework"
+// name the upstream module while the module requires the contrib one.
+const theOnlyAdmittedRequire = "github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 func loadModFile(t *testing.T) *modfile.File {
 	t.Helper()
@@ -61,14 +62,14 @@ func loadModFile(t *testing.T) *modfile.File {
 	return parsed
 }
 
-// TestTheFrameworkIsTheOnlyRequireOfOurs is the assertion the whole file exists
-// for: of the modules under ourModulePrefix this module requires only the
-// collector framework, which refuses the client, the server, the root contract
-// module and every sibling collector. The framework require carries its replace
-// to the sibling directory: a require without the replace fails even the
-// workspace build, and a workspace-resolved import with neither builds locally
-// and then cannot be tidied and writes no go.sum.
-func TestTheFrameworkIsTheOnlyRequireOfOurs(t *testing.T) {
+// TestTheCollectorClientIsTheOnlyRequireOfOurs is the assertion the whole file
+// exists for: of the modules under ourModulePrefix this module requires only the
+// collector client module, which refuses the client, the server, the root
+// contract module and every sibling collector. That require carries its replace
+// to the directory in this repository: a require without the replace fails even
+// the workspace build, and a workspace-resolved import with neither builds
+// locally and then cannot be tidied and writes no go.sum.
+func TestTheCollectorClientIsTheOnlyRequireOfOurs(t *testing.T) {
 	parsed := loadModFile(t)
 
 	var ours []string
@@ -81,7 +82,7 @@ func TestTheFrameworkIsTheOnlyRequireOfOurs(t *testing.T) {
 	// THE KNOWN POSITIVE. Without it, a go.mod this test failed to parse, or one
 	// whose requires it read as empty, would pass silently.
 	if len(ours) == 0 {
-		t.Fatalf("this module requires nothing under %q, not even the collector framework; the "+
+		t.Fatalf("this module requires nothing under %q, not even the collector client module; the "+
 			"assertion below would then check nothing", ourModulePrefix)
 	}
 
@@ -92,9 +93,9 @@ func TestTheFrameworkIsTheOnlyRequireOfOurs(t *testing.T) {
 			continue
 		}
 		t.Errorf("this module requires %q. The ONLY module of ours a collector may require is the "+
-			"collector framework (%q): a collector speaks the contract over MCP and does not speak "+
-			"the knowledge wire, so requiring the client or the server would put this collector "+
-			"back inside the binary it exists to be outside of.",
+			"collector client module (%q): a collector does not speak the knowledge wire, so "+
+			"requiring the client or the server would put this collector back inside the binary "+
+			"it exists to be outside of.",
 			path, theOnlyAdmittedRequire)
 	}
 	if !required {
@@ -108,7 +109,7 @@ func TestTheFrameworkIsTheOnlyRequireOfOurs(t *testing.T) {
 		}
 		replaced = true
 		if !strings.HasPrefix(rep.New.Path, "../") {
-			t.Errorf("the framework replace points at %q; it must be the sibling directory in this "+
+			t.Errorf("the collector client replace points at %q; it must be the directory in this "+
 				"repository, not a published version", rep.New.Path)
 		}
 	}

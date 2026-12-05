@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package awswalk is the AWS collector's WALK: it enumerates an account's
-// resources through the AWS SDK and returns them as the collector contract's
-// nodes and edges. Nothing about MCP, JSON Schema or the contract envelope lives
-// here — the collector framework holds all three, and this package implements
-// its Collector interface and nothing else.
+// resources through the AWS SDK and returns them as collectorclient nodes and
+// edges. Nothing about the collector service or its messages lives here — the
+// collectorclient module sends the result, and this package implements its
+// Collector interface and nothing else.
 package awswalk
 
 // vocab.go — THE PRODUCED VOCABULARY, and it is a FLOOR rather than a menu.

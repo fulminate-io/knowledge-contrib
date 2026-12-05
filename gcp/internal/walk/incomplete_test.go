@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/gcp/internal/collect"
 	"github.com/fulminate-io/knowledge-contrib/gcp/internal/gcpgraph"
@@ -122,7 +122,7 @@ func TestWalkCompletenessMatrix(t *testing.T) {
 	}} {
 		t.Run(row.name, func(t *testing.T) {
 			got, err := walk.Collector{Enumerations: fixedEnumerations(row.subs...)}.
-				Walk(t.Context(), "gcp-instance", walk.Params{Project: "proj-a"}, framework.ForeignContext{})
+				Walk(t.Context(), "gcp-instance", walk.Params{Project: "proj-a"}, collectorclient.ForeignContext{})
 			if row.wantErrIn != "" {
 				if err == nil {
 					t.Fatal("a walk that read nothing at all reported success")

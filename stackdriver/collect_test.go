@@ -46,8 +46,8 @@ func TestTheBoundStopsTheReadAndTruncationIsAsserted(t *testing.T) {
 // TestACollectNamingNoBoundDrainsPastFiveThousandEntries is the arm that makes
 // "no bound means unbounded" observable at the seam where the bound is decided.
 //
-// COLLECTOR TRAFFIC CARRIES NO CAP. The client and a collector speak MCP to each
-// other and none of it reaches a language model's context, so the reason a cap
+// COLLECTOR TRAFFIC CARRIES NO CAP. What a collector sends goes to the knowledge
+// client and none of it reaches a language model's context, so the reason a cap
 // exists elsewhere does not apply here — and a module-side default that silently
 // stopped at some round number would drop collected data for a caller who asked
 // for none of it, while asserting an incomplete walk they did not cause.

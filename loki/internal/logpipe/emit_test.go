@@ -3,11 +3,13 @@
 package logpipe
 
 import (
+	"bytes"
+	"encoding/base64"
 	"strconv"
 	"testing"
 	"time"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // emit_test.go — THE PARITY ROW, plus the metadata layout.
@@ -66,7 +68,7 @@ func parityFixture() []Entry {
 	return entries
 }
 
-func emitParity(t *testing.T) ([]framework.Node, []framework.Edge, *Graph) {
+func emitParity(t *testing.T) ([]collectorclient.Node, []collectorclient.Edge, *Graph) {
 	t.Helper()
 	entries := parityFixture()
 	graph, err := Build(entries, Options{})
@@ -80,8 +82,8 @@ func emitParity(t *testing.T) ([]framework.Node, []framework.Edge, *Graph) {
 	return nodes, edges, graph
 }
 
-func nodesByType(nodes []framework.Node, want string) map[string]framework.Node {
-	out := make(map[string]framework.Node)
+func nodesByType(nodes []collectorclient.Node, want string) map[string]collectorclient.Node {
+	out := make(map[string]collectorclient.Node)
 	for _, n := range nodes {
 		if n.Type == want {
 			out[n.ID] = n
@@ -196,9 +198,17 @@ func TestEveryEmittedNodeCarriesItsDerivedIDAndMetadata(t *testing.T) {
 			assertMeta(t, n, "stream_id", c.StreamID)
 			assertMeta(t, n, "template_id", c.TemplateID)
 			assertMeta(t, n, "entry_count", strconv.Itoa(c.EntryCount))
-			if n.Content != string(c.Data) {
-				t.Fatalf("chunk %q Content is not the chunk body", c.ID)
+			decoded, err := base64.StdEncoding.DecodeString(n.Content)
+			if err != nil {
+				t.Fatalf("chunk %q Content is not standard base64: %v", c.ID, err)
 			}
+			if !bytes.Equal(decoded, c.Data) {
+				t.Fatalf("chunk %q Content does not decode to the chunk's zstd frame", c.ID)
+			}
+			if _, err := DecompressBytes(decoded); err != nil {
+				t.Fatalf("chunk %q Content decodes to bytes that are not a zstd frame: %v", c.ID, err)
+			}
+			assertMeta(t, n, "content_encoding", "base64+zstd")
 			if n.SymbolName != "" {
 				t.Fatalf("chunk %q carries SymbolName %q; a chunk has no alias", c.ID, n.SymbolName)
 			}
@@ -356,7 +366,7 @@ func TestEdgesJoinTheEmittedNodes(t *testing.T) {
 	}
 }
 
-func assertMeta(t *testing.T, n framework.Node, key, want string) {
+func assertMeta(t *testing.T, n collectorclient.Node, key, want string) {
 	t.Helper()
 	got, ok := n.Metadata[key]
 	if !ok {

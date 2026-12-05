@@ -5,7 +5,7 @@ package main
 import (
 	"maps"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // testsupport_test.go — the fixture builders every table in this suite shares.
@@ -18,11 +18,11 @@ import (
 
 // node builds one contract node with the resource_type metadata every derived
 // pass keys on.
-func node(id, kind string, meta map[string]string) framework.Node {
+func node(id, kind string, meta map[string]string) collectorclient.Node {
 	m := map[string]string{"resource_type": kind}
 	maps.Copy(m, meta)
 	_, _, name, _ := splitID(id)
-	return framework.Node{
+	return collectorclient.Node{
 		ID:         id,
 		Type:       nodeTypeCloudResource,
 		SymbolName: name,
@@ -32,25 +32,34 @@ func node(id, kind string, meta map[string]string) framework.Node {
 
 // workloadNode builds a node for a Deployment, the kind carrying a pod template
 // that every table here exercises.
-func workloadNode(id string, meta map[string]string) framework.Node {
+func workloadNode(id string, meta map[string]string) collectorclient.Node {
 	return node(id, "Deployment", meta)
 }
 
 // namespacedNode builds a node carrying the namespace metadata key that the
 // namespace-membership derivation reads.
-func namespacedNode(namespace, kind, name string, meta map[string]string) framework.Node {
+func namespacedNode(namespace, kind, name string, meta map[string]string) collectorclient.Node {
 	m := map[string]string{"namespace": namespace}
 	maps.Copy(m, meta)
 	return node(resourceID(namespace, kind, name), kind, m)
 }
 
+// set returns names as a membership map.
+func set(names []string) map[string]bool {
+	m := make(map[string]bool, len(names))
+	for _, n := range names {
+		m[n] = true
+	}
+	return m
+}
+
 // findEdge returns the first edge of the given type, or the zero Edge when the
 // slice carries none.
-func findEdge(edges []framework.Edge, typ string) framework.Edge {
+func findEdge(edges []collectorclient.Edge, typ string) collectorclient.Edge {
 	for _, e := range edges {
 		if e.Type == typ {
 			return e
 		}
 	}
-	return framework.Edge{}
+	return collectorclient.Edge{}
 }

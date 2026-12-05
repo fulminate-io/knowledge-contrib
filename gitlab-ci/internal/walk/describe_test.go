@@ -4,45 +4,35 @@ package walk_test
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"google.golang.org/protobuf/encoding/protojson"
+
+	knowledgev1 "github.com/fulminate-io/knowledge-contrib/common/collectorclient/knowledge/v1"
+
 	"github.com/fulminate-io/knowledge-contrib/gitlab-ci/internal/walk"
 )
 
-// describe_test.go — THIS MODULE'S DECLARATION, checked against the module's own
-// symbols rather than against a literal copy of it.
-//
-// A ROW THAT RETYPED THE DECLARATION WOULD PROVE NOTHING. The declaration is
-// built from these symbols, so asserting it equals them again would be the same
-// expression on both sides. What the rows below check is what two DIFFERENT
-// symbols say about each other, and what the framework gate says about the whole.
+// describe_test.go — THIS MODULE'S DECLARATION, as the settings the program
+// registers.
 
-// TestDescribe_IsServable is the gate this collector's own main hits first: the
-// framework refuses to build a server for an incomplete declaration, so a
-// declaration that would fail an operator's install fails here instead.
+// TestDescribe_IsServable runs the program with --print-settings, which
+// validates the declaration and prints the settings a run would register: it
+// exits 0, and the printed vocabulary is the declared one.
 func TestDescribe_IsServable(t *testing.T) {
-	if _, err := framework.NewServer[walk.Params](walk.Collector{}); err != nil {
-		t.Fatalf("this collector's declaration must be servable: %v", err)
+	got := runProgram(t, nil, "--print-settings")
+	if got.code != 0 {
+		t.Fatalf("--print-settings exited %d; this collector's declaration must be valid: %s", got.code, got.stderr)
 	}
-}
-
-// TestDescribe_TheDeclaredEnvironmentIsSorted: one unchanged collector renders
-// one byte-identical declaration, so the installer table generated from it does
-// not reorder itself between runs, though the names are read in consultation
-// order. That each declared name carries its class is the framework gate's
-// check, through TestDescribe_IsServable.
-func TestDescribe_TheDeclaredEnvironmentIsSorted(t *testing.T) {
-	declared := walk.Collector{}.Describe().Environment
-	if len(declared) < 2 {
-		t.Fatalf("the declaration carries %d environment rows; an order check over fewer than two "+
-			"would pass vacuously", len(declared))
+	settings := &knowledgev1.CollectorGraphSettings{}
+	if err := protojson.Unmarshal([]byte(got.stdout), settings); err != nil {
+		t.Fatalf("decoding the printed settings: %v\n%s", err, got.stdout)
 	}
-	if !slices.IsSortedFunc(declared, func(a, b framework.EnvDeclaration) int {
-		return strings.Compare(a.Name, b.Name)
-	}) {
-		t.Errorf("the declared environment must be sorted by name, so one unchanged collector renders "+
-			"one byte-identical declaration: %v", declared)
+	decl := walk.Collector{}.Describe()
+	if nodeTypes := settings.GetVocabulary().GetNodeTypes(); !slices.Equal(nodeTypes, decl.NodeTypes) {
+		t.Errorf("the registered node types are %v, want the declared %v", nodeTypes, decl.NodeTypes)
+	}
+	if edgeTypes := settings.GetVocabulary().GetEdgeTypes(); !slices.Equal(edgeTypes, decl.EdgeTypes) {
+		t.Errorf("the registered edge types are %v, want the declared %v", edgeTypes, decl.EdgeTypes)
 	}
 }

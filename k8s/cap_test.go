@@ -17,7 +17,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	k8stesting "k8s.io/client-go/testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // cap_test.go — CAP-a: an over-cap custom resource must NOT return a truncated
@@ -113,7 +113,7 @@ func capBundle(t *testing.T, total int) (clientBundle, *pagingReactor) {
 func TestCap_OverCapCustomResourceIsIncomplete(t *testing.T) {
 	bundle, reactor := capBundle(t, maxInstancesPerCRD+crdPageSize)
 
-	res, err := walkCluster(t.Context(), bundle, framework.ForeignContext{})
+	res, err := walkCluster(t.Context(), bundle, collectorclient.ForeignContext{})
 	require.NoError(t, err)
 
 	assert.False(t, res.Complete.IsComplete(),
@@ -137,7 +137,7 @@ func TestCap_UnderCapCustomResourceIsComplete(t *testing.T) {
 	recorder := &listRecorder{Interface: bundle.dynamic}
 	bundle.dynamic = recorder
 
-	res, err := walkCluster(t.Context(), bundle, framework.ForeignContext{})
+	res, err := walkCluster(t.Context(), bundle, collectorclient.ForeignContext{})
 	require.NoError(t, err)
 
 	assert.True(t, res.Complete.IsComplete(),

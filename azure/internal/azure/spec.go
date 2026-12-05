@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package azure walks an Azure subscription and returns it as one collector
-// contract result: every resource as a cloud-resource node keyed by its ARM
-// resource id, and the relationships between them as edges.
+// Package azure walks an Azure subscription and returns it as one collectorclient
+// result: every resource as a cloud-resource node keyed by its ARM resource id,
+// and the relationships between them as edges.
 //
 // THE SHAPE OF A WALK. Each subcollector owns one Azure service, calls that
 // service's ARM list pagers, and returns [resource] and [edge] values; the
 // runner in walk.go fans them out at a bounded degree and merges the results.
-// Nothing about MCP, JSON Schema or the contract envelope is visible below
-// collector.go: that is the framework's, and this package only produces the
-// walk.
+// Nothing about the collector service or its messages is visible below
+// collector.go: the collectorclient module sends the result, and this package
+// only produces the walk.
 //
 // SDK TYPES NEVER ESCAPE A SUBCOLLECTOR. The boundary is [resource] and
 // [edge]; a subcollector splits into a thin lister that pages, and pure
@@ -23,7 +23,7 @@ import (
 	"maps"
 	"sort"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // nodeTypeCloudResource is the ONE node type this collector emits. The Azure
@@ -55,7 +55,7 @@ const (
 	metaSubscriptionID  = "subscription_id"
 )
 
-// resource is one node this walk produced, before it becomes a contract node.
+// resource is one node this walk produced, before it becomes a collectorclient Node.
 //
 // IT CARRIES WALK FACTS THE WIRE DOES NOT. The five in-walk resolvers need
 // facts about a resource that no metadata key exposes — an NSG's parsed rules,
@@ -84,15 +84,15 @@ type resource struct {
 	tenantID       string    // resolver 4
 }
 
-// edge is one relationship this walk produced, before it becomes a contract
-// edge. Endpoints are ARM resource ids (or this collector's own synthetic proxy
+// edge is one relationship this walk produced, before it becomes a
+// collectorclient Edge. Endpoints are ARM resource ids (or this collector's own synthetic proxy
 // ids); an edge naming an endpoint the walk did not enumerate is emitted
 // unchanged, because endpoint resolution belongs to the write path.
 type edge struct {
 	from     string
 	to       string
 	relation string
-	// metadata becomes the contract edge's Evidence, JSON-encoded. It is how
+	// metadata becomes the edge's Evidence, JSON-encoded. It is how
 	// principal_type, issuer and role_source reach the resolvers and the graph.
 	metadata map[string]string
 	// method names how the edge was derived. The subcollectors leave it at
@@ -105,11 +105,11 @@ type edge struct {
 // consumer can tell a walked relationship from a derived one.
 const methodCloudCollect = "cloud-collect"
 
-// node converts a walked resource into the contract node. The ARM resource id
+// node converts a walked resource into a collectorclient Node. The ARM resource id
 // is the node id VERBATIM and is never rewritten: it is the identity Azure
 // itself uses, so a node collected twice from two directions converges.
-func (r resource) node() framework.Node {
-	n := framework.Node{
+func (r resource) node() collectorclient.Node {
+	n := collectorclient.Node{
 		ID:         r.id,
 		Type:       nodeTypeCloudResource,
 		SymbolName: r.name,
@@ -125,12 +125,12 @@ func (r resource) node() framework.Node {
 	return n
 }
 
-// contractEdge converts a walked edge into the contract edge. Metadata is
+// contractEdge converts a walked edge into a collectorclient Edge. Metadata is
 // JSON-encoded into Evidence with SORTED KEYS: Go map iteration is randomized,
 // and an Evidence string whose key order changed between two identical collects
 // would read downstream as a changed edge.
-func (e edge) contractEdge() framework.Edge {
-	out := framework.Edge{FromID: e.from, ToID: e.to, Type: e.relation, Method: e.method}
+func (e edge) contractEdge() collectorclient.Edge {
+	out := collectorclient.Edge{FromID: e.from, ToID: e.to, Type: e.relation, Method: e.method}
 	if len(e.metadata) == 0 {
 		return out
 	}

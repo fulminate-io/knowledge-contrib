@@ -8,24 +8,24 @@ import (
 	"testing"
 )
 
-// purity_test.go — the result size bound the client imposes on this collector.
+// purity_test.go — the size bound the collector service imposes on this
+// collector's rows.
 
 // TestPurity_TheResultFitsTheClientsSizeBound covers the one hard limit this
 // collector can breach.
 //
-// The client refuses a provider result over 64 MiB with an error naming the byte
-// count, never a truncated parse — so an account large enough to exceed it fails
-// the collect rather than landing partially, which is the correct failure. What
-// this test pins is the LEVER: how much per-resource detail rides in a node's
-// content is what decides how close a real account gets, and a change that
-// started carrying a large blob per resource would move it a long way with
-// nothing else noticing.
+// The collector service reads no request over 4 MiB, so a single row larger than
+// that is refused by name before it is sent and the collection writes nothing,
+// and every collection is sent in requests of at most 4 MiB. What this test pins
+// is the LEVER: how much per-resource detail rides in a node's content decides
+// how large a resource's row gets and how many requests an account costs, and a
+// change that started carrying a large blob per resource would move both a long
+// way with nothing else noticing.
 func TestPurity_TheResultFitsTheClientsSizeBound(t *testing.T) {
 	res := fixtureResult(t)
 	encoded, err := json.Marshal(map[string]any{
-		"nodes":         res.Nodes,
-		"edges":         res.Edges,
-		"walk_complete": res.Complete.IsComplete(),
+		"nodes": res.Nodes,
+		"edges": res.Edges,
 	})
 	if err != nil {
 		t.Fatalf("encode the result: %v", err)
@@ -38,10 +38,10 @@ func TestPurity_TheResultFitsTheClientsSizeBound(t *testing.T) {
 	perNode := len(encoded) / max(len(res.Nodes), 1)
 	const perNodeBudget = 4096
 	if perNode > perNodeBudget {
-		t.Errorf("the result costs %d bytes per node, above the %d-byte budget. The client refuses a result "+
-			"over 64 MiB outright, so per-resource detail is the lever that decides how large an account this "+
-			"collector can carry: at this size the ceiling is about %d resources.",
-			perNode, perNodeBudget, (64<<20)/perNode)
+		t.Errorf("the result costs %d bytes per node, above the %d-byte budget. The collector service refuses a "+
+			"row over 4 MiB outright, so per-resource detail is the lever that decides whether a resource's row "+
+			"can be sent at all and how many requests an account costs.",
+			perNode, perNodeBudget)
 	}
 
 	// A NODE CARRIES NO SECRET, asserted rather than assumed: this collector calls

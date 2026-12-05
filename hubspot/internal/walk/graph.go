@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/hubspot/internal/hubapi"
 )
@@ -46,15 +46,15 @@ var bodyProperties = map[string]string{
 
 // graph accumulates the nodes and edges of one walk, keyed by id.
 type graph struct {
-	nodes map[string]framework.Node
-	edges map[string]framework.Edge
+	nodes map[string]collectorclient.Node
+	edges map[string]collectorclient.Edge
 }
 
 func newGraph() *graph {
-	return &graph{nodes: map[string]framework.Node{}, edges: map[string]framework.Edge{}}
+	return &graph{nodes: map[string]collectorclient.Node{}, edges: map[string]collectorclient.Edge{}}
 }
 
-func (g *graph) addEdge(e framework.Edge) {
+func (g *graph) addEdge(e collectorclient.Edge) {
 	g.edges[e.FromID+"\x00"+e.Type+"\x00"+e.ToID] = e
 }
 
@@ -68,7 +68,7 @@ func (g *graph) addRecord(objectType string, r hubapi.Record) {
 			setIf(meta, "property:"+name, *value)
 		}
 	}
-	g.nodes[RecordID(objectType, string(r.ID))] = framework.Node{
+	g.nodes[RecordID(objectType, string(r.ID))] = collectorclient.Node{
 		ID: RecordID(objectType, string(r.ID)), Type: NodeType(objectType),
 		SymbolName: displayName(objectType, r.Properties), Content: property(r.Properties, bodyProperties[objectType]),
 		Metadata: meta,
@@ -79,12 +79,12 @@ func (g *graph) addRecord(objectType string, r hubapi.Record) {
 func (g *graph) addList(id string, l hubapi.List) {
 	meta := map[string]string{"list_id": id}
 	setIf(meta, "object_type_id", l.ObjectTypeID)
-	g.nodes[ListID(id)] = framework.Node{ID: ListID(id), Type: NodeList, SymbolName: l.Name, Metadata: meta}
+	g.nodes[ListID(id)] = collectorclient.Node{ID: ListID(id), Type: NodeList, SymbolName: l.Name, Metadata: meta}
 }
 
 // hasMember is the HAS_MEMBER edge from list id to a member of objectType.
-func hasMember(id, objectType, member string) framework.Edge {
-	return framework.Edge{FromID: ListID(id), ToID: RecordID(objectType, member), Type: EdgeHasMember}
+func hasMember(id, objectType, member string) collectorclient.Edge {
+	return collectorclient.Edge{FromID: ListID(id), ToID: RecordID(objectType, member), Type: EdgeHasMember}
 }
 
 // addAssociation emits an ASSOCIATED_WITH edge carrying the association types
@@ -94,20 +94,20 @@ func (g *graph) addAssociation(fromType, fromID, toType, toID string, types []hu
 	if err != nil {
 		return fmt.Errorf("hubspot: encoding the association types of %s %s and %s %s: %w", fromType, fromID, toType, toID, err)
 	}
-	g.addEdge(framework.Edge{
+	g.addEdge(collectorclient.Edge{
 		FromID: RecordID(fromType, fromID), ToID: RecordID(toType, toID), Type: EdgeAssociatedWith, Evidence: string(evidence),
 	})
 	return nil
 }
 
 // result returns the nodes sorted by id and the edges sorted by from, type, to.
-func (g *graph) result() ([]framework.Node, []framework.Edge) {
+func (g *graph) result() ([]collectorclient.Node, []collectorclient.Edge) {
 	nodeIDs := make([]string, 0, len(g.nodes))
 	for id := range g.nodes {
 		nodeIDs = append(nodeIDs, id)
 	}
 	slices.Sort(nodeIDs)
-	nodes := make([]framework.Node, 0, len(nodeIDs))
+	nodes := make([]collectorclient.Node, 0, len(nodeIDs))
 	for _, id := range nodeIDs {
 		nodes = append(nodes, g.nodes[id])
 	}
@@ -116,7 +116,7 @@ func (g *graph) result() ([]framework.Node, []framework.Edge) {
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
-	edges := make([]framework.Edge, 0, len(keys))
+	edges := make([]collectorclient.Edge, 0, len(keys))
 	for _, k := range keys {
 		edges = append(edges, g.edges[k])
 	}

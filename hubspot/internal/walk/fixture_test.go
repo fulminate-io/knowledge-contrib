@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/hubspot/internal/hubapi"
 	"github.com/fulminate-io/knowledge-contrib/hubspot/internal/walk"
@@ -305,13 +305,13 @@ func (f *fixture) collector() walk.Collector {
 	}}
 }
 
-func (f *fixture) walkWith(ctx context.Context, t *testing.T, p walk.Params) (framework.Result, error) {
+func (f *fixture) walkWith(ctx context.Context, t *testing.T, p walk.Params) (collectorclient.Result, error) {
 	t.Helper()
 	t.Setenv(walk.TokenVariable, fixtureToken)
-	return f.collector().Walk(ctx, "acme", p, framework.ForeignContext{})
+	return f.collector().Walk(ctx, "acme", p, collectorclient.ForeignContext{})
 }
 
-func (f *fixture) mustWalk(t *testing.T, p walk.Params) framework.Result {
+func (f *fixture) mustWalk(t *testing.T, p walk.Params) collectorclient.Result {
 	t.Helper()
 	res, err := f.walkWith(t.Context(), t, p)
 	if err != nil {
@@ -326,8 +326,8 @@ func withRoute(k string, answers ...answer) map[string][]answer {
 	return routes
 }
 
-func nodesOfType(res framework.Result, kind string) map[string]framework.Node {
-	out := map[string]framework.Node{}
+func nodesOfType(res collectorclient.Result, kind string) map[string]collectorclient.Node {
+	out := map[string]collectorclient.Node{}
 	for _, n := range res.Nodes {
 		if n.Type == kind {
 			out[n.ID] = n
@@ -336,8 +336,8 @@ func nodesOfType(res framework.Result, kind string) map[string]framework.Node {
 	return out
 }
 
-func edges(res framework.Result, kind string) map[string]framework.Edge {
-	out := map[string]framework.Edge{}
+func edges(res collectorclient.Result, kind string) map[string]collectorclient.Edge {
+	out := map[string]collectorclient.Edge{}
 	for _, e := range res.Edges {
 		if e.Type == kind {
 			out[e.FromID+" -> "+e.ToID] = e

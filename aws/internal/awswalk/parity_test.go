@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // parity_test.go — THE PARITY CENSUS, which is this collector's coverage gate.
@@ -273,7 +273,7 @@ func TestParity_EveryEdgeCarriesTheCollectMethod(t *testing.T) {
 func TestParity_WalkIsCompleteOverAHealthyAccount(t *testing.T) {
 	res := runWalk(t, fixtureClients(), Params{})
 	if !res.Complete.IsAsserted() {
-		t.Fatal("the walk returned an unasserted Completeness, which the framework refuses")
+		t.Fatal("the walk returned an unasserted Completeness, which the collectorclient module refuses")
 	}
 	if !res.Complete.IsComplete() {
 		t.Fatalf("a walk over an account where every service answered must assert COMPLETE; it asserted "+
@@ -283,7 +283,7 @@ func TestParity_WalkIsCompleteOverAHealthyAccount(t *testing.T) {
 
 // fixtureResult is a convenience for tests that need the fixture walk's result
 // without re-running it in every subtest.
-func fixtureResult(t *testing.T) framework.Result {
+func fixtureResult(t *testing.T) collectorclient.Result {
 	t.Helper()
 	return runWalk(t, fixtureClients(), Params{})
 }

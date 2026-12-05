@@ -10,8 +10,7 @@ import (
 
 // params_test.go — one arm per refusal, each checked for naming the offending
 // value AND what would have worked. An error that says only "invalid" leaves an
-// operator with nothing to change, because the tool call they would fix is one
-// they never see.
+// operator reading a scheduler's stderr with nothing to change.
 
 func TestParamsRefusals(t *testing.T) {
 	for _, tc := range []struct {

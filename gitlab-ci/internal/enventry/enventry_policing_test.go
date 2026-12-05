@@ -41,8 +41,7 @@ import (
 //
 // IT IS THE CREDENTIAL FILE. Everything else in this module is written against
 // injected values — the provider client, the enumerations, the walk — so a second
-// file reading the environment would be a second, undeclared input to a collector
-// whose whole environment is what its config entry names.
+// file reading the environment would be a second, undeclared input.
 const theOneFileThatReadsTheEnvironment = "internal/glclients/glclients.go"
 
 // TestExactlyOneFileInThisModuleTouchesTheEnvironment is the census, with its
@@ -93,13 +92,12 @@ func f() (string, string) {
 			}
 			for _, site := range sites {
 				if site.file != theOneFileThatReadsTheEnvironment {
-					t.Errorf("%s:%d reads the process environment, and the only file permitted to is %s. "+
-						"A stdio collector's whole environment is what its config entry declares, so a "+
-						"second reader is a second undeclared input",
+					t.Errorf("%s:%d reads the process environment, and the only file permitted to is %s; "+
+						"a second reader is a second undeclared input",
 						site.file, site.line, theOneFileThatReadsTheEnvironment)
 				}
 				if site.name != "" && !enventry.IsDeclared(site.name) {
-					t.Errorf("%s:%d reads %q, which this collector's entry does not declare",
+					t.Errorf("%s:%d reads %q, which this collector's enventry package does not declare",
 						site.file, site.line, site.name)
 				}
 			}

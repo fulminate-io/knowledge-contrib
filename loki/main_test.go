@@ -3,118 +3,110 @@
 package main
 
 import (
-	"context"
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
-	"fmt"
+	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"google.golang.org/protobuf/encoding/protojson"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
-	"github.com/fulminate-io/knowledge-contrib/framework/frameworktest"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient/collectortest"
+	knowledgev1 "github.com/fulminate-io/knowledge-contrib/common/collectorclient/knowledge/v1"
 	"github.com/fulminate-io/knowledge-contrib/loki/internal/collect"
 )
 
-// main_test.go — the STDIO arm.
+// main_test.go — the PROGRAM arm.
 //
-// THE PROVIDER UNDER TEST IS A REAL CHILD PROCESS speaking JSON-RPC over its own
-// pipes, and it is THIS TEST BINARY re-executed: TestMain reads one switch
-// variable and, when it is set, serves a collector through the framework's own
-// ServeStdio entry point instead of running tests. That is the same entry point
-// main() calls — census_test.go asserts the two are the same call — so the arm
-// exercises the shipped path rather than an approximation of it, with no
-// compile step and no module scaffolding in a temporary directory.
-//
-// STDOUT IS THE PROTOCOL STREAM: the child writes nothing to it but JSON-RPC,
-// and every diagnostic goes to stderr.
+// THE PROGRAM UNDER TEST IS THIS TEST BINARY re-executed: TestMain reads one
+// switch variable and, when it is set, runs the module's own main() with the
+// real collector instead of running tests. The child reads a fake Loki served
+// by the test and sends what it built to a recording collector service.
 
-const (
-	// childModeEnv switches this binary from "run tests" to "be a collector".
-	childModeEnv = "KN_LOKI_COLLECTOR_TEST_MODE"
-	// childNoiseEnv makes the child write a line to STDERR before serving, so a
-	// clean-stdout assertion is distinguishable from a child that wrote nothing
-	// at all.
-	childNoiseEnv = "KN_LOKI_COLLECTOR_TEST_STDERR_NOISE"
+// programModeEnv switches this binary from "run tests" to "be the program".
+const programModeEnv = "KN_LOKI_COLLECTOR_PROGRAM_MODE"
 
-	childModeReal = "real"
-)
-
-// TestMain runs this package's tests under an EMPTY goleak allowlist, or serves
-// a collector when the switch is set.
+// TestMain runs this package's tests under an EMPTY goleak allowlist, or runs
+// main() when the switch is set.
 func TestMain(m *testing.M) {
-	if os.Getenv(childModeEnv) == childModeReal {
-		serveChild(&collect.Collector{})
+	if os.Getenv(programModeEnv) == "main" {
+		main()
 	}
-	frameworktest.VerifyNoGoroutineLeaks(m)
+	collectortest.VerifyNoGoroutineLeaks(m)
 }
 
-func serveChild(c framework.Collector[collect.Params]) {
-	if os.Getenv(childNoiseEnv) != "" {
-		fmt.Fprintln(os.Stderr, "knowledge-collector-loki: a diagnostic on stderr, where diagnostics go")
-	}
-	if err := framework.ServeStdio(context.Background(), c); err != nil {
-		fmt.Fprintf(os.Stderr, "knowledge-collector-loki: %v\n", err)
-		os.Exit(1)
-	}
-	os.Exit(0)
+// programRun is one run of the program: its exit status and its output.
+type programRun struct {
+	code           int
+	stdout, stderr string
 }
 
-// child spawns this test binary as a collector with EXACTLY the environment
-// supplied, and returns a connected MCP session.
-//
-// THE CHILD'S ENVIRONMENT IS THE SUPPLIED MAP AND NOTHING ELSE, which is the
-// config-file contract's own rule: the entry's env block is the child's whole
-// environment, the daemon copies nothing from its own and adds nothing.
-func child(t *testing.T, env map[string]string) *mcp.ClientSession {
+// runProgram runs main() in a child process against svc with args, from a
+// scratch directory, its output captured to files. The child's environment
+// holds the switch, PATH and the two collector service variables and nothing
+// else, so no LOKI_ variable of the machine running the suite reaches it.
+func runProgram(t *testing.T, svc *collectortest.Service, args ...string) programRun {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatalf("locating this test binary: %v", err)
 	}
-	cmd := exec.Command(self)
-	cmd.Env = []string{childModeEnv + "=" + childModeReal}
-	for k, v := range env {
-		cmd.Env = append(cmd.Env, k+"="+v)
-	}
-	cmd.Stderr = os.Stderr
-
-	// THE CHILD'S WORKING DIRECTORY IS OUTSIDE THIS WORKSPACE, for two reasons
-	// that happen to want the same thing.
-	//
-	// It is what the daemon does: a spawned collector's working directory is a
-	// temporary one, so a collector that resolved a relative path would fail in
-	// production and must fail here too.
-	//
-	// And it makes this spawn's cache disposition true by construction rather
-	// than by measurement. The go tool records what the TEST PROCESS opened; a
-	// child's opens are never the test's, so anything the child read would sit
-	// outside this package's cache key. This child cannot read a workspace file
-	// at all: its cwd resolves nowhere near one, and the only files the
-	// collector's own code opens are the paths its environment names, which no
-	// case here sets to a workspace path.
-	cmd.Dir = t.TempDir()
-
-	client := mcp.NewClient(&mcp.Implementation{Name: "loki-collector-suite", Version: "v1"}, nil)
-	session, err := client.Connect(t.Context(), &mcp.CommandTransport{Command: cmd}, nil)
+	dir := t.TempDir()
+	stdoutPath, stderrPath := filepath.Join(dir, "stdout"), filepath.Join(dir, "stderr")
+	stdout, err := os.Create(stdoutPath)
 	if err != nil {
-		t.Fatalf("connecting to the child collector: %v", err)
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = session.Close() })
-	return session
+	stderr, err := os.Create(stderrPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), self, args...)
+	cmd.Env = []string{
+		programModeEnv + "=main",
+		"PATH=" + os.Getenv("PATH"),
+		"KNOWLEDGE_CLIENT_URL=" + svc.URL,
+		"KNOWLEDGE_COLLECTOR_TOKEN=" + svc.Token,
+	}
+	cmd.Dir = dir
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	runErr := cmd.Run()
+	_ = stdout.Close()
+	_ = stderr.Close()
+	out, _ := os.ReadFile(stdoutPath)
+	errOut, _ := os.ReadFile(stderrPath)
+	code := 0
+	if runErr != nil {
+		var exit *exec.ExitError
+		if !errors.As(runErr, &exit) {
+			t.Fatalf("running the program: %v", runErr)
+		}
+		code = exit.ExitCode()
+	}
+	return programRun{code: code, stdout: string(out), stderr: string(errOut)}
 }
 
-// TestTheStdioChildAdvertisesTheToolAndAnswersACall is the stdio arm end to
-// end: a real child process, the real transport, a real Loki behind it.
-func TestTheStdioChildAdvertisesTheToolAndAnswersACall(t *testing.T) {
+// windowParams is the params JSON of a collect of address over the one window
+// every fake Loki here answers.
+func windowParams(address string) string {
+	return `{"address": "` + address + `", "start": "2026-09-07T12:00:00Z", "end": "2026-09-07T13:00:01Z"}`
+}
+
+// checkoutLoki serves one stream, app=checkout, holding one line.
+func checkoutLoki(t *testing.T) *httptest.Server {
+	t.Helper()
 	end := time.Date(2026, 9, 7, 13, 0, 0, 0, time.UTC)
-	loki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"status": "success",
 			"data": map[string]any{"result": []map[string]any{{
@@ -123,130 +115,188 @@ func TestTheStdioChildAdvertisesTheToolAndAnswersACall(t *testing.T) {
 			}}},
 		})
 	}))
-	defer loki.Close()
-
-	session := child(t, map[string]string{childNoiseEnv: "1"})
-
-	list, err := session.ListTools(t.Context(), nil)
-	if err != nil {
-		t.Fatalf("listing tools: %v", err)
-	}
-	_ = toolByName(t, list.Tools, collect.ToolName)
-
-	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-		Name: collect.ToolName,
-		Arguments: map[string]any{
-			"id": "my-collect-id",
-			"params": map[string]any{
-				"address": loki.URL,
-				"start":   "2026-09-07T12:00:00Z",
-				"end":     "2026-09-07T13:00:01Z",
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("calling the tool: %v", err)
-	}
-	if res.IsError {
-		t.Fatalf("the tool call failed: %s", resultText(res))
-	}
-
-	envelope := structuredContent(t, res)
-	nodes, _ := envelope["nodes"].([]any)
-	edges, _ := envelope["edges"].([]any)
-	if len(nodes) == 0 || len(edges) == 0 {
-		t.Fatalf("the result carries %d nodes and %d edges", len(nodes), len(edges))
-	}
-	if complete, ok := envelope["walk_complete"].(bool); !ok || !complete {
-		t.Fatalf("walk_complete = %v, want true", envelope["walk_complete"])
-	}
-
-	// THE FRAMING SURVIVED A RUN THAT ALSO WROTE TO STDERR, which is what makes
-	// "stdout carried only JSON-RPC" a real observation rather than "the child
-	// wrote nothing at all". The child wrote its diagnostic because
-	// childNoiseEnv was set above, and the session still completed a handshake,
-	// a listing and a call.
-	types := map[string]int{}
-	for _, raw := range nodes {
-		n, _ := raw.(map[string]any)
-		types[fmt.Sprint(n["type"])]++
-	}
-	for _, want := range []string{"log-template", "log-stream", "log-chunk", "log-label"} {
-		if types[want] == 0 {
-			t.Fatalf("the result carries no %s node; it carries %v", want, types)
-		}
-	}
+	t.Cleanup(srv.Close)
+	return srv
 }
 
-// TestAWalkFailureIsAToolErrorNotAnEmptySuccess. A collect that could not read
-// its source must reach the client as a refused call: an empty successful
-// result would assert a walk that found nothing, and with the deletion phase
-// enabled that empties the graph.
-func TestAWalkFailureIsAToolErrorNotAnEmptySuccess(t *testing.T) {
-	session := child(t, nil)
-	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-		Name: collect.ToolName,
-		Arguments: map[string]any{
-			"id":     "my-collect-id",
-			"params": map[string]any{"address": "not-a-url", "start": "2026-09-07T12:00:00Z", "end": "2026-09-07T13:00:00Z"},
-		},
-	})
-	if err != nil {
-		t.Fatalf("calling the tool: %v", err)
-	}
-	if !res.IsError {
-		t.Fatalf("a walk against an invalid address returned a successful result: %s", resultText(res))
-	}
-	if !strings.Contains(resultText(res), "scheme") {
-		t.Fatalf("the error does not say what was wrong with the address: %s", resultText(res))
-	}
+// declaredContext is a context answer holding one graph, acct-1, of the first
+// family this module declares, carrying one resource of the node type that
+// family's collector emits.
+func declaredContext(id, symbolName string) map[string]*knowledgev1.CollectorContextFamily {
+	family := collect.DeclaredForeignContext().Families()[0]
+	return map[string]*knowledgev1.CollectorContextFamily{family: {Graphs: []*knowledgev1.CollectorContextGraph{{
+		GraphName: "acct-1",
+		Nodes: []*knowledgev1.CollectorContextNode{{
+			Id: id, Type: collect.DeclaredForeignContext()[family].NodeTypes[0], SymbolName: symbolName,
+		}},
+	}}}}
 }
 
-// TestParamsThatDoNotSatisfyTheAdvertisedSchemaAreRefusedBeforeTheWalk. The
-// generic tool handler validates the arguments against the schema this
-// collector advertised, so a missing required param never reaches the walk.
-func TestParamsThatDoNotSatisfyTheAdvertisedSchemaAreRefusedBeforeTheWalk(t *testing.T) {
-	session := child(t, nil)
-	for _, name := range []string{"address", "start", "end"} {
-		t.Run("without "+name, func(t *testing.T) {
-			params := map[string]any{"address": "http://localhost:1", "start": "2026-09-07T12:00:00Z", "end": "2026-09-07T13:00:00Z"}
-			delete(params, name)
-			res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-				Name:      collect.ToolName,
-				Arguments: map[string]any{"id": "x", "params": params},
-			})
-			if err != nil {
-				t.Fatalf("calling the tool: %v", err)
-			}
-			if !res.IsError {
-				t.Fatalf("params missing %q were accepted: %s", name, resultText(res))
-			}
-			if !strings.Contains(resultText(res), name) {
-				t.Fatalf("the refusal does not name the missing param %q: %s", name, resultText(res))
-			}
-		})
-	}
-}
+// registeredFamilies are the context families this collector's registration
+// asks for.
+var registeredFamilies = []string{"aws", "azure", "k8s"}
 
-func structuredContent(t *testing.T, res *mcp.CallToolResult) map[string]any {
+// collected runs main() against a service holding ctx, which answers at
+// BeginCollect what the registration declared of it, and returns the one
+// finished, complete collection of loki/my-graph it sent. The registration must
+// ask for exactly registeredFamilies.
+func collected(t *testing.T, params string, ctx map[string]*knowledgev1.CollectorContextFamily) collectortest.Collection {
 	t.Helper()
-	raw, err := json.Marshal(res.StructuredContent)
-	if err != nil {
-		t.Fatalf("marshaling the structured content: %v", err)
+	svc := collectortest.NewService(t)
+	svc.Context = ctx
+	got := runProgram(t, svc, "--graph-name", "my-graph", "--params", params)
+	if got.code != 0 {
+		t.Fatalf("the program exited %d\nstdout: %s\nstderr: %s", got.code, got.stdout, got.stderr)
 	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil {
-		t.Fatalf("decoding the structured content: %v", err)
+	regs := svc.Registrations()
+	if len(regs) != 1 {
+		t.Fatalf("the program made %d Register calls, want 1", len(regs))
+	}
+	if families := slices.Sorted(maps.Keys(regs[0].GetSettings().GetContext())); !slices.Equal(families, registeredFamilies) {
+		t.Errorf("the registration asks for the context families %v, want %v", families, registeredFamilies)
+	}
+	cols := svc.Collections()
+	if len(cols) != 1 || !cols[0].Finished || !cols[0].Complete || cols[0].GraphType != "loki" || cols[0].GraphName != "my-graph" {
+		t.Fatalf("collections = %+v, want one finished, complete collection of loki/my-graph; stderr: %s", cols, got.stderr)
+	}
+	return cols[0]
+}
+
+func nodesOfType(c collectortest.Collection, want string) []*knowledgev1.CollectorNode {
+	var out []*knowledgev1.CollectorNode
+	for _, n := range c.Nodes {
+		if n.GetType() == want {
+			out = append(out, n)
+		}
 	}
 	return out
 }
 
-func resultText(res *mcp.CallToolResult) string {
-	var b strings.Builder
-	for _, c := range res.Content {
-		if text, ok := c.(*mcp.TextContent); ok {
-			b.WriteString(text.Text)
+func edgesOfType(c collectortest.Collection, want string) []*knowledgev1.CollectorEdge {
+	var out []*knowledgev1.CollectorEdge
+	for _, e := range c.Edges {
+		if e.GetType() == want {
+			out = append(out, e)
 		}
 	}
-	return b.String()
+	return out
+}
+
+// TestTheProgramSendsItsWalkToTheService runs main() against a fake Loki and a
+// service holding the resource the stream's app label names: the registration
+// asks for the aws, azure and k8s families, the program exits 0, and the one
+// finished, complete collection of loki/my-graph carries the log graph, the
+// proxy for that resource and the EMITTED_BY edge from the label to it, and
+// each chunk's content reaches the service as the base64 of a zstd frame.
+func TestTheProgramSendsItsWalkToTheService(t *testing.T) {
+	loki := checkoutLoki(t)
+	c := collected(t, windowParams(loki.URL), declaredContext("i-0abc123", "checkout"))
+
+	for _, want := range []string{"log-template", "log-stream", "log-chunk", "log-label"} {
+		if len(nodesOfType(c, want)) == 0 {
+			t.Errorf("the collection carries no %s node", want)
+		}
+	}
+	for _, chunk := range nodesOfType(c, "log-chunk") {
+		if got := chunk.GetMetadata()["content_encoding"]; got != "base64+zstd" {
+			t.Errorf("chunk %s content_encoding = %q, want base64+zstd", chunk.GetId(), got)
+		}
+		frame, err := base64.StdEncoding.DecodeString(chunk.GetContent())
+		if err != nil {
+			t.Errorf("chunk %s content did not reach the service as standard base64: %v", chunk.GetId(), err)
+			continue
+		}
+		if !bytes.HasPrefix(frame, []byte{0x28, 0xb5, 0x2f, 0xfd}) {
+			t.Errorf("chunk %s content decodes to %d bytes that are not a zstd frame", chunk.GetId(), len(frame))
+		}
+	}
+	proxies := nodesOfType(c, "proxy")
+	if len(proxies) != 1 || proxies[0].GetId() != "proxy:cloud:acct-1:i-0abc123" {
+		t.Fatalf("proxy nodes = %v, want the one for the declared resource; the context did not reach the walk", proxies)
+	}
+	for key, want := range map[string]string{
+		"foreign_graph": "cloud", "foreign_id": "i-0abc123", "account": "acct-1", "foreign_type": "log-label",
+	} {
+		if got := proxies[0].GetMetadata()[key]; got != want {
+			t.Errorf("proxy metadata %s = %q, want %q", key, got, want)
+		}
+	}
+	emitted := edgesOfType(c, "EMITTED_BY")
+	if len(emitted) != 1 || emitted[0].GetFromId() != "log-label:app=checkout" ||
+		emitted[0].GetToId() != "proxy:cloud:acct-1:i-0abc123" {
+		t.Fatalf("EMITTED_BY edges = %v, want the one from the label node to the proxy", emitted)
+	}
+	// IT IS AN OWN-GRAPH EDGE: both endpoints are ids of this collection.
+	if emitted[0].GetTargetGraph() != "" || emitted[0].GetSourceGraph() != "" {
+		t.Fatalf("EMITTED_BY names a foreign graph (source %q, target %q); the proxy is a node of this collection",
+			emitted[0].GetSourceGraph(), emitted[0].GetTargetGraph())
+	}
+}
+
+// TestTheProgramRegistersTheLogVocabularyAndTheCloudContext: main()'s
+// --print-settings prints the settings a run registers, which declare the log
+// node types and ask for every family this module declares, each with the
+// symbol_name field and the name and service metadata keys.
+func TestTheProgramRegistersTheLogVocabularyAndTheCloudContext(t *testing.T) {
+	svc := collectortest.NewService(t)
+	got := runProgram(t, svc, "--print-settings")
+	if got.code != 0 {
+		t.Fatalf("--print-settings exited %d: %s", got.code, got.stderr)
+	}
+	settings := &knowledgev1.CollectorGraphSettings{}
+	if err := protojson.Unmarshal([]byte(got.stdout), settings); err != nil {
+		t.Fatalf("decoding the printed settings: %v\n%s", err, got.stdout)
+	}
+	for _, want := range []string{"log-template", "log-stream", "log-chunk", "log-label", "proxy"} {
+		if !slices.Contains(settings.GetVocabulary().GetNodeTypes(), want) {
+			t.Errorf("the registration declares no %q node type: %v", want, settings.GetVocabulary().GetNodeTypes())
+		}
+	}
+	for _, family := range collect.DeclaredForeignContext().Families() {
+		req := settings.GetContext()[family]
+		if req == nil {
+			t.Errorf("the registration asks for no %q context: %v", family, settings.GetContext())
+			continue
+		}
+		if !slices.Contains(req.GetNodeFields(), "symbol_name") ||
+			!slices.Contains(req.GetMetadataKeys(), "name") || !slices.Contains(req.GetMetadataKeys(), "service") {
+			t.Errorf("the %q context asks for node fields %v and metadata keys %v, without symbol_name, name and service",
+				family, req.GetNodeFields(), req.GetMetadataKeys())
+		}
+	}
+}
+
+// TestAWalkFailureExitsOneAndFinishesNothing. A collect that could not read its
+// source exits 1 naming the cause, and no collection is finished: an empty
+// finished collection would assert a walk that found nothing and empty the
+// graph.
+func TestAWalkFailureExitsOneAndFinishesNothing(t *testing.T) {
+	svc := collectortest.NewService(t)
+	got := runProgram(t, svc, "--graph-name", "my-graph", "--params",
+		`{"address": "not-a-url", "start": "2026-09-07T12:00:00Z", "end": "2026-09-07T13:00:00Z"}`)
+	if got.code != 1 || !strings.Contains(got.stderr, "scheme") {
+		t.Fatalf("a walk against an invalid address exited %d with %q; want 1 naming what is wrong with the address",
+			got.code, got.stderr)
+	}
+	if cols := svc.Collections(); len(cols) != 1 || cols[0].Finished {
+		t.Fatalf("collections %+v, want one that was not finished", cols)
+	}
+}
+
+// TestAMissingParamIsRefusedNamingIt: a collect missing its address, its start
+// or its end exits 1 naming the missing param, before any read.
+func TestAMissingParamIsRefusedNamingIt(t *testing.T) {
+	for _, tc := range []struct{ missing, params, want string }{
+		{missing: "address", params: `{"start": "2026-09-07T12:00:00Z", "end": "2026-09-07T13:00:00Z"}`, want: "address"},
+		{missing: "start", params: `{"address": "http://localhost:1", "end": "2026-09-07T13:00:00Z"}`, want: "start"},
+		{missing: "end", params: `{"address": "http://localhost:1", "start": "2026-09-07T12:00:00Z"}`, want: "end"},
+	} {
+		t.Run("without "+tc.missing, func(t *testing.T) {
+			svc := collectortest.NewService(t)
+			got := runProgram(t, svc, "--graph-name", "my-graph", "--params", tc.params)
+			if got.code != 1 || !strings.Contains(got.stderr, tc.want) {
+				t.Fatalf("params missing %q exited %d with %q; want 1 naming it", tc.missing, got.code, got.stderr)
+			}
+		})
+	}
 }

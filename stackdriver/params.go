@@ -10,17 +10,14 @@ import (
 // params.go — the COLLECT'S OWN INPUTS: what a caller names and how each is
 // validated.
 //
-// THESE FIELDS RIDE INSIDE `params`, NOT BESIDE IT. The contract's top level is
-// the collect id and this block; the framework advertises the contract's own top
-// level and splices the schema inferred from this struct in as the `params`
-// property. A collector that pushed its inputs up to the top level would tighten
-// the contract's own required list, and every collect the client sends without
-// that key would be refused before the call as a client bug.
+// THESE FIELDS ARE THE JSON OBJECT a person passes as --params or --params-file.
+// The collector client module decodes it into this struct and refuses a key the
+// struct does not name.
 //
-// THE ENTRY BOUND IS AN INPUT AND THE MODULE IMPOSES NONE OF ITS OWN. Collector
-// traffic is MCP to MCP: the client and this process talk to each other and none
-// of what crosses reaches a language model's context, so the reason a cap exists
-// elsewhere — a context budget — does not apply. A collect naming no bound reads
+// THE ENTRY BOUND IS AN INPUT AND THE MODULE IMPOSES NONE OF ITS OWN. What this
+// process sends goes to the knowledge client and none of it reaches a language
+// model's context, so the reason a cap exists elsewhere — a context budget —
+// does not apply. A collect naming no bound reads
 // its source to exhaustion, and a caller naming one gets exactly that number
 // with no ceiling above it.
 //
@@ -91,8 +88,8 @@ type params struct {
 // performs.
 //
 // EVERY REFUSAL NAMES THE VALUE AND WHAT WOULD HAVE WORKED. A collector is
-// driven by a tool call an operator cannot see, so an error that says only
-// "invalid" leaves them with nothing to change.
+// often run by a scheduler whose operator reads only its stderr afterwards, so
+// an error that says only "invalid" leaves them with nothing to change.
 func (p params) toQuery() (logQuery, error) {
 	if p.Project == "" {
 		return logQuery{}, fmt.Errorf(

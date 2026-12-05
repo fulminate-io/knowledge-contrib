@@ -21,27 +21,6 @@ func TestTheClosureIsExactlyThreeNames(t *testing.T) {
 		t.Errorf("the declared closure is %v, want %v with the two credentials in consultation "+
 			"order", names, want)
 	}
-
-	classes := enventry.Classes()
-	if len(classes) != len(names) {
-		t.Errorf("%d names are classed and %d are declared", len(classes), len(names))
-	}
-	for name, want := range map[string]enventry.Class{
-		enventry.PrimaryTokenVariable:  enventry.ClassSecret,
-		enventry.FallbackTokenVariable: enventry.ClassSecret,
-		enventry.BaseURLVariable:       enventry.ClassSelector,
-	} {
-		if classes[name] != want {
-			t.Errorf("%q is classed %q, want %q", name, classes[name], want)
-		}
-	}
-	// THE SELECTOR IS WHY THIS COLLECTOR'S INSTALLED ENTRY HAS AN ENVIRONMENT
-	// BLOCK AT ALL. A module whose whole closure was secret-class would carry
-	// none, and the install suite has a separate case for that shape.
-	if classes[enventry.BaseURLVariable] == enventry.ClassSecret {
-		t.Error("the instance selector is classed as a credential; it names a host, and an " +
-			"installer writes it as a literal")
-	}
 }
 
 // TestTheTokenNamesAreTheCredentialsInConsultationOrder. The resolver walks this

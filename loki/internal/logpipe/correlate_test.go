@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 	"github.com/fulminate-io/knowledge-contrib/common/correlation"
-	"github.com/fulminate-io/knowledge-contrib/framework"
 )
 
 // correlate_test.go — the seam between this module and the common correlation
@@ -73,7 +73,7 @@ func TestTheServiceIdentifyingKeysAreTheCommonDetectorsToo(t *testing.T) {
 
 // correlationFixture is two services logging errors in the same minute, with a
 // declared cloud graph naming both resources and an edge between them.
-func correlationFixture(t *testing.T) (*Graph, []framework.ForeignGraph) {
+func correlationFixture(t *testing.T) (*Graph, []collectorclient.ForeignGraph) {
 	t.Helper()
 	base := time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
 	entries := []Entry{
@@ -86,13 +86,13 @@ func correlationFixture(t *testing.T) (*Graph, []framework.ForeignGraph) {
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
-	cloud := []framework.ForeignGraph{{
+	cloud := []collectorclient.ForeignGraph{{
 		GraphName: "acct-1",
-		Nodes: []framework.ForeignNode{
+		Nodes: []collectorclient.ForeignNode{
 			{ID: "i-checkout", Type: "ec2:instance", SymbolName: "checkout"},
 			{ID: "i-payments", Type: "ec2:instance", SymbolName: "payments"},
 		},
-		Edges: []framework.ForeignEdge{{FromID: "i-checkout", ToID: "i-payments"}},
+		Edges: []collectorclient.ForeignEdge{{FromID: "i-checkout", ToID: "i-payments"}},
 	}}
 	return graph, cloud
 }
@@ -152,7 +152,7 @@ func TestAConfirmedPairBecomesAnEdgeAndAnUnconfirmedOneDoesNot(t *testing.T) {
 	t.Run("the same fixture with no declared edge confirms nothing", func(t *testing.T) {
 		// THE CONTROL, and it varies ONE thing: the same two services, the same
 		// two resources, the same overlap, and no dependency between them.
-		noEdge := []framework.ForeignGraph{{
+		noEdge := []collectorclient.ForeignGraph{{
 			GraphName: cloud[0].GraphName,
 			Nodes:     cloud[0].Nodes,
 		}}
@@ -251,14 +251,14 @@ func TestMalformedPipelineOutputFailsTheWalk(t *testing.T) {
 // "These two resources are connected" is what upgrades a coincidence to a
 // correlation, and connection is symmetric even where the declared edge is not.
 func TestADeclaredEdgeAnswersInBothDirections(t *testing.T) {
-	ctx := NewCloudContext([]framework.ForeignGraph{{
+	ctx := NewCloudContext([]collectorclient.ForeignGraph{{
 		GraphName: "acct-1",
-		Nodes: []framework.ForeignNode{
+		Nodes: []collectorclient.ForeignNode{
 			{ID: "i-a", SymbolName: "checkout"},
 			{ID: "i-b", SymbolName: "payments"},
 			{ID: "i-c", SymbolName: "search"},
 		},
-		Edges: []framework.ForeignEdge{{FromID: "i-a", ToID: "i-b"}},
+		Edges: []collectorclient.ForeignEdge{{FromID: "i-a", ToID: "i-b"}},
 	}})
 	a := Resource{Account: "acct-1", ID: "i-a"}
 	b := Resource{Account: "acct-1", ID: "i-b"}
@@ -286,19 +286,19 @@ func TestADeclaredEdgeAnswersInBothDirections(t *testing.T) {
 // confirm the first graph's pair and emit a CORRELATES_WITH edge no declared
 // graph carries.
 func TestADeclaredEdgeAnswersOnlyForTheGraphThatDeclaredIt(t *testing.T) {
-	ctx := NewCloudContext([]framework.ForeignGraph{
+	ctx := NewCloudContext([]collectorclient.ForeignGraph{
 		{
 			GraphName: "acct-1",
-			Nodes: []framework.ForeignNode{
+			Nodes: []collectorclient.ForeignNode{
 				{ID: "i-1", SymbolName: "checkout"}, {ID: "i-2", SymbolName: "payments"},
 			},
 		},
 		{
 			GraphName: "acct-2",
-			Nodes: []framework.ForeignNode{
+			Nodes: []collectorclient.ForeignNode{
 				{ID: "i-1", SymbolName: "checkout"}, {ID: "i-2", SymbolName: "payments"},
 			},
-			Edges: []framework.ForeignEdge{{FromID: "i-1", ToID: "i-2"}},
+			Edges: []collectorclient.ForeignEdge{{FromID: "i-1", ToID: "i-2"}},
 		},
 	})
 	first := Resource{Account: "acct-1", ID: "i-1"}
@@ -323,15 +323,15 @@ func TestADeclaredEdgeAnswersOnlyForTheGraphThatDeclaredIt(t *testing.T) {
 // resolved resources across whole; the declared edges are within-graph by the
 // block's own shape, so a cross-account pair has no edge that could confirm it.
 func TestTwoAccountsNeverDependOnEachOther(t *testing.T) {
-	ctx := NewCloudContext([]framework.ForeignGraph{
+	ctx := NewCloudContext([]collectorclient.ForeignGraph{
 		{
 			GraphName: "acct-1",
-			Nodes:     []framework.ForeignNode{{ID: "i-a", SymbolName: "checkout"}},
-			Edges:     []framework.ForeignEdge{{FromID: "i-a", ToID: "i-a"}},
+			Nodes:     []collectorclient.ForeignNode{{ID: "i-a", SymbolName: "checkout"}},
+			Edges:     []collectorclient.ForeignEdge{{FromID: "i-a", ToID: "i-a"}},
 		},
 		{
 			GraphName: "acct-2",
-			Nodes:     []framework.ForeignNode{{ID: "i-a", SymbolName: "payments"}},
+			Nodes:     []collectorclient.ForeignNode{{ID: "i-a", SymbolName: "payments"}},
 		},
 	})
 	if ctx.HasDependency(

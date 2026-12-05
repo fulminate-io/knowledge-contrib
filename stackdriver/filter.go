@@ -15,8 +15,8 @@ import (
 // the two severity maps.
 //
 // THE FILTER STRING IS THE ONE INJECTION SURFACE THIS COLLECTOR HAS. Every
-// value in it arrives from a tool call, which is to say from a language model
-// or from whatever drove one, so each is sanitized to a safe character set and
+// value in it arrives from the params a person or a scheduler passed, or a
+// language model writing them, so each is sanitized to a safe character set and
 // then escaped for the quoted-string context it lands in. RawQuery is the one
 // deliberate exception and it is documented as such on the params type: an
 // operator asking for a native filter expression is asking for exactly that.

@@ -1,36 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Command azure is the greenfield knowledge collector for an Azure
-// subscription. It serves one MCP tool over stdio through the collector
-// framework and writes its own custom graph family.
+// Command azure is the knowledge collector for an Azure subscription. Run
+// against a knowledge client, it registers its graph type and sends one
+// collection of the subscription's resources and the relationships between
+// them, then exits.
 //
-// It is installed by writing a config-file entry naming this binary, its tool
-// and the environment its credential chain needs; see README.md for the worked
-// entry and what every variable in it does.
-//
-// STDOUT IS THE PROTOCOL STREAM. Every diagnostic this process writes goes to
-// stderr, because anything printed to stdout corrupts the JSON-RPC framing and
-// reaches an operator as an opaque handshake failure.
+// Credentials come from the Azure default credential chain, which reads this
+// process's environment and the sign-in of the Azure CLI, Azure Developer CLI
+// and Azure PowerShell; see README.md.
 package main
 
 import (
-	"context"
-	"fmt"
 	"os"
-	"os/signal"
-	"syscall"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/azure/internal/azure"
 )
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	if err := framework.ServeStdio(ctx, azure.New()); err != nil {
-		fmt.Fprintf(os.Stderr, "azure collector: %v\n", err)
-		os.Exit(1)
-	}
+	os.Exit(collectorclient.Main(collectorclient.Spec{Name: "azure", Summary: "Azure resource inventory"}, azure.New()))
 }

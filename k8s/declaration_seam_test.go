@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // declaration_seam_test.go — THE DECLARE SIDE AND THE READ SIDE, DRIVEN AS ONE.
@@ -27,17 +27,17 @@ import (
 // client's exact-string filter leaves it.
 
 // blockFromDeclaration builds the block a client WOULD fill for this module's
-// entry, given what the AZURE collector actually emits.
+// declaration, given what the AZURE collector actually emits.
 //
 // azureEmits is the node type the azure collector emits. It is a PARAMETER
 // rather than a constant so the mutation row can drive the same builder with the
 // producer unchanged and the DECLARATION wrong, which is the defect's own shape:
 // the producer was always right.
-func blockFromDeclaration(decl framework.ForeignContextDeclaration, azureEmits, clientID string) framework.ForeignContext {
-	out := framework.ForeignContext{}
+func blockFromDeclaration(decl collectorclient.ForeignContextDeclaration, azureEmits, clientID string) collectorclient.ForeignContext {
+	out := collectorclient.ForeignContext{}
 	for _, family := range decl.Families() {
 		d := decl[family]
-		graph := framework.ForeignGraph{GraphName: family + "-instance"}
+		graph := collectorclient.ForeignGraph{GraphName: family + "-instance"}
 		if family == familyAzure {
 			// THE PRODUCER'S NODE. It enters the slice only when the declaration
 			// names its type, which is the whole subject of this seam.
@@ -45,7 +45,7 @@ func blockFromDeclaration(decl framework.ForeignContextDeclaration, azureEmits, 
 				if declared != azureEmits {
 					continue
 				}
-				node := framework.ForeignNode{}
+				node := collectorclient.ForeignNode{}
 				for _, field := range d.NodeFields {
 					if field == "id" {
 						node.ID = "/subscriptions/sub-abc/resourceGroups/rg/providers/identity/api-identity"
@@ -64,7 +64,7 @@ func blockFromDeclaration(decl framework.ForeignContextDeclaration, azureEmits, 
 				graph.Nodes = append(graph.Nodes, node)
 			}
 		}
-		out[family] = []framework.ForeignGraph{graph}
+		out[family] = []collectorclient.ForeignGraph{graph}
 	}
 	return out
 }
@@ -86,7 +86,7 @@ func TestSeam_TheAzureDeclarationYieldsTheWorkloadIdentityEdge(t *testing.T) {
 	// THE MUTATION, and it is the exact string that shipped: a declaration naming
 	// a type the azure collector does not emit. The producer is unchanged; only
 	// the declaration moves.
-	wrong := framework.ForeignContextDeclaration{}
+	wrong := collectorclient.ForeignContextDeclaration{}
 	for family, d := range declaredForeignContext() {
 		if family == familyAzure {
 			d.NodeTypes = []string{family + "-resource"}
@@ -101,13 +101,13 @@ func TestSeam_TheAzureDeclarationYieldsTheWorkloadIdentityEdge(t *testing.T) {
 			"is what this collector shipped doing")
 }
 
-func countWorkloadIdentityEdges(edges []framework.Edge) int {
+func countWorkloadIdentityEdges(edges []collectorclient.Edge) int {
 	return countEdgesByType(edges)[edgeWorkloadIdentity+"->"+familyAzure]
 }
 
 // countEdgesByType keys on the edge type AND the family its foreign endpoint
 // names, because three distinct shapes share the WORKLOAD_IDENTITY type.
-func countEdgesByType(edges []framework.Edge) map[string]int {
+func countEdgesByType(edges []collectorclient.Edge) map[string]int {
 	out := map[string]int{}
 	for _, e := range edges {
 		family := e.TargetGraph

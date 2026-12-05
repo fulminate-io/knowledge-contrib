@@ -12,10 +12,9 @@ import (
 // params.go — the collect's own parameters and the collect id, validated once
 // and refused loudly.
 
-// Params is the collect tool's parameter object. The framework infers its schema,
-// advertises it inside the contract's input schema, and validates a call's
-// arguments against it before [Collector.Walk] is reached — so a value of the
-// wrong KIND is refused by the schema and never arrives here, and what this file
+// Params is the collect's parameter object, decoded from --params or
+// --params-file before [Collector.Walk] is reached — so a value of the wrong
+// KIND is refused by that decode and never arrives here, and what this file
 // checks is the values a correctly typed call can still get wrong.
 //
 // BOTH ARE POINTERS, and that is the difference between "unset" and "zero". A
@@ -25,9 +24,9 @@ import (
 // into the first.
 type Params struct {
 	// MaxRuns bounds how many recent workflow runs are read PER REPOSITORY.
-	MaxRuns *int `json:"max_runs,omitempty" jsonschema:"how many recent workflow runs to read per repository (default 10, maximum 100)"`
+	MaxRuns *int `json:"max_runs,omitempty"`
 	// MaxDeployments bounds how many recent deployments are read PER REPOSITORY.
-	MaxDeployments *int `json:"max_deployments,omitempty" jsonschema:"how many recent deployments to read per repository (default 20, maximum 100)"`
+	MaxDeployments *int `json:"max_deployments,omitempty"`
 }
 
 // CapCeiling is the largest value either cap may take. It is EXPORTED so this
@@ -82,7 +81,8 @@ func boundedCap(name string, value *int, fallback int) (int, error) {
 // alphanumerics and hyphens, not starting or ending with a hyphen.
 const organizationMaxLen = 39
 
-// validOrganization trims and validates the collect id.
+// validOrganization trims and validates the collect id, which is the
+// program's --graph-name.
 //
 // IT IS VALIDATED HERE RATHER THAN PASSED THROUGH because this id is
 // interpolated into every request path the walk builds AND into every node id it
@@ -95,8 +95,8 @@ func validOrganization(raw string) (string, error) {
 	switch {
 	case org == "":
 		return "", fmt.Errorf(
-			"no organization was named: the collect id IS the GitHub organization to enumerate, " +
-				"and it is also the graph this collect writes into. This collector reads no " +
+			"no organization was named: --graph-name IS the GitHub organization to enumerate, " +
+				"and it is also the graph this collection writes into. This collector reads no " +
 				"environment variable to resolve one, so there is nothing to fall back to")
 	case len(org) > organizationMaxLen:
 		return "", fmt.Errorf(

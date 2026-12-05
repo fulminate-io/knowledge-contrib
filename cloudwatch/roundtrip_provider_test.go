@@ -7,6 +7,8 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
+
+	knowledgev1 "github.com/fulminate-io/knowledge-contrib/common/collectorclient/knowledge/v1"
 )
 
 // roundtrip_provider_test.go — the child process the round-trip test drives: the
@@ -31,9 +33,9 @@ func roundTripEvents() []recordedGroup {
 //
 // NOTHING ELSE IS SUBSTITUTED. The walk, the resolution and the emission are the
 // production ones, and the foreign context reaches them the way it reaches them
-// in production — decoded from the call's envelope by the framework and handed
-// over as an argument. That is what makes this a round trip rather than a unit
-// test with extra steps.
+// in production — answered by BeginCollect, converted by the collector client
+// module and handed over as an argument. That is what makes this a round trip
+// rather than a unit test with extra steps.
 func roundTripCollector() *Collector { return recordedCollector(roundTripEvents()) }
 
 // recordedCollector is the SHIPPED collector with its client substituted for the
@@ -108,11 +110,11 @@ func correlationEvents() []recordedGroup {
 	}
 }
 
-// correlationBlock is the declared cloud context those two services resolve
-// against. withEdge decides whether the dependency between the two resources is
+// correlationBlock is the context answer those two services resolve against.
+// withEdge decides whether the dependency between the two resources is
 // declared, which is the only difference between the confirmed arm and its
 // control.
-func correlationBlock(withEdge bool) map[string]any {
+func correlationBlock(withEdge bool) map[string]*knowledgev1.CollectorContextFamily {
 	return correlationBlockDirected(withEdge, false)
 }
 
@@ -124,27 +126,17 @@ func correlationBlock(withEdge bool) map[string]any {
 // which is not the operator's to predict. The context records each declared edge
 // in both directions for that reason, and only a fixture that declares it the
 // OTHER way round can observe it.
-func correlationBlockDirected(withEdge, reversed bool) map[string]any {
-	edges := []any{}
+func correlationBlockDirected(withEdge, reversed bool) map[string]*knowledgev1.CollectorContextFamily {
+	var edges []*knowledgev1.CollectorContextEdge
 	if withEdge {
 		from, to := correlationResourceA, correlationResourceB
 		if reversed {
 			from, to = to, from
 		}
-		edges = append(edges, map[string]any{"from_id": from, "to_id": to})
+		edges = append(edges, &knowledgev1.CollectorContextEdge{FromId: from, ToId: to})
 	}
-	return map[string]any{"cloud": []any{map[string]any{
-		"graph_name": correlationAccount,
-		"nodes": []any{
-			map[string]any{
-				"id": correlationResourceA, "symbol_name": correlationServiceA,
-				"metadata": map[string]any{"resource_type": "lambda:function"},
-			},
-			map[string]any{
-				"id": correlationResourceB, "symbol_name": correlationServiceB,
-				"metadata": map[string]any{"resource_type": "ecs:service"},
-			},
-		},
-		"edges": edges,
-	}}}
+	return awsContext(correlationAccount, []*knowledgev1.CollectorContextNode{
+		contextNode(correlationResourceA, correlationServiceA, "lambda:function"),
+		contextNode(correlationResourceB, correlationServiceB, "ecs:service"),
+	}, edges)
 }

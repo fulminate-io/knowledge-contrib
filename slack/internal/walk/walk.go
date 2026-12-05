@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package walk is the Slack collector's implementation of the framework's
-// collector interface. A walk validates the collect's params, reads the token,
+// Package walk is the Slack collector's implementation of the collectorclient
+// Collector interface. A walk validates the collect's params, reads the token,
 // reads every named channel, thread and search query to its last page, reads
 // each distinct poster once, and returns the graph with its completeness
 // assertion.
@@ -14,32 +14,20 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/slack/internal/slackapi"
 )
 
-// Collector is the walk the framework serves.
+// Collector is the Slack walk.
 type Collector struct {
 	// Client builds the API client a walk reads through from the token. Nil
 	// means [slackapi.New].
 	Client ClientBuilder
-	// ToolName is the served tool's name. Empty means the framework default.
-	ToolName string
 }
 
 // ClientBuilder builds the API client for one walk.
 type ClientBuilder func(token string) *slackapi.Client
-
-// Tool names the MCP tool this collector serves.
-func (c Collector) Tool() framework.ToolSpec {
-	return framework.ToolSpec{
-		Name: c.ToolName,
-		Description: "Read Slack channels, single threads and search.messages queries with your own Slack token: " +
-			"the channels, every message and thread reply in the optional time window, and the users who posted them.",
-		Summary: "Slack channels, threads and message searches",
-	}
-}
 
 // tokenRejections are the `error` codes with which Slack refuses the token
 // itself.
@@ -56,14 +44,14 @@ var methodScopes = map[string]string{
 
 // Walk reads the collect's targets in the order channels, threads, searches,
 // then the posters' profiles.
-func (c Collector) Walk(ctx context.Context, _ string, params Params, _ framework.ForeignContext) (framework.Result, error) {
+func (c Collector) Walk(ctx context.Context, _ string, params Params, _ collectorclient.ForeignContext) (collectorclient.Result, error) {
 	w, err := params.validate()
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 	tok, err := token()
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 	build := c.Client
 	if build == nil {
@@ -71,10 +59,10 @@ func (c Collector) Walk(ctx context.Context, _ string, params Params, _ framewor
 	}
 	wk := &walker{client: build(tok), window: w, graph: newGraph(), infoRead: map[string]bool{}}
 	if err := wk.run(ctx, params); err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 	nodes, edges := wk.graph.result()
-	return framework.Result{Nodes: nodes, Edges: edges, Complete: wk.completeness()}, nil
+	return collectorclient.Result{Nodes: nodes, Edges: edges, Complete: wk.completeness()}, nil
 }
 
 // walker carries one walk's state.
@@ -122,15 +110,15 @@ func (wk *walker) stopped(ctx context.Context) bool {
 	return false
 }
 
-func (wk *walker) completeness() framework.Completeness {
+func (wk *walker) completeness() collectorclient.Completeness {
 	marks := slices.Clone(wk.incomplete)
 	if wk.cancelled != nil {
 		marks = append(marks, fmt.Sprintf("the walk was cancelled before it finished: %v", wk.cancelled))
 	}
 	if len(marks) == 0 {
-		return framework.Complete()
+		return collectorclient.Complete()
 	}
-	return framework.Incomplete(fmt.Sprintf("%d read(s) did not return their whole scope: %s",
+	return collectorclient.Incomplete(fmt.Sprintf("%d read(s) did not return their whole scope: %s",
 		len(marks), strings.Join(marks, "; ")))
 }
 

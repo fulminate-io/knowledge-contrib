@@ -8,9 +8,8 @@ import (
 	"strings"
 )
 
-// Params is what a collect names. Every field carries omitempty, so the
-// inferred schema requires none of them; validate refuses a collect that names
-// no page, database, data source or title search.
+// Params is what a collect names. Every field is optional; validate refuses a
+// collect that names no page, database, data source or title search.
 type Params struct {
 	// Pages are page ids; each page is read with every block and comment.
 	Pages []string `json:"pages,omitempty"`

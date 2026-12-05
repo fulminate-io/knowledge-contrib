@@ -12,18 +12,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 	"github.com/fulminate-io/knowledge-contrib/loki/internal/logpipe"
 	"github.com/fulminate-io/knowledge-contrib/loki/internal/lokiapi"
 )
 
 // collector_test.go — the params refusals and the walk end to end against a
-// fake Loki. The advertised schema is schema_test.go's.
+// fake Loki.
 
 // TestParamsRefusals covers every arm of the validation, each naming what is
-// wrong. The knowledge client's own pre-call check enforces that the address is
-// a required string and nothing about what the string says, so every refusal
-// below is this collector's own.
+// wrong. The params decoding refuses an unknown key and a value of the wrong
+// JSON type and nothing about what a string says, so every refusal below is
+// this collector's own.
 func TestParamsRefusals(t *testing.T) {
 	valid := Params{Address: "http://localhost:3100", Start: "2026-09-07T12:00:00Z", End: "2026-09-07T13:00:00Z"}
 	cases := []struct {
@@ -159,7 +159,7 @@ func TestWalkProducesTheLogGraph(t *testing.T) {
 		Address: srv.URL,
 		Start:   "2026-09-07T12:00:00Z",
 		End:     "2026-09-07T13:00:01Z",
-	}, framework.ForeignContext{})
+	}, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("Walk: %v", err)
 	}
@@ -215,11 +215,11 @@ func TestTheCollectIDDoesNotReachTheEmittedNodes(t *testing.T) {
 	c := &Collector{Lookup: func(string) (string, bool) { return "", false }}
 	params := Params{Address: srv.URL, Start: "2026-09-07T12:00:00Z", End: "2026-09-07T13:00:01Z"}
 
-	first, err := c.Walk(context.Background(), "collect-a", params, framework.ForeignContext{})
+	first, err := c.Walk(context.Background(), "collect-a", params, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("Walk: %v", err)
 	}
-	second, err := c.Walk(context.Background(), "collect-b", params, framework.ForeignContext{})
+	second, err := c.Walk(context.Background(), "collect-b", params, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("Walk: %v", err)
 	}
@@ -248,7 +248,7 @@ func TestWalkFailsRatherThanReturningAnEmptyResult(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := c.Walk(context.Background(), "id", tc.params, framework.ForeignContext{})
+			got, err := c.Walk(context.Background(), "id", tc.params, collectorclient.ForeignContext{})
 			if err == nil {
 				t.Fatal("the walk returned no error")
 			}
@@ -274,7 +274,7 @@ func TestAMalformedEnvironmentFailsTheCollectRatherThanBeingIgnored(t *testing.T
 	}}
 	_, err := c.Walk(context.Background(), "id", Params{
 		Address: "http://localhost:3100", Start: "2026-09-07T12:00:00Z", End: "2026-09-07T13:00:00Z",
-	}, framework.ForeignContext{})
+	}, collectorclient.ForeignContext{})
 	if err == nil {
 		t.Fatal("a malformed environment value was ignored")
 	}
@@ -283,31 +283,8 @@ func TestAMalformedEnvironmentFailsTheCollectRatherThanBeingIgnored(t *testing.T
 	}
 }
 
-// TestTheToolIsNamedAndDescribed covers the config entry's `tool` field, which
-// an operator copies into their entry by hand.
-func TestTheToolIsNamedAndDescribed(t *testing.T) {
-	spec := (&Collector{}).Tool()
-	// THE LITERAL, not the constant: comparing the served name against the
-	// constant it is built from is a subject supplying its own answer key, and
-	// it passes just as loudly when the constant is the empty string — which
-	// would serve the framework's default name and make an operator's config
-	// entry name a tool this collector does not advertise.
-	if spec.Name != "collect_loki_logs" {
-		t.Fatalf("the tool is named %q, want %q", spec.Name, "collect_loki_logs")
-	}
-	if ToolName != spec.Name {
-		t.Fatalf("the exported ToolName is %q and the served name is %q", ToolName, spec.Name)
-	}
-	if spec.Description == "" {
-		t.Fatal("the tool carries no description; an operator installing it reads that line")
-	}
-	if !strings.Contains(spec.Description, "Loki") {
-		t.Fatalf("the description does not say what it collects: %q", spec.Description)
-	}
-}
-
 // TestAnIncompleteReadReachesTheResultsCompletenessAssertion is the collector's
-// own plumbing of the reader's completeness onto the envelope, which nothing
+// own plumbing of the reader's completeness onto the result, which nothing
 // else covers: the reader's arms are tested where the reader lives, and this is
 // the row that says the walk carries the answer rather than asserting complete
 // unconditionally.
@@ -334,7 +311,7 @@ func TestAnIncompleteReadReachesTheResultsCompletenessAssertion(t *testing.T) {
 	c := &Collector{Lookup: func(string) (string, bool) { return "", false }}
 	got, err := c.Walk(context.Background(), "id", Params{
 		Address: srv.URL, Start: "2026-09-07T12:00:00Z", End: "2026-09-07T13:00:00Z",
-	}, framework.ForeignContext{})
+	}, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("Walk: %v", err)
 	}
@@ -345,7 +322,7 @@ func TestAnIncompleteReadReachesTheResultsCompletenessAssertion(t *testing.T) {
 		t.Fatal("the walk asserted COMPLETE over a read that reported itself incomplete")
 	}
 	if got.Complete.Reason() == "" {
-		t.Fatal("the incomplete assertion carries no reason; the framework refuses one and the operator learns nothing")
+		t.Fatal("the incomplete assertion carries no reason; the collector client refuses one and the operator learns nothing")
 	}
 	if !strings.Contains(got.Complete.Reason(), "all carry the timestamp") {
 		t.Fatalf("the reason does not say why the read stopped: %q", got.Complete.Reason())

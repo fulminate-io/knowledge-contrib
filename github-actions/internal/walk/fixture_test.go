@@ -40,6 +40,8 @@ type recordingAPI struct {
 	// secretsFailure, when set, is returned only by the repository-secrets read,
 	// which is the input class the completeness fix rests on.
 	secretsFailure error
+	// deployments is what the deployments read answers; nil answers none.
+	deployments []*gogithub.Deployment
 }
 
 func (r *recordingAPI) build(context.Context) (collect.API, func(), error) {
@@ -79,7 +81,7 @@ func (r *recordingAPI) ListDeployments(
 	r.mu.Lock()
 	r.deploymentsPerPage = opts.PerPage
 	r.mu.Unlock()
-	return nil, &gogithub.Response{}, nil
+	return r.deployments, &gogithub.Response{}, nil
 }
 
 func (r *recordingAPI) ListWorkflows(

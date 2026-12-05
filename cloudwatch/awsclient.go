@@ -8,6 +8,8 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
+
+	"github.com/fulminate-io/knowledge-contrib/cloudwatch/internal/sdktls"
 )
 
 // awsclient.go — GETTING A CREDENTIAL, AND FAILING LOUDLY WHEN THERE IS NONE.
@@ -15,9 +17,9 @@ import (
 // THE DEFAULT CHAIN IS THE ONLY ROUTE. There is no key parameter, no profile
 // parameter and no static-credentials provider: a credential value never rides
 // the collect, and the operator supplies one the way every other AWS tool on
-// the machine gets one — through the environment this collector's config entry
-// declares. That is why the module does not require aws-sdk-go-v2/credentials
-// at all; adding it back would add a second route.
+// the machine gets one — through the environment and the shared files the AWS
+// default chain reads. That is why the module does not import
+// aws-sdk-go-v2/credentials at all; adding it back would add a second route.
 
 // newDefaultChainClient builds a CloudWatch Logs client for one region from the
 // AWS default credential chain.
@@ -38,7 +40,7 @@ func newDefaultChainClient(ctx context.Context, region string) (*cloudwatchlogs.
 		opts = append(opts, config.WithRegion(region))
 	}
 
-	cfg, err := config.LoadDefaultConfig(ctx, opts...)
+	cfg, err := config.LoadDefaultConfig(ctx, append(opts, sdktls.AWS())...)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"cloudwatch: loading AWS configuration from the default credential chain failed: %w", err)
@@ -50,13 +52,13 @@ func newDefaultChainClient(ctx context.Context, region string) (*cloudwatchlogs.
 				"the chain reads, in order, the environment variables, the shared credentials and config files "+
 				"under $HOME/.aws, a web-identity or SSO session, the container credential endpoint and the EC2 "+
 				"instance metadata service — this collector supplies none of them itself, so the names it needs "+
-				"must be listed with their values in its entry in the collector configuration file: %w", err)
+				"must be set in the environment it runs in: %w", err)
 	}
 
 	if cfg.Region == "" {
 		return nil, fmt.Errorf(
-			"cloudwatch: no AWS region resolved; set params.region on the collect, or declare AWS_REGION " +
-				"or AWS_DEFAULT_REGION in this collector's configuration entry")
+			"cloudwatch: no AWS region resolved; set params.region, or set AWS_REGION " +
+				"or AWS_DEFAULT_REGION in the environment this collector runs in")
 	}
 
 	return cloudwatchlogs.NewFromConfig(cfg), nil

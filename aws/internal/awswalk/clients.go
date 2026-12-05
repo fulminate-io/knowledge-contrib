@@ -90,7 +90,7 @@ type Clients struct {
 // credential chain resolves once, and each client inherits the same credentials,
 // region and endpoint resolution. That is also what makes an endpoint override —
 // AWS_ENDPOINT_URL, or a per-service AWS_ENDPOINT_URL_<SERVICE> — reach every
-// client, which is why those names are in the example entry's environment block.
+// client.
 func NewClients(cfg aws.Config) *Clients {
 	return &Clients{
 		ACM:            acm.NewFromConfig(cfg),

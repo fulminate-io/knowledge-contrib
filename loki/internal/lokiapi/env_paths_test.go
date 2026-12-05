@@ -25,9 +25,8 @@ import (
 // two content arms between "unreadable" and "read": a token file that holds
 // nothing, which would otherwise become an empty Authorization header, and a
 // certificate authority file holding no PEM. Nothing upstream sees such a
-// failure: the collector runs as a spawned child whose working directory is a
-// temporary one and whose environment is exactly its config entry, so a
-// mistyped path would otherwise become a transport failure the operator cannot
+// failure: the collector often runs from a scheduler whose operator reads only
+// its stderr, so a mistyped path would otherwise become a transport failure the operator cannot
 // trace back to what they wrote.
 //
 // EACH CASE ASSERTS THE ERROR'S OWN TEXT, not merely that the variable and the

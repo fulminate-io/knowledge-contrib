@@ -8,7 +8,7 @@ import (
 
 	gogithub "github.com/google/go-github/v68/github"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 	"github.com/fulminate-io/knowledge-contrib/github-actions/internal/ghgraph"
 )
 
@@ -271,10 +271,10 @@ func plainAddressTells() []string { return []string{`"email"`, `"Email"`} }
 // withPlantedDetail returns the walk's nodes with one extra copy whose detail
 // document carries the planted address, so the plant travels the same path a
 // real leak would rather than an easier one.
-func withPlantedDetail(nodes []framework.Node, detail string) []framework.Node {
+func withPlantedDetail(nodes []collectorclient.Node, detail string) []collectorclient.Node {
 	planted := nodes[0]
 	planted.Content = detail
-	return append([]framework.Node{planted}, nodes...)
+	return append([]collectorclient.Node{planted}, nodes...)
 }
 
 // TestAnObjectThatNamesNoPersonMintsNothing is the empty arm, on every one of the
@@ -327,13 +327,13 @@ func TestAnObjectThatNamesNoPersonMintsNothing(t *testing.T) {
 
 // builtNodesByID runs the whole fixture organization through the graph builder
 // and indexes the result, which is where deduplication has happened.
-func builtNodesByID(t *testing.T) map[string]framework.Node {
+func builtNodesByID(t *testing.T) map[string]collectorclient.Node {
 	t.Helper()
 	nodes, _, err := ghgraph.Build(walkTheFixtureOrganization(t))
 	if err != nil {
 		t.Fatalf("building the fixture walk: %v", err)
 	}
-	out := make(map[string]framework.Node, len(nodes))
+	out := make(map[string]collectorclient.Node, len(nodes))
 	for _, node := range nodes {
 		out[node.ID] = node
 	}

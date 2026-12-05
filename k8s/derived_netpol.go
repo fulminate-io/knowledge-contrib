@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // derived_netpol.go — RESTRICTS_INGRESS and RESTRICTS_EGRESS: which pods a
@@ -59,10 +59,10 @@ func policyDirections(meta map[string]string) (ingress, egress bool) {
 // rather than an oversight: matching every pod in the namespace from an absent
 // key would be indistinguishable from matching every pod because the key failed
 // to parse, and the second is a fan-out across the whole namespace.
-func buildNetworkPolicyRestrictionEdges(nodes []framework.Node) []framework.Edge {
+func buildNetworkPolicyRestrictionEdges(nodes []collectorclient.Node) []collectorclient.Edge {
 	pods := podsByNamespace(nodes)
 
-	var out []framework.Edge
+	var out []collectorclient.Edge
 	for i := range nodes {
 		n := &nodes[i]
 		if n.Metadata["resource_type"] != "NetworkPolicy" {
@@ -81,10 +81,10 @@ func buildNetworkPolicyRestrictionEdges(nodes []framework.Node) []framework.Edge
 				continue
 			}
 			if ingress {
-				out = append(out, framework.Edge{FromID: n.ID, ToID: pod.ID, Type: edgeRestrictsIngress})
+				out = append(out, collectorclient.Edge{FromID: n.ID, ToID: pod.ID, Type: edgeRestrictsIngress})
 			}
 			if egress {
-				out = append(out, framework.Edge{FromID: n.ID, ToID: pod.ID, Type: edgeRestrictsEgress})
+				out = append(out, collectorclient.Edge{FromID: n.ID, ToID: pod.ID, Type: edgeRestrictsEgress})
 			}
 		}
 	}
@@ -122,7 +122,7 @@ type labelSelector struct {
 
 // decodeNetworkPolicy decodes a policy node's body, reporting failure rather
 // than yielding a zero value that would silently emit nothing.
-func decodeNetworkPolicy(n *framework.Node) (netpolSpec, bool) {
+func decodeNetworkPolicy(n *collectorclient.Node) (netpolSpec, bool) {
 	if n.Content == "" {
 		return netpolSpec{}, false
 	}

@@ -245,26 +245,26 @@ func relativeToModule(t *testing.T, path string) string {
 	return relative
 }
 
-// incompleteReasonShapes are the ways framework.Incomplete can be called with a
-// reason that says nothing.
+// incompleteReasonShapes are the ways collectorclient.Incomplete can be called
+// with a reason that says nothing.
 //
 // WHY THIS BELONGS BESIDE THE SWALLOW CENSUS. Both are the same defect one step
 // apart: a swallowed error is a walk that does not know it missed something, and
 // an EMPTY incompleteness reason is a walk that knows and cannot say. The
-// framework refuses the second when the envelope is encoded, naming the
-// collector — so an empty reason does not mark a collect, it FAILS one, turning
-// a partial read into a failed collect at the point where the operator can least
-// tell why.
+// collector client module refuses the second before the collection is sent,
+// naming the collector — so an empty reason does not mark a collect, it FAILS
+// one, turning a partial read into a failed collect at the point where the
+// operator can least tell why.
 //
 // THE PROPERTY HOLDS TODAY BY COUNT: this module has exactly one call site and
 // its argument is a non-empty format. What no unit test covers is the NEXT call
 // site, which is what a shape census is for.
 var incompleteReasonShapes = []swallowedShape{
 	{
-		name: "a framework.Incomplete call with no argument, or with an empty string literal",
+		name: "a collectorclient.Incomplete call with no argument, or with an empty string literal",
 		found: func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
-			if !ok || !isFrameworkIncomplete(call.Fun) {
+			if !ok || !isIncompleteCall(call.Fun) {
 				return false
 			}
 			if len(call.Args) == 0 {
@@ -276,14 +276,15 @@ var incompleteReasonShapes = []swallowedShape{
 	},
 }
 
-// isFrameworkIncomplete reports whether an expression names framework.Incomplete.
-func isFrameworkIncomplete(fun ast.Expr) bool {
+// isIncompleteCall reports whether an expression names
+// collectorclient.Incomplete.
+func isIncompleteCall(fun ast.Expr) bool {
 	selector, ok := fun.(*ast.SelectorExpr)
 	if !ok || selector.Sel.Name != "Incomplete" {
 		return false
 	}
 	pkg, ok := selector.X.(*ast.Ident)
-	return ok && pkg.Name == "framework"
+	return ok && pkg.Name == "collectorclient"
 }
 
 // isEmptyStringLiteral reports whether a string literal's VALUE is empty, in
@@ -303,9 +304,9 @@ func TestNoIncompleteWalkCarriesAnEmptyReason(t *testing.T) {
 	// THE KNOWN POSITIVE, driven through the same matcher in the same run over a
 	// planted source that carries each spelling.
 	for _, planted := range []string{
-		"package p\nfunc f() any { return framework.Incomplete() }",
-		"package p\nfunc f() any { return framework.Incomplete(\"\") }",
-		"package p\nfunc f() any { return framework.Incomplete(`   `) }",
+		"package p\nfunc f() any { return collectorclient.Incomplete() }",
+		"package p\nfunc f() any { return collectorclient.Incomplete(\"\") }",
+		"package p\nfunc f() any { return collectorclient.Incomplete(`   `) }",
 	} {
 		parsed, err := parser.ParseFile(token.NewFileSet(), "planted.go", planted, 0)
 		if err != nil {
@@ -325,7 +326,7 @@ func TestNoIncompleteWalkCarriesAnEmptyReason(t *testing.T) {
 	}
 
 	// AND THE CALL SITE EXISTS, so a census over a module that stopped calling
-	// framework.Incomplete at all cannot report clean for the wrong reason.
+	// collectorclient.Incomplete at all cannot report clean for the wrong reason.
 	var callSites int
 	var hits []string
 	for _, path := range files {
@@ -337,7 +338,7 @@ func TestNoIncompleteWalkCarriesAnEmptyReason(t *testing.T) {
 		relative := relativeToModule(t, path)
 		ast.Inspect(file, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
-			if !ok || !isFrameworkIncomplete(call.Fun) {
+			if !ok || !isIncompleteCall(call.Fun) {
 				return true
 			}
 			callSites++
@@ -348,13 +349,13 @@ func TestNoIncompleteWalkCarriesAnEmptyReason(t *testing.T) {
 		})
 	}
 	if callSites == 0 {
-		t.Fatal("this module calls framework.Incomplete nowhere. A walk with no incompleteness " +
+		t.Fatal("this module calls collectorclient.Incomplete nowhere. A walk with no incompleteness " +
 			"arm asserts it saw the whole workspace on every input, which is what lets the " +
 			"server delete what a refused read could not carry")
 	}
 	if len(hits) > 0 {
 		t.Errorf(`%d incompleteness assertion(s) carry an empty reason:
   %s
-The framework REFUSES a reasonless incomplete walk when the envelope is encoded, so this does not mark a collect — it fails one, and the operator is told less than they were before.`, len(hits), strings.Join(hits, "\n  "))
+The collector client module REFUSES a reasonless incomplete walk before the collection is sent, so this does not mark a collect — it fails one, and the operator is told less than they were before.`, len(hits), strings.Join(hits, "\n  "))
 	}
 }

@@ -5,26 +5,26 @@ package main
 import (
 	"strings"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // resolve.go — TURNING SUPPLIED CLOUD RESOURCES INTO RESOLUTIONS, the input the
 // proxy nodes and EMITTED_BY edges are built from.
 //
 // WHERE THE RESOURCES COME FROM. A collector process holds no cloud graph, so
-// it cannot look one up; the client fills a declared block from the graphs this
-// collector's configuration entry names, and the framework hands that block to
-// the walk as an argument. WITH AN EMPTY BLOCK THIS COLLECTOR RESOLVES NOTHING
+// it cannot look one up; the client answers BeginCollect with the slices of the
+// graphs this collector's registration declares, and the collector client module
+// hands them to the walk as an argument. WITH AN EMPTY BLOCK THIS COLLECTOR RESOLVES NOTHING
 // AND EMITS NO PROXY, NO EMITTED_BY AND NO CORRELATES_WITH, which is exactly
 // what the built-in path does when it runs with no cloud graph attached, so the
 // empty case is parity rather than a gap.
 //
 // THE RESOURCE TYPE ARRIVES IN METADATA, NOT AS A FIELD. A declared node
-// carries the fields the entry asked for, and the type this resolver ranks on
-// is the cloud collector's own `resource_type` metadata key rather than the
-// node's `type`, which is the graph-level kind. An entry that declares the node
-// type but not that metadata key produces nodes this resolver cannot rank, and
-// they simply do not match — see resourceTypeOf.
+// carries the fields the registration asked for, and the type this resolver
+// ranks on is the cloud collector's own `resource_type` metadata key rather than
+// the node's `type`, which is the graph-level kind. A declaration that names the
+// node type but not that metadata key produces nodes this resolver cannot rank,
+// and they simply do not match — see resourceTypeOf.
 
 // CloudResource is one cloud-graph resource offered to the resolver.
 type CloudResource struct {
@@ -42,7 +42,7 @@ type CloudResource struct {
 	ResourceType string
 }
 
-// cloudContextFrom converts the framework's declared foreign block into this
+// cloudContextFrom converts the foreign context the walk receives into this
 // module's own resolution input.
 //
 // ONE ENTRY PER DECLARED CLOUD GRAPH becomes one account, because a proxy's
@@ -67,9 +67,9 @@ type CloudResource struct {
 // temporal coincidence between two templates into a correlation. A block that
 // declared nodes and no edges resolves labels and confirms nothing, which is a
 // legitimate declaration rather than a broken one.
-func cloudContextFrom(foreign framework.ForeignContext) CloudContext {
+func cloudContextFrom(foreign collectorclient.ForeignContext) CloudContext {
 	out := CloudContext{dependsOn: make(map[string]struct{})}
-	for _, graph := range foreign.Except(framework.FamilyCode) {
+	for _, graph := range foreign.Except(collectorclient.FamilyCode) {
 		for _, node := range graph.Nodes {
 			out.Resources = append(out.Resources, CloudResource{
 				Account:      graph.GraphName,
@@ -103,7 +103,7 @@ func cloudContextFrom(foreign framework.ForeignContext) CloudContext {
 // declaration that did not ask for the key cannot be resolved on it, and
 // guessing from the node's graph-level type would resolve labels to resources
 // the built-in path would not have matched.
-func resourceTypeOf(node framework.ForeignNode) string {
+func resourceTypeOf(node collectorclient.ForeignNode) string {
 	if node.Metadata == nil {
 		return ""
 	}

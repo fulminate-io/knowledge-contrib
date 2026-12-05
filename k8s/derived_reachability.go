@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"sort"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // derived_reachability.go — the FOUR REACHABILITY FAMILIES:
@@ -39,11 +39,11 @@ import (
 // the edge runs target -> peer. An egress rule says the target may reach the
 // peer, so the edge runs target -> peer as well. Both are read as "this pod's
 // policy permits this pod pair", with the type naming the direction.
-func buildNetworkPolicyReachabilityEdges(nodes []framework.Node) []framework.Edge {
+func buildNetworkPolicyReachabilityEdges(nodes []collectorclient.Node) []collectorclient.Edge {
 	pods := podsByNamespace(nodes)
 	namespaceLabels := namespaceLabelIndex(nodes)
 
-	var out []framework.Edge
+	var out []collectorclient.Edge
 	for i := range nodes {
 		n := &nodes[i]
 		if n.Metadata["resource_type"] != "NetworkPolicy" {
@@ -116,11 +116,11 @@ type anpPeer struct {
 // MUST CARRY ITS OWN NAMESPACE SELECTOR. A derivation that defaulted a peer's
 // namespace to the policy's would default it to the empty string and match
 // nothing, which looks exactly like a correct suppression.
-func buildAdminNetworkPolicyEdges(nodes []framework.Node) []framework.Edge {
+func buildAdminNetworkPolicyEdges(nodes []collectorclient.Node) []collectorclient.Edge {
 	pods := podsByNamespace(nodes)
 	namespaceLabels := namespaceLabelIndex(nodes)
 
-	var out []framework.Edge
+	var out []collectorclient.Edge
 	for i := range nodes {
 		n := &nodes[i]
 		kind := n.Metadata["resource_type"]
@@ -154,16 +154,16 @@ func buildAdminNetworkPolicyEdges(nodes []framework.Node) []framework.Edge {
 // anpSubjectPods resolves an ANP's subject to pods. A subject is either a
 // namespace selector (every pod in the matching namespaces) or a pods selector
 // (a namespace selector AND a pod selector).
-func anpSubjectPods(spec anpSpec, pods map[string][]*framework.Node, namespaceLabels map[string]map[string]string) []*framework.Node {
+func anpSubjectPods(spec anpSpec, pods map[string][]*collectorclient.Node, namespaceLabels map[string]map[string]string) []*collectorclient.Node {
 	switch {
 	case spec.Spec.Subject.Pods != nil:
-		var out []*framework.Node
+		var out []*collectorclient.Node
 		for _, ns := range matchNamespaces(namespaceLabels, spec.Spec.Subject.Pods.NamespaceSelector.MatchLabels) {
 			out = append(out, matchPods(pods[ns], spec.Spec.Subject.Pods.PodSelector.MatchLabels)...)
 		}
 		return out
 	case spec.Spec.Subject.Namespaces != nil:
-		var out []*framework.Node
+		var out []*collectorclient.Node
 		for _, ns := range matchNamespaces(namespaceLabels, spec.Spec.Subject.Namespaces.MatchLabels) {
 			out = append(out, pods[ns]...)
 		}
@@ -180,13 +180,13 @@ func anpSubjectPods(spec anpSpec, pods map[string][]*framework.Node, namespaceLa
 func resolvePeers(
 	peers []netpolPeer,
 	policyNamespace string,
-	pods map[string][]*framework.Node,
+	pods map[string][]*collectorclient.Node,
 	namespaceLabels map[string]map[string]string,
-) []*framework.Node {
+) []*collectorclient.Node {
 	if len(peers) == 0 {
 		return nil
 	}
-	var out []*framework.Node
+	var out []*collectorclient.Node
 	for i := range peers {
 		p := &peers[i]
 		if p.IPBlock != nil {
@@ -212,13 +212,13 @@ func resolvePeers(
 // policy namespace to default to.
 func resolveANPPeers(
 	peers []anpPeer,
-	pods map[string][]*framework.Node,
+	pods map[string][]*collectorclient.Node,
 	namespaceLabels map[string]map[string]string,
-) []*framework.Node {
+) []*collectorclient.Node {
 	if len(peers) == 0 {
 		return nil
 	}
-	var out []*framework.Node
+	var out []*collectorclient.Node
 	for i := range peers {
 		p := &peers[i]
 		if len(p.Networks) > 0 && p.Namespaces == nil && p.Pods == nil {
@@ -241,12 +241,12 @@ func resolveANPPeers(
 
 // pairEdges renders the cross product of targets and peers, DROPPING SELF-PAIRS
 // and deduping, in a stable order.
-func pairEdges(targets, peers []*framework.Node, edgeType string) []framework.Edge {
+func pairEdges(targets, peers []*collectorclient.Node, edgeType string) []collectorclient.Edge {
 	if len(targets) == 0 || len(peers) == 0 {
 		return nil
 	}
 	seen := map[string]bool{}
-	var out []framework.Edge
+	var out []collectorclient.Edge
 	for _, t := range targets {
 		for _, p := range peers {
 			if t.ID == p.ID {
@@ -257,7 +257,7 @@ func pairEdges(targets, peers []*framework.Node, edgeType string) []framework.Ed
 				continue
 			}
 			seen[key] = true
-			out = append(out, framework.Edge{FromID: t.ID, ToID: p.ID, Type: edgeType})
+			out = append(out, collectorclient.Edge{FromID: t.ID, ToID: p.ID, Type: edgeType})
 		}
 	}
 	sort.Slice(out, func(a, b int) bool {
@@ -272,8 +272,8 @@ func pairEdges(targets, peers []*framework.Node, edgeType string) []framework.Ed
 // matchPods filters pods by an equality selector. AN EMPTY SELECTOR MATCHES
 // EVERY POD, which is the correct Kubernetes semantics: an empty podSelector on
 // a peer means "every pod in the selected namespaces".
-func matchPods(pods []*framework.Node, selector map[string]string) []*framework.Node {
-	out := make([]*framework.Node, 0, len(pods))
+func matchPods(pods []*collectorclient.Node, selector map[string]string) []*collectorclient.Node {
+	out := make([]*collectorclient.Node, 0, len(pods))
 	for _, p := range pods {
 		if labelsMatch(p.Metadata, selector) {
 			out = append(out, p)
@@ -289,7 +289,7 @@ func matchPods(pods []*framework.Node, selector map[string]string) []*framework.
 // carry it. Kubernetes sets kubernetes.io/metadata.name on every namespace, and
 // policies routinely select on it; a namespace fixture that omits it would make
 // every such policy match nothing.
-func namespaceLabelIndex(nodes []framework.Node) map[string]map[string]string {
+func namespaceLabelIndex(nodes []collectorclient.Node) map[string]map[string]string {
 	index := map[string]map[string]string{}
 	for i := range nodes {
 		n := &nodes[i]

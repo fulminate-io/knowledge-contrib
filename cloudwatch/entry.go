@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package cloudwatch is the AWS CloudWatch Logs custom knowledge collector: an
-// MCP provider that walks one or more CloudWatch log groups over a bounded time
-// window and returns the log graph as the collector contract's node and edge
-// envelope.
+// Package cloudwatch is the AWS CloudWatch Logs custom knowledge collector: a
+// program that walks one or more CloudWatch log groups over a bounded time
+// window and sends the log graph to the knowledge client's collector service as
+// one collection.
 //
 // WHAT IT PRODUCES is the log vocabulary the built-in log pipeline produces for
 // the same events — the same four node types, the same three edge types, and,
@@ -17,11 +17,6 @@
 // cmd/knowledge/internal and the Go toolchain refuses that import from another
 // module. The vocabulary is the contract; the code is not shared, and every
 // derivation rule this package implements names the rule it reproduces.
-//
-// STDOUT IS THE PROTOCOL STREAM. This collector serves MCP over stdin and
-// stdout; anything else written to stdout corrupts the JSON-RPC framing and
-// reaches the operator as an opaque handshake failure. Every diagnostic goes to
-// stderr.
 package main
 
 import "time"
@@ -29,8 +24,8 @@ import "time"
 // entry.go — the VALUE TYPES this collector's stages hand to each other.
 //
 // They are this package's own, not a copy of a wire type: nothing about them
-// crosses a process boundary. What crosses is the framework's Node and Edge,
-// built from these in graph.go.
+// crosses a process boundary. What crosses is the collector client module's
+// Node and Edge, built from these in graph.go.
 
 // LogEntry is one normalized log event: the shape every stage after the
 // CloudWatch fetch reads.

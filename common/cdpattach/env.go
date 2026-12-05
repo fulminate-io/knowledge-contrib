@@ -2,11 +2,7 @@
 
 package cdpattach
 
-import (
-	"fmt"
-
-	"github.com/fulminate-io/knowledge-contrib/framework"
-)
+import "fmt"
 
 // UserDataDirEnv names the Chrome user data directory a collector attaches
 // through. Unset means Chrome's default directory under HOME; set and empty
@@ -15,22 +11,6 @@ const UserDataDirEnv = "KNOWLEDGE_CHROME_USER_DATA_DIR"
 
 // homeEnv is the variable the default directory is read under.
 const homeEnv = "HOME"
-
-// Environment is the environment declaration every collector built on this
-// package declares whole: the user data directory variable (path class,
-// empty-sensitive) and HOME (path class).
-func Environment() []framework.EnvDeclaration {
-	return []framework.EnvDeclaration{
-		{
-			Name: UserDataDirEnv, Class: framework.EnvClassPath, EmptySensitive: true,
-			Description: "the user data directory of the Chrome you are signed in with; unset reads Chrome's default directory under HOME",
-		},
-		{
-			Name: homeEnv, Class: framework.EnvClassPath,
-			Description: "the home directory Chrome's default user data directory is under",
-		},
-	}
-}
 
 // UserDataDir resolves the Chrome user data directory from lookup (os.LookupEnv
 // in a collector): UserDataDirEnv when set and non-empty, Chrome's default

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // walk_filters_test.go — the two filters this collector applies itself, and the
@@ -27,7 +27,7 @@ func TestTextAndSeverityFiltersAreAppliedHere(t *testing.T) {
 
 	t.Run("the text filter matches the unwrapped message", func(t *testing.T) {
 		params := Params{LogGroups: []string{"/g"}, TextFilter: "upstream"}
-		result, err := collectorWithFake(newFakeClientFor(t, groups)).Walk(context.Background(), "id", params, framework.ForeignContext{})
+		result, err := collectorWithFake(newFakeClientFor(t, groups)).Walk(context.Background(), "id", params, collectorclient.ForeignContext{})
 		if err != nil {
 			t.Fatalf("walk: %v", err)
 		}
@@ -37,7 +37,7 @@ func TestTextAndSeverityFiltersAreAppliedHere(t *testing.T) {
 	})
 	t.Run("the severity floor keeps only entries at or above it", func(t *testing.T) {
 		params := Params{LogGroups: []string{"/g"}, SeverityMin: SeverityWarn}
-		result, err := collectorWithFake(newFakeClientFor(t, groups)).Walk(context.Background(), "id", params, framework.ForeignContext{})
+		result, err := collectorWithFake(newFakeClientFor(t, groups)).Walk(context.Background(), "id", params, collectorclient.ForeignContext{})
 		if err != nil {
 			t.Fatalf("walk: %v", err)
 		}
@@ -48,7 +48,7 @@ func TestTextAndSeverityFiltersAreAppliedHere(t *testing.T) {
 }
 
 // countChunkEntries sums the entry counts across a result's chunk nodes.
-func countChunkEntries(result framework.Result) int {
+func countChunkEntries(result collectorclient.Result) int {
 	total := 0
 	for _, n := range result.Nodes {
 		if n.Type != nodeLogChunk {
@@ -69,13 +69,13 @@ func countChunkEntries(result framework.Result) int {
 func TestTwoRunsUnderDifferentCollectIDsProduceIdenticalIDs(t *testing.T) {
 	f := loadFixture(t)
 
-	first, err := collectorWithFake(newFakeClient(t, f)).Walk(context.Background(), "run-1", f.params(), framework.ForeignContext{})
+	first, err := collectorWithFake(newFakeClient(t, f)).Walk(context.Background(), "run-1", f.params(), collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("first walk: %v", err)
 	}
 	// A second walk under a DIFFERENT collect id, which names a different
 	// graph instance: nothing derived from it may reach a node id.
-	second, err := collectorWithFake(newFakeClient(t, f)).Walk(context.Background(), "run-2", f.params(), framework.ForeignContext{})
+	second, err := collectorWithFake(newFakeClient(t, f)).Walk(context.Background(), "run-2", f.params(), collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("second walk: %v", err)
 	}

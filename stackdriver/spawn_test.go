@@ -3,326 +3,109 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
-	"os/exec"
 	"slices"
+	"strings"
 	"testing"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"google.golang.org/protobuf/encoding/protojson"
+
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient/collectortest"
+	knowledgev1 "github.com/fulminate-io/knowledge-contrib/common/collectorclient/knowledge/v1"
 )
 
-// spawn_test.go — the arm that drives a REAL stdio child. Both sides are real:
-// the child runs the framework's shipped ServeStdio entry point over its own
-// pipes, and the parent is the SDK's client.
-//
-// WHAT IT PROVES THAT AN IN-PROCESS ARM CANNOT: that the schemas this collector
-// advertises reach a caller over the wire, that the tool answers a call carrying
-// an id, and that nothing this module writes corrupts the JSON-RPC framing —
-// which is the failure that surfaces as an opaque handshake error with nothing
-// pointing at its cause.
+// spawn_test.go — the program as a person runs it: its registration and the
+// refusals its params decode into, through a real child process against a
+// collector service.
 
-// dialSpawnedCollector spawns this test binary as a collector and connects.
-func dialSpawnedCollector(t *testing.T, mode string) *mcp.ClientSession {
-	t.Helper()
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatalf("resolving the test binary: %v", err)
+// TestTheProgramRegistersTheLogVocabularyAndTheCloudContext: the module's own
+// main() prints, under --print-settings, the settings a run registers, which
+// declare the five node types this collector emits and ask for the aws, azure
+// and k8s families with the symbol_name field, the name and service metadata
+// keys and both edge fields.
+func TestTheProgramRegistersTheLogVocabularyAndTheCloudContext(t *testing.T) {
+	got := runProgram(t, []string{programModeEnv + "=" + modeMain, "PATH=" + os.Getenv("PATH")}, "--print-settings")
+	if got.code != 0 {
+		t.Fatalf("--print-settings exited %d: %s", got.code, got.stderr)
 	}
-	cmd := exec.Command(self)
-	cmd.Env = append(os.Environ(), spawnModeEnv+"="+mode)
-	cmd.Stderr = os.Stderr
-
-	// THE CHILD RUNS OUTSIDE THE WORKSPACE, and that is a control rather than
-	// tidiness. The go tool keys a package's cached result on what the TEST
-	// PROCESS opened; a child's opens are never the test's, so anything this
-	// child read from the workspace would be outside the cache key and the
-	// package would be cacheable against a subject it never read. Running it
-	// from a temp directory makes that impossible to do by accident: a
-	// workspace-relative read here fails outright rather than passing quietly.
-	cmd.Dir = t.TempDir()
-
-	client := mcp.NewClient(&mcp.Implementation{Name: "stackdriver-suite", Version: "v1"}, nil)
-	session, err := client.Connect(t.Context(), &mcp.CommandTransport{Command: cmd}, nil)
-	if err != nil {
-		t.Fatalf("connecting to the spawned collector: %v", err)
+	settings := &knowledgev1.CollectorGraphSettings{}
+	if err := protojson.Unmarshal([]byte(got.stdout), settings); err != nil {
+		t.Fatalf("decoding the printed settings: %v\n%s", err, got.stdout)
 	}
-	t.Cleanup(func() { _ = session.Close() })
-	return session
-}
-
-// TestTheSpawnedProviderAdvertisesItsInputsInsideTheContractsTopLevel lists
-// the collect tool a real child serves. The framework advertises the CONTRACT's
-// top level and splices in the schema inferred from this module's own params
-// type, so the names inside `params` are this module's to get right (a caller
-// naming an input the sub-schema does not declare is refused before the call),
-// and they ride INSIDE params: a provider that pushed them to the top level
-// would tighten the contract's required list, and every collect the client
-// sends without that key would be refused before the call as a client bug.
-func TestTheSpawnedProviderAdvertisesItsInputsInsideTheContractsTopLevel(t *testing.T) {
-	session := dialSpawnedCollector(t, spawnRecorded)
-	tools, err := session.ListTools(t.Context(), nil)
-	if err != nil {
-		t.Fatalf("listing tools: %v", err)
-	}
-	tool := toolByName(t, tools.Tools, toolName)
-
-	props := paramsProperties(t, tool.InputSchema)
-	// The ticket's three inputs plus the entry bound the result cap forces.
-	for _, want := range []string{"project", "filter", "start", "end", "max_entries"} {
-		if _, ok := props[want]; !ok {
-			t.Errorf("the params sub-schema declares no %q; it declares %v", want, sortedNames(props))
+	nodeTypes := settings.GetVocabulary().GetNodeTypes()
+	for _, want := range []string{nodeTypeLogTemplate, nodeTypeLogStream, nodeTypeLogChunk, nodeTypeLogLabel, nodeTypeProxy} {
+		if !slices.Contains(nodeTypes, want) {
+			t.Errorf("the registration declares no %q node type: %v", want, nodeTypes)
 		}
 	}
-
-	doc := schemaDocument(t, tool.InputSchema)
-	required, _ := doc["required"].([]any)
-	if len(required) != 1 || required[0] != "id" {
-		t.Errorf("the advertised top-level required list is %v, want exactly [id]", required)
-	}
-	// THE THREE THE CONTRACT ITSELF DECLARES. `context` is the client-filled
-	// foreign-graph block, the contract's own property: the framework advertises
-	// the contract file with only `params` spliced, so a fourth name here would
-	// be this module widening the top level.
-	contractTop := map[string]bool{"id": true, "params": true, "context": true}
-	top, _ := doc["properties"].(map[string]any)
-	for name := range top {
-		if !contractTop[name] {
-			t.Errorf("the advertised top level declares %q, which is not the contract's", name)
+	for _, family := range []string{familyAWS, familyAzure, familyK8s} {
+		req := settings.GetContext()[family]
+		if req == nil {
+			t.Errorf("the registration asks for no %q context, so no proxy or correlation is ever emitted: %v",
+				family, settings.GetContext())
+			continue
 		}
-	}
-	for name := range contractTop {
-		if _, ok := top[name]; !ok {
-			t.Errorf("the advertised top level does not declare the contract's %q", name)
+		if !slices.Contains(req.GetNodeFields(), "symbol_name") {
+			t.Errorf("the %q context asks for node fields %v, without symbol_name", family, req.GetNodeFields())
+		}
+		for _, key := range []string{metaName, metaService} {
+			if !slices.Contains(req.GetMetadataKeys(), key) {
+				t.Errorf("the %q context asks for metadata keys %v, without %q", family, req.GetMetadataKeys(), key)
+			}
+		}
+		if !slices.Contains(req.GetEdgeFields(), "from_id") || !slices.Contains(req.GetEdgeFields(), "to_id") {
+			t.Errorf("the %q context asks for edge fields %v, without both endpoints", family, req.GetEdgeFields())
 		}
 	}
 }
 
-// TestTheSpawnedProviderAnswersACollectOverStdio is the whole served path
-// through a real child: connect, call, decode the envelope. The collect declares
-// no cloud context, so it emits no proxy, EMITTED_BY or CORRELATES_WITH; that is
-// the control the declared-context round trip needs, since the block is what
-// makes the difference, and the log graph proper is its known positive.
-func TestTheSpawnedProviderAnswersACollectOverStdio(t *testing.T) {
-	session := dialSpawnedCollector(t, spawnRecorded)
-	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-		Name:      toolName,
-		Arguments: map[string]any{"id": "collect-1", "params": map[string]any{"project": "p"}},
-	})
-	if err != nil {
-		t.Fatalf("calling the tool: %v", err)
+// TestARunWithNoParamsReachesTheWalk: a run given no --params decodes the zero
+// params and reaches the walk, which refuses it on its own terms because this
+// collector needs a project: exit 1, naming project, and no collection is
+// finished.
+func TestARunWithNoParamsReachesTheWalk(t *testing.T) {
+	svc := collectortest.NewService(t)
+	got := runProgram(t, serviceEnv(modeRecorded, svc), "--graph-name", "fulminate-services")
+	if got.code != 1 || !strings.Contains(got.stderr, "project") {
+		t.Errorf("a run with no params exited %d with %q; want 1 naming the missing project", got.code, got.stderr)
 	}
-	if res.IsError {
-		t.Fatalf("the call returned an error result: %+v", res.Content)
-	}
-
-	var out struct {
-		Nodes []struct {
-			ID   string `json:"id"`
-			Type string `json:"type"`
-		} `json:"nodes"`
-		Edges        []map[string]any `json:"edges"`
-		WalkComplete *bool            `json:"walk_complete"`
-	}
-	if err := json.Unmarshal(mustMarshal(t, res.StructuredContent), &out); err != nil {
-		t.Fatalf("decoding the envelope: %v", err)
-	}
-	if out.WalkComplete == nil {
-		t.Fatalf("the envelope carries no walk_complete")
-	}
-	if !*out.WalkComplete {
-		t.Errorf("the recorded walk asserted an incomplete read")
-	}
-	if len(out.Nodes) == 0 || len(out.Edges) == 0 {
-		t.Fatalf("the envelope carries %d nodes and %d edges", len(out.Nodes), len(out.Edges))
-	}
-	for i, n := range out.Nodes {
-		if n.ID == "" || n.Type == "" {
-			t.Errorf("node %d crossed the wire with id %q and type %q", i, n.ID, n.Type)
-		}
-	}
-
-	got := decodeEnvelope(t, res)
-	if n := got.nodesOfType(nodeTypeProxy); len(n) != 0 {
-		t.Errorf("CallTool(collect, no context) = %d %s nodes with no declared context", len(n), nodeTypeProxy)
-	}
-	for _, edgeType := range []string{edgeTypeEmittedBy, edgeTypeCorrelatesWith} {
-		if e := got.edgesOfType(edgeType); len(e) != 0 {
-			t.Errorf("CallTool(collect, no context) = %d %s edges with no declared context", len(e), edgeType)
-		}
-	}
-	if len(got.nodesOfType(nodeTypeLogTemplate)) == 0 || len(got.nodesOfType(nodeTypeLogStream)) == 0 {
-		t.Fatalf("the collect produced no log graph at all: %+v", got.NodeTypes())
+	if cols := svc.Collections(); len(cols) != 1 || cols[0].Finished {
+		t.Errorf("collections %+v, want one that was not finished", cols)
 	}
 }
 
-// TestAnEmptyWalkCrossesTheWireAsArraysNotNull is the empty-result cell over the
-// real transport, where a nil slice would marshal to null and fail the
-// advertised output schema's array type.
-func TestAnEmptyWalkCrossesTheWireAsArraysNotNull(t *testing.T) {
-	session := dialSpawnedCollector(t, spawnEmpty)
-	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-		Name:      toolName,
-		Arguments: map[string]any{"id": "collect-1", "params": map[string]any{"project": "p"}},
-	})
-	if err != nil {
-		t.Fatalf("calling the tool: %v", err)
-	}
-	if res.IsError {
-		t.Fatalf("an empty walk returned an error result: %+v", res.Content)
-	}
-	body := string(mustMarshal(t, res.StructuredContent))
-	for _, forbidden := range []string{`"nodes":null`, `"edges":null`} {
-		if contains(body, forbidden) {
-			t.Errorf("the empty envelope carries %s: %s", forbidden, body)
-		}
-	}
-	for _, required := range []string{`"nodes":[]`, `"edges":[]`} {
-		if !contains(body, required) {
-			t.Errorf("the empty envelope does not carry %s: %s", required, body)
-		}
-	}
-}
-
-// TestACollectOmittingTheParamsKeyEntirelyReachesTheWalk is the absent-params
-// wire shape, which is a different input class from an EMPTY params object.
-//
-// THE CLIENT OMITS `params` ENTIRELY when a collect carries none, so this is the
-// shape a paramless collect actually sends. It must pass schema validation — the
-// advertised top-level required list is exactly [id] — and reach the walk, which
-// then refuses on its own terms because this collector needs a project. A
-// provider that had pushed its inputs to the top level would fail here instead,
-// before the call, and the failure would look like a client bug.
-func TestACollectOmittingTheParamsKeyEntirelyReachesTheWalk(t *testing.T) {
-	session := dialSpawnedCollector(t, spawnRecorded)
-	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-		Name:      toolName,
-		Arguments: map[string]any{"id": "collect-1"},
-	})
-	if err != nil {
-		t.Fatalf("a collect with no params key was refused before the call: %v", err)
-	}
-	if !res.IsError {
-		t.Fatalf("a collect with no project succeeded: %+v", res.StructuredContent)
-	}
-	body := renderContent(t, res)
-	if !contains(body, "project") {
-		t.Errorf("the refusal does not name the missing input, so it is a schema refusal "+
-			"rather than the walk's own: %s", body)
-	}
-}
-
-// TestTheBoundsThreeInputsBehaveDifferentlyOverTheWire drives the absent, null,
-// zero and positive spellings of max_entries through a real child, because the
-// distinction between them is a property of the DECODE and a struct built in
-// process would not exercise it.
-//
-// THE NULL SPELLING EXISTS BECAUSE THE FIELD IS A POINTER: the inferred schema
-// declares max_entries as integer-or-null, so a caller may send null and the
-// decode gives nil. That is read as ABSENT, which is the coherent reading — null
-// is JSON's own spelling of "no value", not a number of entries — and it is
-// asserted here rather than left as an accident of the type.
-//
-// The union does not reach the client's registration gate: that comparator
-// descends only into properties the CONTRACT declares, and the contract declares
-// params as an object without naming what is inside it.
-func TestTheBoundsThreeInputsBehaveDifferentlyOverTheWire(t *testing.T) {
-	session := dialSpawnedCollector(t, spawnRecorded)
-
+// TestTheBoundsThreeInputsBehaveDifferently drives the absent, null, zero,
+// negative and positive spellings of max_entries through the program's own
+// params decoding, because the distinction between them is a property of the
+// DECODE: absent and null are unbounded and collect, zero and negative exit 1
+// naming the field, and a positive bound collects.
+func TestTheBoundsThreeInputsBehaveDifferently(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
-		params    map[string]any
+		params    string
 		wantError bool
 	}{
-		{name: "absent is unbounded", params: map[string]any{"project": "p"}, wantError: false},
-		{name: "null reads as absent", params: map[string]any{"project": "p", "max_entries": nil}, wantError: false},
-		{name: "an explicit zero is refused", params: map[string]any{"project": "p", "max_entries": 0}, wantError: true},
-		{name: "a negative is refused", params: map[string]any{"project": "p", "max_entries": -1}, wantError: true},
-		{name: "a positive is honored", params: map[string]any{"project": "p", "max_entries": 3}, wantError: false},
+		{name: "absent is unbounded", params: `{"project": "p"}`},
+		{name: "null reads as absent", params: `{"project": "p", "max_entries": null}`},
+		{name: "an explicit zero is refused", params: `{"project": "p", "max_entries": 0}`, wantError: true},
+		{name: "a negative is refused", params: `{"project": "p", "max_entries": -1}`, wantError: true},
+		{name: "a positive is honored", params: `{"project": "p", "max_entries": 3}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-				Name:      toolName,
-				Arguments: map[string]any{"id": "collect-1", "params": tc.params},
-			})
-			if err != nil {
-				t.Fatalf("the call failed at the protocol (%v); a refusal is a tool error naming the field, and "+
-					"an accepted bound reaches the walk", err)
+			svc := collectortest.NewService(t)
+			got := runProgram(t, serviceEnv(modeRecorded, svc), "--graph-name", "fulminate-services", "--params", tc.params)
+			if tc.wantError {
+				if got.code != 1 || !strings.Contains(got.stderr, "max_entries") {
+					t.Fatalf("exit %d with %q; want 1 naming max_entries", got.code, got.stderr)
+				}
+				return
 			}
-			if res.IsError != tc.wantError {
-				t.Fatalf("IsError = %v, want %v: %s", res.IsError, tc.wantError, renderContent(t, res))
+			if got.code != 0 {
+				t.Fatalf("exit %d with %q; want the collection accepted", got.code, got.stderr)
 			}
-			if tc.wantError && !contains(renderContent(t, res), "max_entries") {
-				t.Errorf("the refusal does not name the field: %s", renderContent(t, res))
+			if cols := svc.Collections(); len(cols) != 1 || !cols[0].Finished {
+				t.Fatalf("collections %+v, want one finished collection", cols)
 			}
 		})
 	}
-}
-
-// paramsProperties returns the property names inside the advertised params
-// sub-schema.
-func paramsProperties(t *testing.T, schema any) map[string]any {
-	t.Helper()
-	doc := schemaDocument(t, schema)
-	props, ok := doc["properties"].(map[string]any)
-	if !ok {
-		t.Fatalf("the advertised input schema declares no properties: %v", doc)
-	}
-	paramsSchema, ok := props["params"].(map[string]any)
-	if !ok {
-		t.Fatalf("the advertised input schema declares no params property: %v", props)
-	}
-	inner, ok := paramsSchema["properties"].(map[string]any)
-	if !ok {
-		t.Fatalf("the params sub-schema declares no properties: %v", paramsSchema)
-	}
-	return inner
-}
-
-// schemaDocument decodes an advertised schema into a plain document.
-func schemaDocument(t *testing.T, schema any) map[string]any {
-	t.Helper()
-	var doc map[string]any
-	if err := json.Unmarshal(mustMarshal(t, schema), &doc); err != nil {
-		t.Fatalf("decoding the advertised schema: %v", err)
-	}
-	return doc
-}
-
-// renderContent flattens a tool result's content blocks into one string, which
-// is where an error result's message lands.
-func renderContent(t *testing.T, res *mcp.CallToolResult) string {
-	t.Helper()
-	return string(mustMarshal(t, res.Content))
-}
-
-func mustMarshal(t *testing.T, v any) []byte {
-	t.Helper()
-	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatalf("marshaling: %v", err)
-	}
-	return b
-}
-
-func sortedNames(m map[string]any) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	slices.Sort(out)
-	return out
-}
-
-func contains(haystack, needle string) bool {
-	return len(needle) > 0 && len(haystack) >= len(needle) && indexOf(haystack, needle) >= 0
-}
-
-func indexOf(haystack, needle string) int {
-	for i := 0; i+len(needle) <= len(haystack); i++ {
-		if haystack[i:i+len(needle)] == needle {
-			return i
-		}
-	}
-	return -1
 }

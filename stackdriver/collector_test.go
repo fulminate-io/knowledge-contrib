@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // collector_test.go — the walk end to end against recorded entries: the result
@@ -24,7 +24,7 @@ func TestWalkAssertsAnIncompleteWalkWhenTheReadWasTruncated(t *testing.T) {
 		read:   readerReturning(drainResult{Entries: recordedEntries(), Truncated: true}),
 		config: defaultPipelineConfig(),
 	}
-	got, err := c.Walk(context.Background(), "collect-1", params{Project: "p", MaxEntries: new(3)}, framework.ForeignContext{})
+	got, err := c.Walk(context.Background(), "collect-1", params{Project: "p", MaxEntries: new(3)}, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("the walk failed: %v", err)
 	}
@@ -46,7 +46,7 @@ func TestWalkAssertsAnIncompleteWalkWhenTheReadWasTruncated(t *testing.T) {
 // collector, so this is the cell it hits.
 func TestWalkOverNoEntriesIsACompleteEmptyResult(t *testing.T) {
 	c := &Collector{read: readerReturning(drainResult{}), config: defaultPipelineConfig()}
-	got, err := c.Walk(context.Background(), "collect-1", params{Project: "p"}, framework.ForeignContext{})
+	got, err := c.Walk(context.Background(), "collect-1", params{Project: "p"}, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("an empty walk failed: %v", err)
 	}
@@ -69,7 +69,7 @@ func TestWalkRefusesBadParamsBeforeReading(t *testing.T) {
 		},
 		config: defaultPipelineConfig(),
 	}
-	if _, err := c.Walk(context.Background(), "collect-1", params{}, framework.ForeignContext{}); err == nil {
+	if _, err := c.Walk(context.Background(), "collect-1", params{}, collectorclient.ForeignContext{}); err == nil {
 		t.Fatalf("a walk with no project succeeded")
 	}
 	if reached {
@@ -78,29 +78,17 @@ func TestWalkRefusesBadParamsBeforeReading(t *testing.T) {
 }
 
 // TestWalkSurfacesAReadFailureRatherThanAnEmptyResult is the failure posture at
-// the walk level: an error becomes a tool error the client treats as a refused
-// collect, never a successful walk that found nothing.
+// the walk level: an error ends the run with nothing written, never a
+// successful walk that found nothing.
 func TestWalkSurfacesAReadFailureRatherThanAnEmptyResult(t *testing.T) {
 	boom := errors.New("the read broke")
 	c := &Collector{read: readerFailing(boom), config: defaultPipelineConfig()}
-	got, err := c.Walk(context.Background(), "collect-1", params{Project: "p"}, framework.ForeignContext{})
+	got, err := c.Walk(context.Background(), "collect-1", params{Project: "p"}, collectorclient.ForeignContext{})
 	if err == nil {
 		t.Fatalf("a failed read returned a result with %d nodes and no error", len(got.Nodes))
 	}
 	if !errors.Is(err, boom) {
 		t.Errorf("the cause was not wrapped: %v", err)
-	}
-}
-
-// TestTheToolIsNamedAndDescribed covers the advertised identity an operator
-// reads in a tool listing.
-func TestTheToolIsNamedAndDescribed(t *testing.T) {
-	spec := New().Tool()
-	if spec.Name != toolName {
-		t.Errorf("tool name = %q, want %q", spec.Name, toolName)
-	}
-	if !strings.Contains(spec.Description, "Application Default Credentials") {
-		t.Errorf("the description does not say where credentials come from: %q", spec.Description)
 	}
 }
 

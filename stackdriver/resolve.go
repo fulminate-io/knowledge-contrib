@@ -6,7 +6,7 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // resolve.go — TURNING LOG LABELS INTO CLOUD RESOURCES, and the one seam this
@@ -22,12 +22,12 @@ import (
 // has no access to that graph, so the answers must arrive as INPUT.
 //
 // THE INPUT IS THE DECLARED FOREIGN-GRAPH CONTEXT ON THE COLLECT: a collector
-// declares in its config entry which cloud graphs and which node fields it
+// declares in its registration which cloud graphs and which node fields it
 // needs, the client reads them out of the operator's own graphs, and they
 // arrive as the walk's fourth argument. foreignCloudContext below is what turns
 // that block into the two answers this module asks for.
 //
-// AN ENTRY THAT DECLARES NOTHING YIELDS NO CONTEXT, and the collect then emits
+// A CONTEXT THAT CARRIES NOTHING YIELDS NO RESOLUTIONS, and the collect then emits
 // zero proxies, zero EMITTED_BY edges and zero CORRELATES_WITH edges. THAT ZERO
 // IS CORRECT RATHER THAN DEGRADED, and it is what the built-in log pipeline also
 // produces when it runs with no cloud graph attached. It is not a silent
@@ -37,11 +37,11 @@ import (
 // foreignCloudContext answers the two cloud questions from the declared
 // foreign-graph slice the collect input carried.
 //
-// THE SLICE IS DECLARED, NOT QUERIED. This collector's config entry says which
+// THE SLICE IS DECLARED, NOT QUERIED. This collector's registration says which
 // cloud graphs and which node fields it needs; the client reads them out of the
-// operator's own graphs and sends them with the call. So an absent field means
-// "not declared" rather than "not present in the graph", and a match this
-// resolver cannot make may mean the entry asked for too little rather than that
+// operator's own graphs and answers them at BeginCollect. So an absent field
+// means "not declared" rather than "not present in the graph", and a match this
+// resolver cannot make may mean the declaration asked for too little rather than that
 // the resource does not exist. That is why an unresolved label is skipped rather
 // than reported as an absence.
 type foreignCloudContext struct {
@@ -61,7 +61,7 @@ type foreignCloudContext struct {
 // distinguished from an EMPTY declared graph, which is an operator who declared
 // the family and whose graph holds nothing matching — also zero resolutions, but
 // for a different reason and from a block that did arrive.
-func newForeignCloudContext(cloud []framework.ForeignGraph) cloudContext {
+func newForeignCloudContext(cloud []collectorclient.ForeignGraph) cloudContext {
 	if len(cloud) == 0 {
 		return nil
 	}
@@ -112,7 +112,7 @@ func newForeignCloudContext(cloud []framework.ForeignGraph) cloudContext {
 // that cloud resource. A wrong edge there is worse than a missing one, so the
 // names are the node's own symbol and the two metadata keys a cloud collector
 // conventionally writes a resource's name into.
-func matchableNames(node framework.ForeignNode) []string {
+func matchableNames(node collectorclient.ForeignNode) []string {
 	var names []string
 	for _, candidate := range []string{node.SymbolName, node.Metadata["name"], node.Metadata["service"]} {
 		if candidate != "" && !slices.Contains(names, candidate) {

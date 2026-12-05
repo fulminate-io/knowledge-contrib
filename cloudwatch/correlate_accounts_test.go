@@ -5,8 +5,8 @@ package main
 import (
 	"testing"
 
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 	"github.com/fulminate-io/knowledge-contrib/common/correlation"
-	"github.com/fulminate-io/knowledge-contrib/framework"
 )
 
 // correlate_accounts_test.go — THE TWO ACCOUNT RULES the dependency oracle
@@ -44,15 +44,15 @@ func TestBothAccountGuardsInTheDependencyOracle(t *testing.T) {
 	// spanning two accounts is never dependent here, because a declared edge
 	// belongs to one graph and its endpoints are ids in that graph.
 	t.Run("two resources resolved from DIFFERENT graphs are never dependent", func(t *testing.T) {
-		block := framework.ForeignContext{fixtureFamily: []framework.ForeignGraph{
+		block := collectorclient.ForeignContext{fixtureFamily: []collectorclient.ForeignGraph{
 			{
 				GraphName: correlationAccount,
-				Nodes:     []framework.ForeignNode{cloudNode(correlationResourceA, correlationServiceA, "lambda:function")},
-				Edges:     []framework.ForeignEdge{{FromID: correlationResourceA, ToID: correlationResourceB}},
+				Nodes:     []collectorclient.ForeignNode{cloudNode(correlationResourceA, correlationServiceA, "lambda:function")},
+				Edges:     []collectorclient.ForeignEdge{{FromID: correlationResourceA, ToID: correlationResourceB}},
 			},
 			{
 				GraphName: "acct-2",
-				Nodes:     []framework.ForeignNode{cloudNode(correlationResourceB, correlationServiceB, "ecs:service")},
+				Nodes:     []collectorclient.ForeignNode{cloudNode(correlationResourceB, correlationServiceB, "ecs:service")},
 			},
 		}}
 		if got := correlationEdgeCount(t, entries, block); got != 0 {
@@ -65,18 +65,18 @@ func TestBothAccountGuardsInTheDependencyOracle(t *testing.T) {
 	// ANOTHER graph. Without the account in the key, the first graph's edge
 	// would answer the second graph's question.
 	t.Run("one graph's declared edge does not answer another graph's question", func(t *testing.T) {
-		block := framework.ForeignContext{fixtureFamily: []framework.ForeignGraph{
+		block := collectorclient.ForeignContext{fixtureFamily: []collectorclient.ForeignGraph{
 			{
 				GraphName: correlationAccount,
-				Nodes: []framework.ForeignNode{
+				Nodes: []collectorclient.ForeignNode{
 					cloudNode(correlationResourceA, "unrelated-one", "lambda:function"),
 					cloudNode(correlationResourceB, "unrelated-two", "ecs:service"),
 				},
-				Edges: []framework.ForeignEdge{{FromID: correlationResourceA, ToID: correlationResourceB}},
+				Edges: []collectorclient.ForeignEdge{{FromID: correlationResourceA, ToID: correlationResourceB}},
 			},
 			{
 				GraphName: "acct-2",
-				Nodes: []framework.ForeignNode{
+				Nodes: []collectorclient.ForeignNode{
 					cloudNode(correlationResourceA, correlationServiceA, "lambda:function"),
 					cloudNode(correlationResourceB, correlationServiceB, "ecs:service"),
 				},
@@ -90,8 +90,8 @@ func TestBothAccountGuardsInTheDependencyOracle(t *testing.T) {
 }
 
 // cloudNode is one declared cloud resource.
-func cloudNode(id, symbolName, resourceType string) framework.ForeignNode {
-	return framework.ForeignNode{
+func cloudNode(id, symbolName, resourceType string) collectorclient.ForeignNode {
+	return collectorclient.ForeignNode{
 		ID: id, SymbolName: symbolName,
 		Metadata: map[string]string{"resource_type": resourceType},
 	}
@@ -99,14 +99,14 @@ func cloudNode(id, symbolName, resourceType string) framework.ForeignNode {
 
 // oneGraphBlock declares both resources and the edge between them in a single
 // graph, which is the shape the guard cells vary from.
-func oneGraphBlock() framework.ForeignContext {
-	return framework.ForeignContext{fixtureFamily: []framework.ForeignGraph{{
+func oneGraphBlock() collectorclient.ForeignContext {
+	return collectorclient.ForeignContext{fixtureFamily: []collectorclient.ForeignGraph{{
 		GraphName: correlationAccount,
-		Nodes: []framework.ForeignNode{
+		Nodes: []collectorclient.ForeignNode{
 			cloudNode(correlationResourceA, correlationServiceA, "lambda:function"),
 			cloudNode(correlationResourceB, correlationServiceB, "ecs:service"),
 		},
-		Edges: []framework.ForeignEdge{{FromID: correlationResourceA, ToID: correlationResourceB}},
+		Edges: []collectorclient.ForeignEdge{{FromID: correlationResourceA, ToID: correlationResourceB}},
 	}}}
 }
 
@@ -131,7 +131,7 @@ func correlationEntries(t *testing.T) []LogEntry {
 
 // correlationEdgeCount builds the graph under one declared block and counts the
 // correlation edges it emitted.
-func correlationEdgeCount(t *testing.T, entries []LogEntry, block framework.ForeignContext) int {
+func correlationEdgeCount(t *testing.T, entries []LogEntry, block collectorclient.ForeignContext) int {
 	t.Helper()
 	_, edges, err := buildGraph(entries, cloudContextFrom(block))
 	if err != nil {

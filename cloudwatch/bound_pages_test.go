@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // bound_pages_test.go — whether a walk asserts completeness, in every shape a
@@ -23,8 +23,7 @@ import (
 // cursor past the boundary (a page boundary, an empty page, an entry the
 // filter drops) and across groups (a later group's first page empty, a later
 // group empty), and an incomplete walk names what cut it. An empty log group is
-// a complete walk that found nothing, carried as empty slices rather than nil so
-// the envelope validates.
+// a complete walk that found nothing, carried as empty slices rather than nil.
 func TestTheWalkIsCompleteExactlyWhenItReadItsWholeSource(t *testing.T) {
 	twoPages := pagedGroups([]recordedEvent{ev("1", 1772366774000, "alpha one")},
 		[]recordedEvent{ev("2", 1772366780000, "alpha two")})
@@ -149,7 +148,7 @@ func TestTheWalkIsCompleteExactlyWhenItReadItsWholeSource(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := newFakeClientFor(t, tc.groups)
-			result, err := collectorWithFake(client).Walk(context.Background(), "id", tc.params, framework.ForeignContext{})
+			result, err := collectorWithFake(client).Walk(context.Background(), "id", tc.params, collectorclient.ForeignContext{})
 			if err != nil {
 				t.Fatalf("walk: %v", err)
 			}

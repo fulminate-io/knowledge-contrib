@@ -11,7 +11,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // params_test.go — THE SELECTORS, observed to be HONORED rather than merely
@@ -67,7 +67,7 @@ func TestParams_TheStampedRegionIsTheRegionTheClientsWereBuiltFor(t *testing.T) 
 				newClients: func(aws.Config) *Clients { return fixtureClients() },
 				identity:   func(context.Context, aws.Config) (string, error) { return fixtureAccount, nil },
 			}
-			res, err := c.Walk(context.Background(), "acct", tc.params, framework.ForeignContext{})
+			res, err := c.Walk(context.Background(), "acct", tc.params, collectorclient.ForeignContext{})
 			if err != nil {
 				t.Fatalf("walk: %v", err)
 			}
@@ -98,7 +98,7 @@ func TestParams_TheStampedRegionIsTheRegionTheClientsWereBuiltFor(t *testing.T) 
 func TestParams_TheAccountSelectorMustMatchTheCredential(t *testing.T) {
 	t.Run("mismatch", func(t *testing.T) {
 		_, err := newTestCollector(fixtureClients()).Walk(context.Background(), "acct",
-			Params{Account: "999999999999"}, framework.ForeignContext{})
+			Params{Account: "999999999999"}, collectorclient.ForeignContext{})
 		if err == nil {
 			t.Fatal("a collect naming an account the credential does not resolve to must be REFUSED; this collector " +
 				"assumes no role, so walking the other account would produce a graph that looks entirely correct " +
@@ -143,7 +143,7 @@ func TestParams_MalformedSelectorsAreRefusedBeforeAnyAPICall(t *testing.T) {
 					return aws.Config{}, nil
 				},
 			}
-			_, err := c.Walk(context.Background(), "acct", tc.params, framework.ForeignContext{})
+			_, err := c.Walk(context.Background(), "acct", tc.params, collectorclient.ForeignContext{})
 			if err == nil {
 				t.Fatalf("%s must be refused", tc.name)
 			}

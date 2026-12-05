@@ -22,14 +22,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fulminate-io/knowledge-contrib/framework/frameworktest"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient/collectortest"
 )
 
 // harness_test.go — a scratch headless Chrome on its own user data directory
 // and a TLS fixture it reaches as testHost through host-resolver rules. The
 // recording proxy for the DevTools connection is in harness_proxy_test.go.
 
-func TestMain(m *testing.M) { frameworktest.VerifyNoGoroutineLeaks(m) }
+func TestMain(m *testing.M) { collectortest.VerifyNoGoroutineLeaks(m) }
 
 const (
 	testHost  = "www.cdpattach.test"
@@ -170,15 +170,21 @@ func startChrome(t *testing.T, f *fixture, debugging bool) *chrome {
 	return startChromeIn(t, f, dir, debugging)
 }
 
+// startChromeIn launches the scratch Chrome on dir with its background
+// networking and component updates off. Every host resolves to nothing except
+// testHost, which resolves to f when f is given.
 func startChromeIn(t *testing.T, f *fixture, dir string, debugging bool, extra ...string) *chrome {
 	t.Helper()
 	args := []string{
 		"--headless=new", "--no-first-run", "--no-default-browser-check",
+		"--disable-background-networking", "--disable-component-update",
 		"--use-mock-keychain", "--password-store=basic", "--ignore-certificate-errors",
 		"--user-data-dir=" + dir,
 	}
 	if f != nil {
 		args = append(args, "--host-resolver-rules=MAP "+testHost+" "+strings.TrimPrefix(f.srv.URL, "https://")+", MAP * ~NOTFOUND")
+	} else {
+		args = append(args, "--host-resolver-rules=MAP * ~NOTFOUND")
 	}
 	if debugging {
 		args = append(args, "--remote-debugging-port=0")

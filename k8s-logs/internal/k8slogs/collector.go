@@ -10,13 +10,13 @@ import (
 
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 	"github.com/fulminate-io/knowledge-contrib/k8s-logs/internal/logpipe"
 )
 
 // collector.go — the walk: pods to containers to lines to a graph.
 //
-// WHAT walk_complete MEANS HERE, because no schema can say it and the honest
+// WHAT COMPLETENESS MEANS HERE, because no schema can say it and the honest
 // answer is not "the whole log". A pod log has no end: the container is still
 // writing. So completeness is bounded by the collect's own PARAMETERS — true
 // when every container the parameters named was read to the end of the
@@ -28,18 +28,6 @@ import (
 // optimistically-true assertion after a partial walk reports a silently emptied
 // graph as a successful collect, while a conservatively-false one costs a
 // deletion pass and nothing else.
-
-// GraphFamily is the registration name this collector is installed under, which
-// is also the graph family its results land in.
-//
-// IT CANNOT BE `k8s`. That name belongs to the Kubernetes CLOUD collector,
-// which models the cluster's objects rather than its logs, and a registration
-// name IS the family — so two collectors under one name would write two
-// unrelated vocabularies into one graph.
-const GraphFamily = "k8s-logs"
-
-// ToolName is the MCP tool this collector serves.
-const ToolName = "collect_k8s_logs"
 
 // ClientBuilder returns the Kubernetes client for a named context. It is a
 // field on the collector rather than a direct call so a test drives the walk
@@ -53,47 +41,36 @@ type Collector struct {
 	NewClient ClientBuilder
 }
 
-// Tool names the MCP tool this collector serves.
-func (c *Collector) Tool() framework.ToolSpec {
-	return framework.ToolSpec{
-		Name: ToolName,
-		Description: "Collect Kubernetes pod and container logs into a log graph of streams, " +
-			"Drain-clustered templates and compressed chunks. Reads through the standard kubeconfig " +
-			"or in-cluster credentials; the caller passes none.",
-		Summary: "Kubernetes pod log graphs",
-	}
-}
-
 // Walk reads every named namespace's pods, every selected container of each,
 // and returns the graph those lines build.
 func (c *Collector) Walk(
 	ctx context.Context,
 	id string,
 	params Params,
-	foreign framework.ForeignContext,
-) (framework.Result, error) {
+	foreign collectorclient.ForeignContext,
+) (collectorclient.Result, error) {
 	resolved, err := params.Validate()
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 
 	client, err := c.client(resolved.Context)
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 
 	project, cluster := ParseKubeContext(resolved.Context)
 	entries, incomplete, err := c.readAll(ctx, client, resolved, project, cluster)
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 
 	result, err := c.build(entries, resolved, CloudContextFrom(foreign))
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 
-	return framework.Result{
+	return collectorclient.Result{
 		Nodes:    result.Nodes,
 		Edges:    result.Edges,
 		Complete: completeness(incomplete),
@@ -221,10 +198,10 @@ func (c *Collector) build(entries []logpipe.Entry, params Resolved, cloud CloudC
 // completeness turns the collected reasons into the walk's assertion. The
 // reasons are sorted and joined so two runs that hit the same problems report
 // them identically.
-func completeness(reasons []string) framework.Completeness {
+func completeness(reasons []string) collectorclient.Completeness {
 	if len(reasons) == 0 {
-		return framework.Complete()
+		return collectorclient.Complete()
 	}
 	sort.Strings(reasons)
-	return framework.Incomplete(strings.Join(reasons, "; "))
+	return collectorclient.Incomplete(strings.Join(reasons, "; "))
 }

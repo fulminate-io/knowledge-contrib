@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/github-actions/internal/collect"
 	"github.com/fulminate-io/knowledge-contrib/github-actions/internal/walk"
@@ -16,11 +16,10 @@ import (
 // params_test.go — the collect id and the two caps, on every value a correctly
 // typed call can carry.
 //
-// A VALUE OF THE WRONG KIND NEVER REACHES THIS CODE. The framework advertises
-// this params type's inferred schema and the SDK validates a call against it
-// before the walk runs, so `"max_runs": "ten"` is refused by the transport. That
-// arm is asserted over the real transport in serve_test.go; what is asserted here
-// is every value that IS an integer and is still wrong.
+// A VALUE OF THE WRONG KIND NEVER REACHES THIS CODE. The program decodes --params
+// into this params type before the walk runs, so `"max_runs": "ten"` is refused
+// by that decode; what is asserted here is every value that IS an integer and is
+// still wrong.
 
 // TestTheCapsAreHonoredOrRefusedByName holds the cap matrix: an omitted cap
 // takes the default, every admitted value is asked of the provider exactly, and
@@ -60,7 +59,7 @@ func TestTheCapsAreHonoredOrRefusedByName(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			recorder := &recordingAPI{}
 			collector := walk.Collector{API: recorder.build}
-			_, err := collector.Walk(context.Background(), "acme", row.params, framework.ForeignContext{})
+			_, err := collector.Walk(context.Background(), "acme", row.params, collectorclient.ForeignContext{})
 			if row.wantErrIn != nil {
 				if err == nil {
 					t.Fatal("the out-of-range cap was accepted")
@@ -118,7 +117,7 @@ func TestTheCollectIDIsValidatedOnceAndNamesWhatIsWrong(t *testing.T) {
 		collector := walk.Collector{API: recorder.build}
 
 		got, err := collector.Walk(context.Background(), row.id, walk.Params{},
-			framework.ForeignContext{})
+			collectorclient.ForeignContext{})
 		if row.tell == "" {
 			if err != nil {
 				t.Errorf("the well-formed id %q was refused: %v", row.id, err)

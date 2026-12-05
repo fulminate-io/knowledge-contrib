@@ -12,7 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // edge_census_absence_test.go — THE CENSUS'S LOCKING DIRECTION: the edge type
@@ -63,7 +63,7 @@ func TestEdgeCensus_BuildsIsNeitherDeclaredNorEmitted(t *testing.T) {
 
 	// The context that used to make the image basename match: a code graph
 	// named for the image's own repository.
-	fc := framework.ForeignContext{framework.FamilyCode: []framework.ForeignGraph{{GraphName: "api"}}}
+	fc := collectorclient.ForeignContext{collectorclient.FamilyCode: []collectorclient.ForeignGraph{{GraphName: "api"}}}
 	res, err := walkCluster(t.Context(),
 		newFakeBundle(t, []runtime.Object{dep, sa}, nil, emptyDynamic()), fc)
 	require.NoError(t, err)
@@ -80,7 +80,7 @@ func TestEdgeCensus_BuildsIsNeitherDeclaredNorEmitted(t *testing.T) {
 	// KNOWN POSITIVE ON THE INSTRUMENT, over the SAME slice: the counter finds a
 	// BUILDS edge when one is present, so the zero above is an observation
 	// rather than a counter that can only ever return zero.
-	assert.Equal(t, 1, countEdges(append(res.Edges, framework.Edge{
+	assert.Equal(t, 1, countEdges(append(res.Edges, collectorclient.Edge{
 		FromID: "prod/Deployment/api-server", ToID: "api", Type: retiredEdgeBuilds,
 	}), retiredEdgeBuilds), "known positive: this counter sees a BUILDS edge in this exact slice")
 

@@ -8,7 +8,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
@@ -51,8 +51,8 @@ type recordedGroup struct {
 
 // recordedFixture is the decoded fixture file.
 type recordedFixture struct {
-	Groups       []recordedGroup          `json:"groups"`
-	CloudContext framework.ForeignContext `json:"cloud_context"`
+	Groups       []recordedGroup                `json:"groups"`
+	CloudContext collectorclient.ForeignContext `json:"cloud_context"`
 }
 
 // loadFixture decodes the recorded fixture.
@@ -81,11 +81,11 @@ func (f recordedFixture) params() Params {
 	return Params{LogGroups: groups}
 }
 
-// declaredBlock is the fixture's cloud block, in the framework's own shape, as
-// the client would hand it to a walk. Decoding it into the framework's own type
+// declaredBlock is the fixture's cloud block, in the collector client module's
+// own shape, as the program would hand it to a walk. Decoding it into that type
 // rather than a local one is deliberate: a change to that type's wire names
 // breaks this fixture rather than silently producing an empty block.
-func (f recordedFixture) declaredBlock() framework.ForeignContext { return f.CloudContext }
+func (f recordedFixture) declaredBlock() collectorclient.ForeignContext { return f.CloudContext }
 
 // fakeFilterClient serves recorded pages per log group.
 //

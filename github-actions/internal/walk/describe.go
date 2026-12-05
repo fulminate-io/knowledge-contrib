@@ -3,37 +3,22 @@
 package walk
 
 import (
-	"slices"
-
-	"github.com/fulminate-io/knowledge-contrib/framework"
-	"github.com/fulminate-io/knowledge-contrib/github-actions/internal/enventry"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 	"github.com/fulminate-io/knowledge-contrib/github-actions/internal/ghgraph"
 )
 
-// describe.go — WHAT THIS COLLECTOR DECLARES ABOUT ITSELF, served on the
-// contract's required describe tool.
-//
-// EVERY VALUE IS READ FROM THE SYMBOL THAT ALREADY HELD IT: the vocabulary from
-// ghgraph's declared resource and edge types, the environment from enventry's
-// names and their classes. This module already declared each of those in code
-// for its own censuses; what it lacked was a way to SERVE any of it, so an
-// operator's entry carried a transcription instead.
+// describe.go — WHAT THIS COLLECTOR DECLARES ABOUT ITSELF, sent as its graph's
+// registration settings. The vocabulary is read from ghgraph's declared node and
+// edge types.
 
-// Describe declares this collector: its suggested behavior, its vocabulary and
-// the environment it reads.
+// Describe declares this collector: its suggested behavior and its vocabulary.
 //
-// THE TWO CREDENTIAL NAMES ARE DECLARED AS SECRETS, which is what makes their
-// absence from an installed entry a decision rather than an oversight: an
-// installer writes neither in any state, and an operator reading the declaration
-// can see that the collector needs one and that nothing wrote it.
-//
-// THE FIELD LISTS ARE THE ONES THE WORKED ENTRY ALREADY CARRIED, with the same
-// reasoning: the content is a JSON document or a workflow definition, so the
-// embed text is the summary and the name, and the keyword document is all three.
-// Each node's summary is this collector's own, written by the walk.
-func (c Collector) Describe() framework.Declaration {
-	return framework.Declaration{
-		Behavior: framework.BehaviorDeclaration{
+// The content is a JSON document or a workflow definition, so the embed text is
+// the summary and the name, and the keyword document is all three. Each node's
+// summary is this collector's own, written by the walk.
+func (c Collector) Describe() collectorclient.Declaration {
+	return collectorclient.Declaration{
+		Behavior: collectorclient.BehaviorDeclaration{
 			Embeddable:  new(true),
 			Syncable:    new(true),
 			EmbedFields: []string{"summary", "symbol_name"},
@@ -50,25 +35,7 @@ func (c Collector) Describe() framework.Declaration {
 		// and this collector produced no graph at all. The kinds have no field
 		// in this declaration and are not lost by their absence from it: they
 		// are on every node, in metadata, where a consumer already queries them.
-		NodeTypes:   []string{ghgraph.NodeType},
-		EdgeTypes:   ghgraph.EdgeTypes(),
-		Environment: describedEnvironment(),
+		NodeTypes: []string{ghgraph.NodeType},
+		EdgeTypes: ghgraph.EdgeTypes(),
 	}
-}
-
-// describedEnvironment renders this collector's environment declaration from the
-// two symbols that already hold it: the names it reads, and the class of each.
-//
-// SORTED, so one unchanged collector renders one byte-identical declaration and
-// the installer table generated from it does not reorder itself between runs.
-// enventry.Names is in CONSULTATION order, which answers a different question.
-func describedEnvironment() []framework.EnvDeclaration {
-	classes := enventry.Classes()
-	names := slices.Clone(enventry.Names())
-	slices.Sort(names)
-	out := make([]framework.EnvDeclaration, 0, len(names))
-	for _, name := range names {
-		out = append(out, framework.EnvDeclaration{Name: name, Class: string(classes[name])})
-	}
-	return out
 }

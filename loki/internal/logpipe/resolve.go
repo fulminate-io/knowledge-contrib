@@ -5,7 +5,7 @@ package logpipe
 import (
 	"sort"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // resolve.go — turning the collect's DECLARED CLOUD SLICE into the
@@ -14,7 +14,7 @@ import (
 // THIS IS THE INPUT THIS COLLECTOR CANNOT COMPUTE FOR ITSELF. The built-in logs
 // pipeline gets its resolutions from a resolver the client injects out of a
 // store-fetched cloud subgraph; a collector is a separate process holding only
-// its config entry's environment and has no cloud session and no cloud graph.
+// its own environment and has no cloud session and no cloud graph.
 // What arrives instead is the context block: the cloud graphs the registration
 // entry DECLARED this collector needs, read out of the operator's own graphs by
 // the client and sent with the call. Matching a log label to a resource in that
@@ -75,7 +75,7 @@ type foreignCloudContext struct {
 // who declared it and whose graph holds nothing matching. Both resolve nothing
 // and confirm nothing, and neither is a degrade: nothing was dropped, no read
 // failed, and no resolution was attempted and abandoned.
-func NewCloudContext(cloud []framework.ForeignGraph) CloudContext {
+func NewCloudContext(cloud []collectorclient.ForeignGraph) CloudContext {
 	if len(cloud) == 0 {
 		return nil
 	}
@@ -140,7 +140,7 @@ func NewCloudContext(cloud []framework.ForeignGraph) CloudContext {
 // same either way and a dedup here would be a guard with no observable effect.
 // Two DIFFERENT names on one node are two index entries by design — that is how
 // a label matching any of them finds it.
-func matchableNames(node framework.ForeignNode) []string {
+func matchableNames(node collectorclient.ForeignNode) []string {
 	var names []string
 	for _, candidate := range []string{node.SymbolName, node.Metadata["name"], node.Metadata["service"]} {
 		if candidate != "" {

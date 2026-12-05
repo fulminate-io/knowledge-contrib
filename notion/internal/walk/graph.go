@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/notion/internal/notionapi"
 )
@@ -26,16 +26,16 @@ func CommentID(id string) string { return "notion:comment:" + id }
 
 // graph accumulates the nodes and edges of one walk, keyed by id.
 type graph struct {
-	nodes map[string]framework.Node
-	edges map[string]framework.Edge
+	nodes map[string]collectorclient.Node
+	edges map[string]collectorclient.Edge
 }
 
 func newGraph() *graph {
-	return &graph{nodes: map[string]framework.Node{}, edges: map[string]framework.Edge{}}
+	return &graph{nodes: map[string]collectorclient.Node{}, edges: map[string]collectorclient.Edge{}}
 }
 
 func (g *graph) addEdge(from, to, kind string) {
-	g.edges[from+"\x00"+kind+"\x00"+to] = framework.Edge{FromID: from, ToID: to, Type: kind}
+	g.edges[from+"\x00"+kind+"\x00"+to] = collectorclient.Edge{FromID: from, ToID: to, Type: kind}
 }
 
 // addPage emits a page node carrying its title, its block text as content,
@@ -59,7 +59,7 @@ func (g *graph) addPage(p notionapi.Page, content string, unsupported []string) 
 		}
 		setIf(meta, "property:"+name, value)
 	}
-	g.nodes[PageID(p.ID)] = framework.Node{ID: PageID(p.ID), Type: NodePage, SymbolName: title, Content: content, Metadata: meta}
+	g.nodes[PageID(p.ID)] = collectorclient.Node{ID: PageID(p.ID), Type: NodePage, SymbolName: title, Content: content, Metadata: meta}
 }
 
 // addDatabase emits a database node.
@@ -70,7 +70,7 @@ func (g *graph) addDatabase(d notionapi.Database) {
 	setIf(meta, "parent_type", d.Parent.Type)
 	setIf(meta, "parent_id", d.Parent.ID())
 	title := notionapi.PlainText(d.Title)
-	g.nodes[DatabaseID(d.ID)] = framework.Node{ID: DatabaseID(d.ID), Type: NodeDatabase, SymbolName: title, Metadata: meta}
+	g.nodes[DatabaseID(d.ID)] = collectorclient.Node{ID: DatabaseID(d.ID), Type: NodeDatabase, SymbolName: title, Metadata: meta}
 }
 
 // addDataSource emits a data source node. databaseID is the database it
@@ -81,7 +81,7 @@ func (g *graph) addDataSource(id, name, databaseID string) {
 	}
 	meta := map[string]string{"data_source_id": id}
 	setIf(meta, "database_id", databaseID)
-	g.nodes[DataSourceID(id)] = framework.Node{ID: DataSourceID(id), Type: NodeDataSource, SymbolName: name, Metadata: meta}
+	g.nodes[DataSourceID(id)] = collectorclient.Node{ID: DataSourceID(id), Type: NodeDataSource, SymbolName: name, Metadata: meta}
 }
 
 // addComment emits a comment on page, and the block id when the comment sits
@@ -94,20 +94,20 @@ func (g *graph) addComment(page string, c notionapi.Comment) {
 	if c.Parent.Type == "block_id" {
 		meta["block_id"] = c.Parent.BlockID
 	}
-	g.nodes[CommentID(c.ID)] = framework.Node{
+	g.nodes[CommentID(c.ID)] = collectorclient.Node{
 		ID: CommentID(c.ID), Type: NodeComment, Content: notionapi.PlainText(c.RichText), Metadata: meta,
 	}
 	g.addEdge(CommentID(c.ID), PageID(page), EdgeCommentsOn)
 }
 
 // result returns the nodes sorted by id and the edges sorted by from, type, to.
-func (g *graph) result() ([]framework.Node, []framework.Edge) {
+func (g *graph) result() ([]collectorclient.Node, []collectorclient.Edge) {
 	nodeIDs := make([]string, 0, len(g.nodes))
 	for id := range g.nodes {
 		nodeIDs = append(nodeIDs, id)
 	}
 	slices.Sort(nodeIDs)
-	nodes := make([]framework.Node, 0, len(nodeIDs))
+	nodes := make([]collectorclient.Node, 0, len(nodeIDs))
 	for _, id := range nodeIDs {
 		nodes = append(nodes, g.nodes[id])
 	}
@@ -116,7 +116,7 @@ func (g *graph) result() ([]framework.Node, []framework.Edge) {
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
-	edges := make([]framework.Edge, 0, len(keys))
+	edges := make([]collectorclient.Edge, 0, len(keys))
 	for _, k := range keys {
 		edges = append(edges, g.edges[k])
 	}

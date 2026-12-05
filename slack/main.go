@@ -1,32 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Command slack is a knowledge collector for Slack. It serves one MCP tool
-// over stdio: a collect names channels, threads or search queries, and the
-// tool returns the channels, messages, thread replies and posting users it
-// read through the Slack Web API with the token in SLACK_TOKEN.
+// Command slack is a knowledge collector for Slack. Run against a knowledge
+// client, it registers its graph type and sends one collection of the
+// channels, messages, thread replies and posting users it read through the
+// Slack Web API with the token in SLACK_TOKEN, then exits.
 //
-// Every call it makes is a read. Stdout carries only protocol frames; every
-// diagnostic goes to stderr.
+// Every call it makes to Slack is a read.
 package main
 
 import (
-	"context"
-	"fmt"
 	"os"
-	"os/signal"
-	"syscall"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/slack/internal/walk"
 )
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	if err := framework.ServeStdio(ctx, walk.Collector{}); err != nil {
-		fmt.Fprintf(os.Stderr, "slack collector: %v\n", err)
-		os.Exit(1)
-	}
+	os.Exit(collectorclient.Main(collectorclient.Spec{Name: "slack", Summary: "Slack channels, threads and message searches"}, walk.Collector{}))
 }

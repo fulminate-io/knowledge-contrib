@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 	"github.com/fulminate-io/knowledge-contrib/common/correlation"
-	"github.com/fulminate-io/knowledge-contrib/framework"
 )
 
 // correlate_test.go — THE CLOUD HALF OF THE EMITTED GRAPH, and the projection
@@ -50,7 +50,7 @@ func TestEmittedProxyAndCorrelationValues(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	proxies := map[string]framework.Node{}
+	proxies := map[string]collectorclient.Node{}
 	for _, n := range res.Nodes {
 		if n.Type == NodeProxy {
 			proxies[n.ID] = n

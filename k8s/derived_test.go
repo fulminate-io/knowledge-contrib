@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // derived_test.go — the DERIVED half of R5-h: the nine families that are a
@@ -21,7 +21,7 @@ import (
 // behavior to every assertion without adding coverage of it.
 
 func TestDerived_NamespaceMembership(t *testing.T) {
-	nodes := []framework.Node{
+	nodes := []collectorclient.Node{
 		node("Namespace/prod", "Namespace", nil),
 		namespacedNode("prod", "Pod", "api", nil),
 		// A namespaced node whose Namespace this walk did NOT enumerate.
@@ -39,13 +39,13 @@ func TestDerived_NamespaceMembership(t *testing.T) {
 }
 
 func TestDerived_NamespaceMembership_NamespaceNodeIsNotItsOwnMember(t *testing.T) {
-	edges, skipped := namespaceMembership([]framework.Node{node("Namespace/prod", "Namespace", nil)})
+	edges, skipped := namespaceMembership([]collectorclient.Node{node("Namespace/prod", "Namespace", nil)})
 	assert.Empty(t, edges, "a Namespace is not in a namespace")
 	assert.Zero(t, skipped, "and it is not counted as a skip either")
 }
 
 func TestDerived_Selects(t *testing.T) {
-	nodes := []framework.Node{
+	nodes := []collectorclient.Node{
 		namespacedNode("prod", "Service", "api", map[string]string{"selector": `{"app":"api"}`}),
 		namespacedNode("prod", "Pod", "api-1", map[string]string{"label/app": "api"}),
 		namespacedNode("prod", "Pod", "other", map[string]string{"label/app": "worker"}),
@@ -62,7 +62,7 @@ func TestDerived_Selects(t *testing.T) {
 }
 
 func TestDerived_Selects_EmptySelectorSelectsNothing(t *testing.T) {
-	nodes := []framework.Node{
+	nodes := []collectorclient.Node{
 		namespacedNode("prod", "Service", "headless", nil),
 		namespacedNode("prod", "Pod", "api-1", map[string]string{"label/app": "api"}),
 	}
@@ -115,7 +115,7 @@ func TestDerived_PolicyDirections(t *testing.T) {
 }
 
 func TestDerived_NetworkPolicyRestrictions(t *testing.T) {
-	nodes := []framework.Node{
+	nodes := []collectorclient.Node{
 		namespacedNode("prod", "NetworkPolicy", "deny-api", map[string]string{
 			"pod_selector": `{"app":"api"}`,
 			"policy_types": "Ingress,Egress",
@@ -134,7 +134,7 @@ func TestDerived_NetworkPolicyRestrictions(t *testing.T) {
 
 // netpolNode builds a NetworkPolicy node whose CONTENT is a real policy body,
 // which is what the reachability derivation reads.
-func netpolNode(name, body string, meta map[string]string) framework.Node {
+func netpolNode(name, body string, meta map[string]string) collectorclient.Node {
 	n := namespacedNode("prod", "NetworkPolicy", name, meta)
 	n.Content = body
 	return n
@@ -146,7 +146,7 @@ func TestDerived_Reachability_PodToPod(t *testing.T) {
 		"policyTypes":["Ingress"],
 		"ingress":[{"from":[{"podSelector":{"matchLabels":{"app":"web"}}}]}]
 	}}`
-	nodes := []framework.Node{
+	nodes := []collectorclient.Node{
 		node("Namespace/prod", "Namespace", nil),
 		netpolNode("allow-web", body, map[string]string{"policy_types": "Ingress"}),
 		namespacedNode("prod", "Pod", "api-1", map[string]string{"label/app": "api"}),
@@ -169,7 +169,7 @@ func TestDerived_Reachability_SelfPairIsDropped(t *testing.T) {
 		"policyTypes":["Ingress"],
 		"ingress":[{"from":[{"podSelector":{"matchLabels":{"app":"api"}}}]}]
 	}}`
-	nodes := []framework.Node{
+	nodes := []collectorclient.Node{
 		netpolNode("self", body, map[string]string{"policy_types": "Ingress"}),
 		namespacedNode("prod", "Pod", "api-1", map[string]string{"label/app": "api"}),
 	}
@@ -187,7 +187,7 @@ func TestDerived_AdminNetworkPolicy_BothKinds(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			anp := node(resourceID("", kind, "cluster-wide"), kind, nil)
 			anp.Content = body
-			nodes := []framework.Node{
+			nodes := []collectorclient.Node{
 				anp,
 				node("Namespace/prod", "Namespace", nil),
 				node("Namespace/web", "Namespace", nil),

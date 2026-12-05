@@ -6,12 +6,10 @@ import "fmt"
 
 // params.go — THE COLLECT PARAMS, and why every field is optional.
 //
-// The framework infers this type's JSON Schema and splices it into the contract
-// input schema as the `params` property. The client OMITS `params` from the call
-// arguments entirely when a collect supplies none, and it validates the arguments
-// against the advertised schema BEFORE sending them — so a required key here
-// would refuse every paramless collect before it left the client. Optional with a
-// documented default is the only shape that admits both callers.
+// The program decodes this type from --params or --params-file and refuses a
+// key it does not name; a run that passes neither decodes the zero value. Every
+// field has a documented default, so the ordinary run, which names nothing,
+// walks the credential's own account in its default region.
 
 // Params are the selectors a collect may carry.
 type Params struct {

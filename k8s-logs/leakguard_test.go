@@ -10,9 +10,9 @@ package main
 // runs after it, or nothing at all until the leak becomes resource exhaustion
 // in a long-lived collector process.
 //
-// WHAT IT OBSERVES HERE. This collector holds one open apiserver stream per
-// container per collect, and the stdio round trip spawns a real child process
-// and a client session. A dropped reader or an undrained session shows up here.
+// WHAT IT OBSERVES HERE. The program tests start a stub apiserver and a
+// recording collector service per test, and run a child process against them.
+// A server or a request left open shows up here.
 //
 // THE ALLOWLIST IS EMPTY, deliberately. An entry would be one goroutine this
 // module declares it cannot account for, and it would need its own reason
@@ -20,6 +20,6 @@ package main
 //
 // THE GATE IS INSTALLED FROM stdio_test.go's TestMain rather than from a
 // TestMain of its own, because a package may have only one and that file's
-// re-exec switch has to run first: the child arm must serve MCP instead of
-// running tests, and a leak check around a process that never runs tests would
-// check nothing.
+// re-exec switch has to run first: the child arm must run the program instead
+// of running tests, and a leak check around a process that never runs tests
+// would check nothing.

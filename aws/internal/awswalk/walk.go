@@ -21,15 +21,15 @@ import (
 // enumerating.
 //
 // AN ERRORING SERVICE DOES NOT ABORT THE ACCOUNT, and that is the whole reason
-// walk_complete exists. A denied permission on one service, or a throttle that
-// outlasts the SDK's retries, is a partial enumeration: the rest of the account
-// is still worth carrying, and the result says so by asserting INCOMPLETE. What
-// is never acceptable is carrying the partial result while asserting a complete
-// walk, because the server's deletion phase then treats everything the failed
-// service would have named as gone.
+// a collection can be sent as incomplete. A denied permission on one service, or
+// a throttle that outlasts the SDK's retries, is a partial enumeration: the rest
+// of the account is still worth carrying, and the result says so by asserting
+// INCOMPLETE. What is never acceptable is carrying the partial result while
+// asserting a complete walk, because the knowledge client then removes
+// everything the failed service would have named.
 //
-// STDOUT IS THE PROTOCOL STREAM when this collector is spawned over stdio, so
-// every diagnostic below goes to stderr through slog's default handler.
+// Every diagnostic below goes to stderr through slog's default handler; the
+// program's stdout carries only the finished collection's summary line.
 
 // defaultConcurrency bounds how many service walks run at once. It matches the
 // built-in collector's own default, which is the only calibration this project
@@ -72,8 +72,8 @@ type walkContext struct {
 // not available: every registered custom family is on FULL-REPLACE deletion, so a
 // walk that asserts COMPLETE tells the server every edge it did not name is gone.
 // A denied listener read would then delete that balancer's certificate edges on
-// the next collect, silently, with walk_complete asserting the account was fully
-// enumerated.
+// the next collect, silently, with the collection sent as complete although the
+// account was not fully enumerated.
 //
 // SO THE RESULT SHIPS PARTIAL AND SAYS SO. The sub-read records here, the walk
 // keeps everything it did read, and the account's verdict is INCOMPLETE naming

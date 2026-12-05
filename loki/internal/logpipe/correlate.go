@@ -13,7 +13,7 @@ import (
 // the same cross-service correlation and the same emitted edge, and no
 // collector may import a sibling, so both live in
 // cmd/collectors/common/correlation and this module requires it the way it
-// requires the framework. What stays here is the only part that is genuinely
+// requires the collector client module. What stays here is the only part that is genuinely
 // this collector's: which of ITS objects answer the detector's questions, and
 // how ITS declared cloud context answers the two a collector process cannot.
 //

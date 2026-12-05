@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/gitlab-ci/internal/walk"
 )
@@ -64,7 +64,7 @@ func TestTheCapMatrix(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			api := &recordingAPI{}
 			got, err := walk.Collector{API: api.build}.Walk(
-				context.Background(), fixtureGroup, row.params, framework.ForeignContext{})
+				context.Background(), fixtureGroup, row.params, collectorclient.ForeignContext{})
 
 			if len(row.wantRefusal) > 0 {
 				if err == nil {
@@ -183,7 +183,7 @@ func TestTheCollectIDIsValidatedOnceAndLoudly(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			api := &recordingAPI{}
 			got, err := walk.Collector{API: api.build}.Walk(
-				context.Background(), row.id, walk.Params{}, framework.ForeignContext{})
+				context.Background(), row.id, walk.Params{}, collectorclient.ForeignContext{})
 
 			if len(row.wantRefusal) == 0 {
 				assertAcceptedID(t, row.id, row.wantNodeID, got, err)
@@ -207,7 +207,7 @@ func TestTheCollectIDIsValidatedOnceAndLoudly(t *testing.T) {
 // assertAcceptedID checks an accepted collect id's walk: it succeeded, its
 // result carries no graph name derived from the id, and, when wantNodeID is
 // set, it carries that node id and no untrimmed one.
-func assertAcceptedID(t *testing.T, id, wantNodeID string, got framework.Result, err error) {
+func assertAcceptedID(t *testing.T, id, wantNodeID string, got collectorclient.Result, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatalf("a valid group path was refused: %v", err)

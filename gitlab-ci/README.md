@@ -1,11 +1,81 @@
 # gitlab-ci collector
 
-A knowledge collector for GitLab CI/CD. It serves one MCP tool over stdio; a
-daemon spawns it, calls that tool with a collect id naming a GitLab group, and
-writes what it returns into a graph of its own.
+A knowledge collector for GitLab CI/CD. It is a program you run by hand or from
+a scheduler: it registers its graph type with a running knowledge client, reads
+the CI/CD resources of the GitLab group you name, sends what it read as one
+collection, and exits.
 
-It reads and never writes. Every call it makes is a list or a get, and it holds no
-operation that could change anything in a group.
+It reads and never writes. Every call it makes to GitLab is a list or a get, and
+it holds no operation that could change anything in a group.
+
+## Running it
+
+```bash
+export GITLAB_TOKEN=...                           # a GitLab token that can read the group
+export KNOWLEDGE_CLIENT_URL=http://127.0.0.1:15023
+export KNOWLEDGE_COLLECTOR_TOKEN=...              # the graph's token, from Fulminate Desktop
+knowledge-collector-gitlab-ci --graph-name acme --params '{"max_pipeline_runs": 50}'
+```
+
+| Flag | Variable | What it is |
+|---|---|---|
+| `--client-url URL` | `KNOWLEDGE_CLIENT_URL` | the knowledge client's address on this machine: a loopback address (127.0.0.0/8, ::1) or localhost, with no user or password (required) |
+| `--token-file PATH` or `--token TOKEN` | `KNOWLEDGE_COLLECTOR_TOKEN` | the graph's token; `--token` is visible to other processes on the machine |
+| `--graph-name NAME` | | the GitLab group to enumerate, which is also the graph this collection is of (required) |
+| `--graph-type NAME` | | the graph type to register and collect into (default `gitlab-ci`) |
+| `--params JSON` or `--params-file PATH` | | the params below, as one JSON object |
+| `--embeddable` | | register the graph as embeddable; this collector suggests it |
+| `--settings-file PATH` | | register these settings (protobuf JSON) in place of the collector's own |
+| `--print-settings` | | print the settings a run would register, and exit |
+| `--version`, `--describe-summary`, `--help` | | print and exit |
+
+The first run with no graph token registers the graph type and exits 2: the
+token is provided once, by Fulminate Desktop's Collectors page. The exit status
+is 0 when the collection was accepted, 1 when it was refused or the walk
+failed, and 2 when a setting is missing or malformed, named on stderr.
+
+The graph type is `gitlab-ci` and not `gitlab`. The shorter name belongs to a
+collector compiled into the client, and registering under it would have that
+collector's own post-collect step run over this graph.
+
+## The token and the instance
+
+This collector reads three variables from its environment, and nothing else:
+
+| Name | What it is |
+|---|---|
+| `GITLAB_TOKEN` | the API token, read first |
+| `GITLAB_PRIVATE_TOKEN` | the same credential under its other common spelling, read when the first is unset or empty |
+| `GITLAB_URL` | the instance to enumerate; unset means `https://gitlab.com/` |
+
+The two token names are alternatives; set the one you use. With neither set to a
+non-empty value, the collect fails naming both. It does not fall back to an
+unauthenticated read: an unauthenticated read of a group returns a fraction of
+what a member sees and none of what this collector is for, so it would land a
+graph that looks like a small group rather than a failed collect.
+
+`GITLAB_URL` names the GitLab instance, not a credential. Set it to your own host
+to enumerate a self-hosted instance. A value carrying userinfo — a URL of the
+form `https://user:token@host` — is refused rather than dialed, because it embeds
+a credential in a string this collector hands to an HTTP client.
+
+## Params
+
+`--graph-name` is the group's path, and a subgroup path such as `acme/platform`
+is an ordinary name. It is also the graph the results land in: this collector
+neither prefixes nor rewrites it.
+
+Two optional params bound the two enumerations that read a project's history
+rather than its current state:
+
+| Param | Default | Maximum |
+|---|---|---|
+| `max_pipeline_runs` | 20 | 100 |
+| `max_deployments` | 20 | 100 |
+
+Both read a SINGLE page, so a value above the maximum is refused by name rather
+than silently answered with 100, and a value below 1 is refused rather than read
+as "use the default". A key the collector does not take is refused by name.
 
 ## What it produces
 
@@ -30,6 +100,12 @@ already queries.
 
 Six kinds of relationship join them: `BELONGS_TO`, `DEPLOYS_TO`, `RUNS_IN`,
 `USES_SECRET`, `HAS_LABEL` and `REQUIRES_APPROVAL`.
+
+The registration suggests embedding each node's one-line summary and name, and
+keyword-indexing its name, summary and content. Each node's summary is this
+collector's own, written by the walk.
+
+It declares no context from other graphs.
 
 ### A variable's value is never read
 
@@ -66,179 +142,13 @@ either scope.
 None of the three is a missing node CLASS: each depends on what a pipeline
 document says or on what two separate API calls happened to return.
 
-## Building it
-
-```
-cd cmd/collectors/gitlab-ci
-go build -o knowledge-collector-gitlab-ci .
-```
-
-The binary takes no flags and reads no arguments beyond `--version`.
-
-## Installing it
-
-Released builds live in the public **knowledge-contrib** repository: every release
-there carries one archive per collector per platform, named
-`knowledge-collector-gitlab-ci-<os>-<arch>.tar.gz` (`.zip` on Windows) and holding
-a single binary called `knowledge-collector-gitlab-ci`, plus a `checksums.txt`
-covering all of them. The install script in that repository is the way to get one:
-it picks the archive for your platform, verifies it against `checksums.txt` and
-installs nothing if the checksum is missing or does not match. Building from
-source stays supported and is described above.
-
-**The install script writes no provider credential value into the entry.** Both
-of this collector's token variables are credentials. Whichever your installing
-shell exports, the script copies into this collector's credential file,
-`collectors.d/gitlab-ci.json` beside your user-scope `collectors.json` (a JSON
-object of variable name to value, mode 0600), through `knowledge
-desktop-collectors credentials`, which reads it on standard input; the entry
-names it with a reference — `"GITLAB_TOKEN": "${GITLAB_TOKEN}"` — which the
-client fills from that file at the moment it starts this collector. If the file
-does not set the name, the collect is refused naming it, and no other collector
-in your config file is affected. The script also writes the instance selector described below,
-as a literal, because it names a host rather than a secret.
-
-A collector is installed by writing an entry into a JSON config file. There is no
-registration command and no server-side record: the entry IS the registration, and
-removing it unregisters the collector at the next lookup.
-
-The file is `collectors.json`, in either of two scopes:
-
-- `~/.knowledge/collectors.json` for this machine's operator;
-- `<repository root>/.knowledge/collectors.json` for one project.
-
-Where a name is in both, the project entry wins, and it wins WHOLE: no field is
-merged across scopes.
-
-The entry's key is the graph family the results land in, so this one is
-`gitlab-ci`. `knowledge collector add` writes it for you — options before the
-name, the command after the `--`:
-
-```
-knowledge collector add --tool collect gitlab-ci -- /usr/local/bin/knowledge-collector-gitlab-ci
-```
-
-Add `--embeddable=true` to opt into vectors. Each node's one-line summary is
-this collector's own, written by the walk; there is no summarizer opt-in. The
-same entry written by hand:
-
-```json
-{
-  "collectors": {
-    "gitlab-ci": {
-      "type": "stdio",
-      "command": "/usr/local/bin/knowledge-collector-gitlab-ci",
-      "env": {
-        "GITLAB_TOKEN": "${GITLAB_TOKEN}",
-        "GITLAB_URL": "https://gitlab.example.com/"
-      },
-      "tool": "collect",
-      "behavior": {
-        "syncable": true,
-        "embeddable": true,
-        "embed_fields": [
-          "summary",
-          "symbol_name"
-        ],
-        "bm25_fields": [
-          "symbol_name",
-          "summary",
-          "content"
-        ]
-      }
-    }
-  }
-}
-```
-
-The family name is `gitlab-ci` and not `gitlab`. The shorter name belongs to a
-collector compiled into the client, and registering a family under it would have
-that collector's own post-collect step run over this graph.
-
-## The behavior block is what makes the graph searchable
-
-`embeddable` defaults to FALSE, and the two field lists have no default at all —
-so an entry with no behavior block is collected, readable by id and walkable, and
-never embedded and absent from the text index. The block above declares all four.
-
-- `embed_fields` is the one-line summary and the resource's own name. A node's
-  content is a JSON document or a YAML pipeline definition, and embedding one
-  spends the vector on its punctuation.
-- `bm25_fields` is all three, because a keyword search for a project path, a
-  variable name or a runner tag finds it in the content and nowhere else.
-
-## The environment block carries the selector and the token by reference
-
-This collector's whole environment closure is three names:
-
-| Name | What it is |
-|---|---|
-| `GITLAB_TOKEN` | the API token, read first |
-| `GITLAB_PRIVATE_TOKEN` | the same credential under its other common spelling, read when the first is unset or empty |
-| `GITLAB_URL` | the instance to enumerate |
-
-The two tokens are CREDENTIALS, and neither value is written into the entry.
-What the entry above carries is `"GITLAB_TOKEN": "${GITLAB_TOKEN}"`, a reference
-to this collector's credential file, `collectors.d/gitlab-ci.json` beside your
-user-scope `collectors.json` (a JSON object of variable name to value, mode
-0600): a stdio collector receives exactly the environment its entry declares,
-and the client fills that reference from the file when it starts this collector.
-
-The install script copies an exported token into the credential file and
-writes its reference, and prints the names it did not find. If you installed
-without it, export the token and re-run the script, or set it from the Desktop's
-Collectors page.
-
-The two names are alternatives, so reference the one you set. Referencing both
-means a collect is refused until both are set.
-
-**Use `${GITLAB_TOKEN}` and not `${GITLAB_TOKEN:-}`.** The second is a default:
-in a process that does not hold the name it resolves to the empty string, and
-this collector is then handed a token that is present and empty, which it reports
-as a missing token rather than as a variable you have not set. The first has
-nothing to fall back to, so the entry is refused naming the file, the entry, the
-key and the variable — and only that entry: every other collector in the same
-config file keeps collecting.
-
-`GITLAB_URL` is a SELECTOR, not a credential: it names the GitLab instance and
-defaults to `https://gitlab.com/`. Set it to your own host to enumerate a
-self-hosted instance, and delete the whole `env` block if you are on the hosted
-one. A value carrying userinfo — a URL of the form `https://user:token@host` — is
-refused rather than dialed, because it embeds a credential in a string this
-collector hands to an HTTP client.
-
-A variable that arrives PRESENT AND EMPTY is not the same as an absent one. For
-the tokens, present-and-empty is a missing token and fails the collect by name.
-
-## Collecting
-
-```
-collect(type: "gitlab-ci", id: "acme")
-```
-
-The id is the group's path, and a subgroup path such as `acme/platform` is an
-ordinary id. It is also the graph the results land in: this collector neither
-prefixes nor rewrites it.
-
-Two optional parameters bound the two enumerations that read a project's history
-rather than its current state:
-
-| Parameter | Default | Maximum |
-|---|---|---|
-| `max_pipeline_runs` | 20 | 100 |
-| `max_deployments` | 20 | 100 |
-
-Both read a SINGLE page, so a value above the maximum is refused by name rather
-than silently answered with 100, and a value below 1 is refused rather than read
-as "use the default".
-
 ## Anything this collector did not see is reported as not seen
 
 A refused or failed per-project read does not fail the collect and does not vanish
-either: everything that was read is still returned, every other project is still
-walked, and the walk is marked INCOMPLETE with a reason naming the enumeration and
-the scope. That mark is what stops the receiving server from treating everything
-the collect did not carry as deleted.
+either: everything that was read is still sent, every other project is still
+walked, and the collection is sent as INCOMPLETE with a reason naming the
+enumeration and the scope. An incomplete collection removes nothing from the
+graph.
 
 The same goes for a subgroup tree deeper than the ten levels this collector walks,
 for a `.gitlab-ci.yml` that does not parse, and for a runner whose detail read
@@ -250,14 +160,13 @@ the answer is that the file is not there.
 
 The walk fans out over its enumerations concurrently, and the graph builder sorts
 and deduplicates, so two collects of a group that did not change produce
-byte-identical nodes and edges. The project discovery is shared and ordered, which
-is also what makes a runner visible to several projects belong to the same one
-twice running.
+byte-identical nodes and edges.
 
-## Running its tests
+## Building it and running its tests
 
 ```
 cd cmd/collectors/gitlab-ci
+go build -o knowledge-collector-gitlab-ci .
 go test ./...
 ```
 

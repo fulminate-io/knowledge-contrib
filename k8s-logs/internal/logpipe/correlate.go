@@ -13,7 +13,7 @@ import (
 // collector needs the same cross-service correlation and no collector may
 // import a sibling, so the detector and the edge it emits live in
 // cmd/collectors/common/correlation and this module requires it the way it
-// requires the framework. Three independent copies of the evidence string used
+// requires the collector client module. Three independent copies of the evidence string used
 // to exist, which is the shape that drifts one spelling at a time.
 //
 // WHAT STAYS HERE is the only part that is genuinely this module's: which of ITS

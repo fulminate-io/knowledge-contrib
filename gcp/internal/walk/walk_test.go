@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/gcp/internal/collect"
 	"github.com/fulminate-io/knowledge-contrib/gcp/internal/gcpgraph"
@@ -53,7 +53,7 @@ func TestWalkReturnsWhatTheEnumerationsFound(t *testing.T) {
 				{From: "id-a", To: "id-b", Type: gcpgraph.EdgeUsesNetwork},
 			},
 		}),
-	)}.Walk(t.Context(), "gcp-instance", walk.Params{Project: "proj-a"}, framework.ForeignContext{})
+	)}.Walk(t.Context(), "gcp-instance", walk.Params{Project: "proj-a"}, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("Walk: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestWalkFailsWhenADerivationCannotRead(t *testing.T) {
 			ID: "fw-1", Name: "broken", ResourceType: gcpgraph.ResourceTypeFirewall,
 			Content: []byte("{not json"),
 		}}}),
-	)}.Walk(t.Context(), "gcp-instance", walk.Params{Project: "proj-a"}, framework.ForeignContext{})
+	)}.Walk(t.Context(), "gcp-instance", walk.Params{Project: "proj-a"}, collectorclient.ForeignContext{})
 	if err == nil {
 		t.Fatal("a derivation that could not read its input was swallowed")
 	}
@@ -94,7 +94,7 @@ func TestWalkRefusesAnUndeclaredResourceType(t *testing.T) {
 		staticSub("invented", gcpgraph.Result{Resources: []gcpgraph.Resource{
 			{ID: "x", Name: "x", ResourceType: "gcp:invented:thing"},
 		}}),
-	)}.Walk(t.Context(), "gcp-instance", walk.Params{Project: "proj-a"}, framework.ForeignContext{})
+	)}.Walk(t.Context(), "gcp-instance", walk.Params{Project: "proj-a"}, collectorclient.ForeignContext{})
 	if err == nil {
 		t.Fatal("a resource type outside the declared vocabulary was emitted")
 	}
@@ -106,7 +106,7 @@ func TestWalkRefusesAnUndeclaredResourceType(t *testing.T) {
 func TestWalkFailsWhenTheEnumerationsCannotBeBuilt(t *testing.T) {
 	_, err := walk.Collector{Enumerations: func(context.Context, string) ([]collect.Subcollector, func(), error) {
 		return nil, nil, errors.New("could not find Application Default Credentials")
-	}}.Walk(t.Context(), "gcp-instance", walk.Params{Project: "proj-a"}, framework.ForeignContext{})
+	}}.Walk(t.Context(), "gcp-instance", walk.Params{Project: "proj-a"}, collectorclient.ForeignContext{})
 	if err == nil {
 		t.Fatal("a walk with no usable client reported success")
 	}
@@ -132,7 +132,7 @@ func TestWalkOnACancelledContextReturnsAndReleases(t *testing.T) {
 
 	released := false
 	type outcome struct {
-		got framework.Result
+		got collectorclient.Result
 		err error
 	}
 	done := make(chan outcome, 1)
@@ -150,7 +150,7 @@ func TestWalkOnACancelledContextReturnsAndReleases(t *testing.T) {
 				}
 				return subs, func() { released = true }, nil
 			},
-		}.Walk(ctx, "gcp-instance", walk.Params{Project: "proj-a"}, framework.ForeignContext{})
+		}.Walk(ctx, "gcp-instance", walk.Params{Project: "proj-a"}, collectorclient.ForeignContext{})
 		done <- outcome{got: got, err: err}
 	}()
 
@@ -178,25 +178,13 @@ func TestWalkOnACancelledContextReturnsAndReleases(t *testing.T) {
 	}
 }
 
-func TestToolNamesTheCollectTool(t *testing.T) {
-	if got := (walk.Collector{}).Tool().Name; got != "" {
-		t.Errorf("an unset tool name should defer to the framework default: got %q", got)
-	}
-	if got := (walk.Collector{ToolName: "collect_gcp"}).Tool().Name; got != "collect_gcp" {
-		t.Errorf("Tool name override: got %q", got)
-	}
-	if (walk.Collector{}).Tool().Description == "" {
-		t.Error("the served tool carries no description; an operator installing it reads that")
-	}
-}
-
 // THE FOREIGN-CONTEXT BLOCK CHANGES NOTHING, and that is the claim this
 // collector's registration makes by declaring no foreign slice.
 //
 // WHY PIN IT. The block is a new input on this seam and the sibling collectors
 // are wiring it in. If someone later reads it here without also declaring the
-// slice in this collector's config entry, the walk would depend on data the
-// entry never asked for — which arrives as the zero value in production and as
+// family in this collector's declaration, the walk would depend on data the
+// declaration never asked for — which arrives as the zero value in production and as
 // something useful only in whatever test they wrote. That is a graph whose
 // contents differ between a developer's machine and an operator's, and it fails
 // silently. This test makes it a red instead.
@@ -212,19 +200,19 @@ func TestTheForeignContextBlockChangesNothing(t *testing.T) {
 		},
 	}))
 
-	populated := framework.ForeignContext{
-		"aws": []framework.ForeignGraph{{
+	populated := collectorclient.ForeignContext{
+		"aws": []collectorclient.ForeignGraph{{
 			GraphName: "cloud/other-project",
-			Nodes: []framework.ForeignNode{{
+			Nodes: []collectorclient.ForeignNode{{
 				ID:   "https://www.googleapis.com/compute/v1/projects/other/zones/z/instances/vm",
 				Type: "gcp:compute:instance", SymbolName: "vm",
 				Metadata: map[string]string{"label/app.kubernetes.io/name": "api"},
 			}},
-			Edges: []framework.ForeignEdge{{FromID: "a", ToID: "b"}},
+			Edges: []collectorclient.ForeignEdge{{FromID: "a", ToID: "b"}},
 		}},
-		framework.FamilyCode: []framework.ForeignGraph{{
+		collectorclient.FamilyCode: []collectorclient.ForeignGraph{{
 			GraphName: "code/some-repo",
-			Nodes:     []framework.ForeignNode{{ID: "chart/Chart.yaml", SymbolName: "api"}},
+			Nodes:     []collectorclient.ForeignNode{{ID: "chart/Chart.yaml", SymbolName: "api"}},
 		}},
 	}
 	// The control on the fixture itself: a block that was empty would make the
@@ -234,7 +222,7 @@ func TestTheForeignContextBlockChangesNothing(t *testing.T) {
 	}
 
 	empty, err := walk.Collector{Enumerations: enumerations}.
-		Walk(t.Context(), "gcp-instance", walk.Params{Project: "proj-a"}, framework.ForeignContext{})
+		Walk(t.Context(), "gcp-instance", walk.Params{Project: "proj-a"}, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("Walk with an empty block: %v", err)
 	}
@@ -270,7 +258,7 @@ func TestTheForeignContextBlockChangesNothing(t *testing.T) {
 }
 
 // encoded renders a node for comparison; see the note at its call site.
-func encoded(t *testing.T, node framework.Node) string {
+func encoded(t *testing.T, node collectorclient.Node) string {
 	t.Helper()
 	raw, err := json.Marshal(node)
 	if err != nil {
@@ -279,7 +267,7 @@ func encoded(t *testing.T, node framework.Node) string {
 	return string(raw)
 }
 
-// The collector satisfies the framework's interface. It is a compile-time
-// assertion because the framework's entry points are generic over it, so a
+// The collector satisfies the collectorclient Collector interface. It is a
+// compile-time assertion because collectorclient.Main is generic over it, so a
 // signature drift would otherwise surface only where main.go wires it up.
-var _ framework.Collector[walk.Params] = walk.Collector{}
+var _ collectorclient.Collector[walk.Params] = walk.Collector{}

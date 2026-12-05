@@ -15,10 +15,10 @@ import (
 // asserted over the call sites rather than at the boundary that aggregates them.
 //
 // THE HAZARD IS NAMED IN collector.go's OWN DOC COMMENT and it is the reason this
-// census exists: "Asserting the second over a partial walk is how a throttled
+// census exists: "Asserting completeness over a partial walk is how a throttled
 // service deletes half a graph". Every registered custom family is on FULL-REPLACE
-// deletion, so walk_complete=true tells the server that every record this walk did
-// not name is gone. A read that fails silently therefore does not merely lose an
+// deletion, so a complete collection tells the knowledge client that every record
+// this walk did not name is gone. A read that fails silently therefore does not merely lose an
 // edge for one collect — it DELETES that edge, on the next collect, permanently,
 // while the result claims a complete enumeration of the account.
 //
@@ -56,7 +56,7 @@ func TestCensus_EverySDKCallsFailureReachesTheVerdict(t *testing.T) {
 		t.Errorf(`%d SDK call(s) sit in a function that neither RETURNS an error nor calls recordSubreadFailure, so a denied or throttled read is invisible to the completeness verdict:
   %s
 
-The walk then asserts walk_complete=true over an account it did not fully enumerate, and because a registered custom family is on FULL-REPLACE deletion the server deletes every record the failed read would have named. Either return the error, or record it with recordSubreadFailure(operation, target, err) and keep going.`,
+The walk then sends the collection as complete over an account it did not fully enumerate, and because a registered custom family is on FULL-REPLACE deletion the server deletes every record the failed read would have named. Either return the error, or record it with recordSubreadFailure(operation, target, err) and keep going.`,
 			len(offenders), strings.Join(offenders, "\n  "))
 	}
 

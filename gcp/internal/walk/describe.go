@@ -3,13 +3,12 @@
 package walk
 
 import (
-	"github.com/fulminate-io/knowledge-contrib/framework"
-	"github.com/fulminate-io/knowledge-contrib/gcp/internal/enventry"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 	"github.com/fulminate-io/knowledge-contrib/gcp/internal/gcpgraph"
 )
 
-// describe.go — WHAT THIS COLLECTOR DECLARES ABOUT ITSELF, served on the
-// contract's required describe tool.
+// describe.go — WHAT THIS COLLECTOR DECLARES ABOUT ITSELF, sent as its graph's
+// registration settings.
 //
 // THIS COLLECTOR'S NODE TYPE IS THE RESOURCE TYPE ITSELF, which makes its
 // vocabulary the largest in the tree: one entry per resource kind rather than
@@ -17,25 +16,22 @@ import (
 // build path enforces against, so a resource kind this collector starts emitting
 // is declared by the change that adds it rather than by a second edit here.
 
-// Describe declares this collector: its suggested behavior, its vocabulary and
-// the environment it reads.
+// Describe declares this collector: its suggested behavior and its vocabulary.
 //
-// THE TWO FIELD LISTS ARE THE ONES THE WORKED ENTRY ALREADY CARRIED, with the
-// same reasoning: the embed text is the summary and the name, because the
-// content is a JSON document and embedding one spends the vector on its
-// punctuation; and the keyword document is all three, because a search for an
-// address or a machine type finds it in the content and nowhere else. Each
-// node's summary is this collector's own, written by the walk.
-func (c Collector) Describe() framework.Declaration {
-	return framework.Declaration{
-		Behavior: framework.BehaviorDeclaration{
+// The embed text is the summary and the name, because the content is a JSON
+// document and embedding one spends the vector on its punctuation; the keyword
+// document is all three, because a search for an address or a machine type
+// finds it in the content and nowhere else. Each node's summary is this
+// collector's own, written by the walk.
+func (c Collector) Describe() collectorclient.Declaration {
+	return collectorclient.Declaration{
+		Behavior: collectorclient.BehaviorDeclaration{
 			Embeddable:  new(true),
 			Syncable:    new(true),
 			EmbedFields: []string{"summary", "symbol_name"},
 			Bm25Fields:  []string{"symbol_name", "summary", "content"},
 		},
-		NodeTypes:   gcpgraph.ResourceTypes(),
-		EdgeTypes:   gcpgraph.EdgeTypes(),
-		Environment: enventry.DescribedEnvironment(),
+		NodeTypes: gcpgraph.ResourceTypes(),
+		EdgeTypes: gcpgraph.EdgeTypes(),
 	}
 }

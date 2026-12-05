@@ -8,6 +8,8 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
+
+	"github.com/fulminate-io/knowledge-contrib/azure/internal/sdktls"
 )
 
 // subs.go — THE SUBCOLLECTOR SET, one per Azure service.
@@ -53,7 +55,7 @@ func (s subBase) Name() string { return s.name }
 // by inspection.
 func (s subBase) clientOptions() *arm.ClientOptions {
 	if s.transport == nil {
-		return nil
+		return &arm.ClientOptions{ClientOptions: sdktls.Azure()}
 	}
 	return &arm.ClientOptions{ClientOptions: policy.ClientOptions{Transport: s.transport}}
 }

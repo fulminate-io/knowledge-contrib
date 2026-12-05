@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // alias_test.go — the stream alias's five shapes and every link of each shape's
@@ -177,7 +177,7 @@ func TestTheCollectorEmitsAnUnsuffixedAlias(t *testing.T) {
 		testEntry(time.Second, severityInfo, "same shape here",
 			labels("resource_type", "k8s_container", "host", "p", "team", "b")),
 	})
-	var streams []framework.Node
+	var streams []collectorclient.Node
 	for _, n := range nodes {
 		if n.Type == nodeTypeLogStream {
 			streams = append(streams, n)

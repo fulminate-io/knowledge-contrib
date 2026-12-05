@@ -15,8 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/fulminate-io/knowledge-contrib/loki/internal/lokiapi"
 )
 
 // census_test.go — THE SOURCE CENSUSES, each carrying its own known positive.
@@ -117,8 +115,8 @@ func importsOf(t *testing.T, name string, body []byte) []string {
 // the Go workspace resolves it happily.
 //
 // The assertion names the two `cmd/` prefixes rather than the whole
-// github.com/fulminate-io/knowledge prefix, so the collector framework — which
-// this module does require and does import — falsifies neither clause. That is
+// github.com/fulminate-io/knowledge prefix, so the collector client module —
+// which this module does require and does import — falsifies neither clause. That is
 // deliberate and no exception is written for it: a census listing an exception
 // nobody needs invites the next reader to widen it again.
 func TestNoNonTestFileImportsTheKnowledgeClientOrServer(t *testing.T) {
@@ -160,9 +158,7 @@ func TestNoNonTestFileSpawnsAProcess(t *testing.T) {
 	// syscallAllowlist admits a file to import syscall, with the reason. An
 	// entry is a per-file permission, not a standing one: a file that no longer
 	// needs it fails the staleness assertion below rather than keeping it.
-	syscallAllowlist := map[string]string{
-		"main.go": "signal.NotifyContext takes syscall.SIGTERM, which is how a spawned collector is asked to stop",
-	}
+	syscallAllowlist := map[string]string{}
 	// spawnPrimitives are the selectors that actually start a process. They are
 	// checked by NAME on the parsed tree, so an aliased import does not hide one.
 	spawnPrimitives := map[string]bool{
@@ -258,11 +254,9 @@ func assertCensusSawItsSubject(t *testing.T, files map[string][]byte) {
 	}
 }
 
-// TestMainServesTheRealCollectorThroughTheFrameworksEntryPoint ties this
-// package's test child to the shipped binary. The stdio arm in main_test.go
-// re-executes THIS TEST BINARY, so without this assertion it would be exercising
-// an entry point main() might not use.
-func TestMainServesTheRealCollectorThroughTheFrameworksEntryPoint(t *testing.T) {
+// TestMainRunsTheRealCollectorThroughTheCollectorClient ties the shipped binary
+// to the collector client module's entry point and to the real collector value.
+func TestMainRunsTheRealCollectorThroughTheCollectorClient(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join(moduleRoot(t), "main.go"))
 	if err != nil {
 		t.Fatalf("reading main.go: %v", err)
@@ -279,121 +273,20 @@ func TestMainServesTheRealCollectorThroughTheFrameworksEntryPoint(t *testing.T) 
 			return true
 		}
 		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "ServeStdio" {
+		if !ok || sel.Sel.Name != "Main" {
 			return true
 		}
 		pkg, ok := sel.X.(*ast.Ident)
-		if !ok || pkg.Name != "framework" {
+		if !ok || pkg.Name != "collectorclient" {
 			return true
 		}
 		found = true
 		return false
 	})
 	if !found {
-		t.Fatal("main.go does not call framework.ServeStdio; the stdio arm's child is not the shipped entry point")
+		t.Fatal("main.go does not call collectorclient.Main; the shipped binary is not the collector program")
 	}
 	if !strings.Contains(string(body), "collect.Collector{}") {
-		t.Fatal("main.go does not serve the real collector")
+		t.Fatal("main.go does not run the real collector")
 	}
-	// AND IT SERVES ONLY STDIO. An http listener would be additive rather than
-	// wrong, but it is not what this module's config entry declares, and a
-	// binary that opened a port an operator did not ask for is a surface nobody
-	// reviewed.
-	if strings.Contains(string(body), "ServeHTTP") {
-		t.Fatal("main.go serves over HTTP as well as stdio; this module's entry is stdio")
-	}
-}
-
-// TestTheInstallGuideListsExactlyTheNamesThisCollectorReads keeps the shipped
-// guide from drifting from the code.
-//
-// AN OPERATOR'S CONFIG ENTRY IS THE CHILD'S WHOLE ENVIRONMENT, so a name this
-// collector reads and the guide omits is a variable the operator sets and finds
-// ignored, with a transport or credential failure naming neither cause. A name
-// the guide lists and nothing reads is a line in a config file nobody can
-// justify. The census runs in BOTH directions for that reason.
-func TestTheInstallGuideListsExactlyTheNamesThisCollectorReads(t *testing.T) {
-	guide, err := os.ReadFile(filepath.Join(moduleRoot(t), "README.md"))
-	if err != nil {
-		t.Fatalf("reading the install guide: %v", err)
-	}
-	text := string(guide)
-
-	block, ok := envBlockOf(text)
-	if !ok {
-		t.Fatal("the guide's example config entry carries no env block")
-	}
-
-	declared := map[string]bool{}
-	for _, name := range lokiapi.Names() {
-		declared[name] = true
-		if !block[name] {
-			t.Errorf("the guide's env block does not list %s, which this collector reads; "+
-				"an operator whose entry omits it sets it and finds it ignored", name)
-		}
-	}
-	for name := range block {
-		if !declared[name] {
-			t.Errorf("the guide's env block lists %s, which nothing in this module reads", name)
-		}
-	}
-
-	// KNOWN POSITIVE: the extractor found a real block rather than an empty
-	// one. Without this, a guide whose block stopped parsing would satisfy the
-	// listed-minus-read direction vacuously.
-	if len(block) < len(lokiapi.Names()) {
-		t.Fatalf("the extractor found %d names in the guide's env block, fewer than the %d this collector reads",
-			len(block), len(lokiapi.Names()))
-	}
-	// AND THE ONE NAME THAT MUST NOT BE THERE: the address is a tool parameter,
-	// so a guide listing LOKI_ADDR would tell an operator to configure it twice.
-	if block["LOKI_ADDR"] {
-		t.Error("the guide's env block lists LOKI_ADDR; the address is a parameter of the collect call")
-	}
-}
-
-// envBlockOf extracts the variable names from the "env" object of the guide's
-// example config entry: the lines between `"env": {` and its closing brace.
-func envBlockOf(text string) (map[string]bool, bool) {
-	const open = `"env": {`
-	_, rest, ok := strings.Cut(text, open)
-	if !ok {
-		return nil, false
-	}
-
-	// THE CLOSING BRACE IS FOUND BY DEPTH, not by the first `}`. Every value in
-	// the block is a `${NAME}` placeholder, so the first closing brace is the
-	// end of the first value rather than the end of the block — an extractor
-	// that stopped there would read one name and report the other twenty-five
-	// as missing.
-	depth, end := 1, -1
-	for i, r := range rest {
-		switch r {
-		case '{':
-			depth++
-		case '}':
-			depth--
-			if depth == 0 {
-				end = i
-			}
-		}
-		if end >= 0 {
-			break
-		}
-	}
-	if end < 0 {
-		return nil, false
-	}
-
-	out := map[string]bool{}
-	for line := range strings.SplitSeq(rest[:end], "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, `"`) {
-			continue
-		}
-		if idx := strings.Index(line[1:], `"`); idx >= 0 {
-			out[line[1:1+idx]] = true
-		}
-	}
-	return out, len(out) > 0
 }

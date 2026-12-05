@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/gitlab-ci/internal/enventry"
 	"github.com/fulminate-io/knowledge-contrib/gitlab-ci/internal/glclients"
 )
 
@@ -58,9 +57,9 @@ func TestTheTokenIsResolvedInOrderAndTheFailureNamesBothVariables(t *testing.T) 
 			wantRefusal: true,
 		},
 		{
-			// PRESENT AND EMPTY IS A MISSING TOKEN. The transport preserves the
-			// distinction — a config entry may declare a name with an empty value —
-			// so this arm has to be written rather than assumed.
+			// PRESENT AND EMPTY IS A MISSING TOKEN. An environment can hold a name
+			// with an empty value, so this arm has to be written rather than
+			// assumed.
 			name:        "both present and empty",
 			env:         map[string]string{"GITLAB_TOKEN": "", "GITLAB_PRIVATE_TOKEN": ""},
 			wantRefusal: true,
@@ -88,15 +87,7 @@ func TestTheTokenIsResolvedInOrderAndTheFailureNamesBothVariables(t *testing.T) 
 						t.Errorf("the refusal does not name %q: %v", want, err)
 					}
 				}
-				// AND IT TELLS THEM THE RIGHT THING TO DO. The entry carries a
-				// REFERENCE to the variable and the value stays in the serving
-				// environment; an error instructing an operator to write the
-				// token into the entry as a value tells them to do what every one
-				// of this collector's documents forbids, and what the installer
-				// will not write.
-				if !strings.Contains(err.Error(), "${"+enventry.PrimaryTokenVariable+"}") {
-					t.Errorf("the refusal does not show the reference form the entry carries: %v", err)
-				}
+				// AND IT DOES NOT TELL THEM TO PUT THE TOKEN IN A FILE OR AN ARGUMENT.
 				for _, forbidden := range []string{"with your own token as the value", "as the value"} {
 					if strings.Contains(err.Error(), forbidden) {
 						t.Errorf("the refusal instructs a literal credential value (%q): %v",

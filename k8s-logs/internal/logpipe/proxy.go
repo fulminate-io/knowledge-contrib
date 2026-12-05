@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // proxy.go — the cloud-facing half of the log graph: proxy nodes standing for
@@ -51,14 +51,14 @@ func proxySource(account string) string { return "proxy:cloud:" + account }
 // the supplied context is input this collector must not accept quietly when it
 // does not match what the walk found. Pass a nil set to skip the check, which
 // only a caller that has already made it should do.
-func MaterializeProxies(resolutions []Resolution, knownLabels map[string]struct{}) ([]framework.Node, []framework.Edge, error) {
+func MaterializeProxies(resolutions []Resolution, knownLabels map[string]struct{}) ([]collectorclient.Node, []collectorclient.Edge, error) {
 	if len(resolutions) == 0 {
 		return nil, nil, nil
 	}
 	sorted := sortedResolutions(resolutions)
 
-	nodes := make([]framework.Node, 0, len(sorted))
-	edges := make([]framework.Edge, 0, len(sorted))
+	nodes := make([]collectorclient.Node, 0, len(sorted))
+	edges := make([]collectorclient.Edge, 0, len(sorted))
 	seen := make(map[string]struct{}, len(sorted))
 	for _, r := range sorted {
 		if r.Account == "" || r.ResourceID == "" {
@@ -80,7 +80,7 @@ func MaterializeProxies(resolutions []Resolution, knownLabels map[string]struct{
 			seen[proxyID] = struct{}{}
 			nodes = append(nodes, proxyNode(r, proxyID))
 		}
-		edges = append(edges, framework.Edge{FromID: labelID, ToID: proxyID, Type: EdgeEmittedBy})
+		edges = append(edges, collectorclient.Edge{FromID: labelID, ToID: proxyID, Type: EdgeEmittedBy})
 	}
 	return nodes, edges, nil
 }
@@ -98,7 +98,7 @@ func missingResolutionField(r Resolution) string {
 // proxyNode renders one proxy. The display metadata is copied from the supplied
 // cloud node when it carried any, so a reader rendering the proxy does not have
 // to resolve back into the cloud graph for a type or a region.
-func proxyNode(r Resolution, proxyID string) framework.Node {
+func proxyNode(r Resolution, proxyID string) collectorclient.Node {
 	meta := map[string]string{
 		"foreign_graph": "cloud",
 		"foreign_id":    r.ResourceID,
@@ -114,7 +114,7 @@ func proxyNode(r Resolution, proxyID string) framework.Node {
 	if r.Provider != "" {
 		meta["provider"] = r.Provider
 	}
-	return framework.Node{
+	return collectorclient.Node{
 		ID:         proxyID,
 		Type:       NodeProxy,
 		Source:     proxySource(r.Account),

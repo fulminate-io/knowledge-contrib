@@ -8,7 +8,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // parity_test.go — THE PARITY ARM: the whole emitted graph against an answer
@@ -78,7 +78,7 @@ type goldenGraph struct {
 // DECLARED CLOUD BLOCK attached, and returns the result beside the fixture.
 //
 // THE PROXY HALF COMES THROUGH THE PRODUCTION ROUTE. The block is handed to the
-// walk as the argument the framework delivers it on, so the resolutions the
+// walk as the argument the program delivers it on, so the resolutions the
 // parity comparison checks are ones this module derived from declared resources
 // rather than ones a test handed it, and the golden comparison pins that the
 // derivation lands on the fixture's recorded answer.
@@ -89,7 +89,7 @@ type goldenGraph struct {
 // module renders the edge. An earlier version of this harness supplied the
 // correlations from the fixture because the detector did not exist here; the
 // fixture no longer carries any.
-func walkFixture(t *testing.T) (framework.Result, recordedFixture) {
+func walkFixture(t *testing.T) (collectorclient.Result, recordedFixture) {
 	t.Helper()
 	f := loadFixture(t)
 

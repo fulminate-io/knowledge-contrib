@@ -153,16 +153,9 @@ func entryTimeRange(entries []LogEntry) (time.Time, time.Time) {
 // per entry, the entry's RFC3339-nano timestamp, a tab, and the message, in
 // ascending timestamp order.
 //
-// WHY PLAIN TEXT RATHER THAN THE BUILT-IN'S COMPRESSED BLOCK, which is this
-// collector's one deliberate divergence from the built-in chunk shape. Two
-// independent reasons, either sufficient. First, transport: this result crosses
-// the wire as JSON, and encoding/json replaces every invalid UTF-8 byte in a Go
-// string with the replacement rune, so a compressed block arrives corrupted and
-// NO error is returned on the way out or back. Second, lifecycle: this graph is
-// embedded and text-indexed, where the built-in log graph was neither, so a
-// compressed blob would be fed to the embedder and the text index as garbage.
-// Compression was a storage choice of a graph nobody indexed; the
-// produced VOCABULARY is what parity names.
+// The content is plain text rather than a compressed block: the collector
+// client module sends every string as valid UTF-8 (writing each other byte as
+// \xNN), and this graph's chunk content is embedded and text-indexed.
 //
 // THE PER-ENTRY TIMESTAMP IS CARRIED EXPLICITLY because it is the only
 // per-entry temporal data in the vocabulary — the chunk's own start_time and

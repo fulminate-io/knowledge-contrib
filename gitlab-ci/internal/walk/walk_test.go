@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/gitlab-ci/internal/walk"
 )
@@ -74,7 +74,7 @@ func TestEveryEnumerationFailingIsAnErrorRatherThanAnIncompleteSuccess(t *testin
 	collector := walk.Collector{API: api.build}
 
 	_, err := collector.Walk(context.Background(), fixtureGroup, walk.Params{},
-		framework.ForeignContext{})
+		collectorclient.ForeignContext{})
 	if err == nil {
 		t.Fatal("a walk whose every enumeration failed returned a successful result")
 	}
@@ -95,10 +95,10 @@ func TestANonEmptyForeignContextChangesNoByteOfTheOutput(t *testing.T) {
 
 	collector := walk.Collector{API: (&recordingAPI{}).build}
 	with, err := collector.Walk(context.Background(), fixtureGroup, walk.Params{},
-		framework.ForeignContext{
+		collectorclient.ForeignContext{
 			"code": {{
 				GraphName: "api",
-				Nodes: []framework.ForeignNode{
+				Nodes: []collectorclient.ForeignNode{
 					{ID: "deploy/Chart.yaml", FilePath: "deploy/Chart.yaml", Content: "name: api"},
 				},
 			}},
@@ -125,10 +125,11 @@ func TestANonEmptyForeignContextChangesNoByteOfTheOutput(t *testing.T) {
 // carrying userinfo, a selector that is not a URL. Each of those is a refusal an
 // operator has to act on, and each reaches this walk as one error from one call.
 //
-// TURNING IT INTO A SUCCESSFUL EMPTY WALK IS THE FAILURE THIS PINS. The framework
-// would still refuse the envelope, because a zero completeness asserts nothing —
-// but that refusal names neither the credential nor the cause, so an operator
-// whose token expired would be told the collector returned something malformed.
+// TURNING IT INTO A SUCCESSFUL EMPTY WALK IS THE FAILURE THIS PINS. The collector
+// client module would still refuse the result, because a zero completeness
+// asserts nothing — but that refusal names neither the credential nor the cause,
+// so an operator whose token expired would be told the collector returned
+// something malformed.
 // The CAUSE has to survive, which is why this asserts on the sentinel rather than
 // only on the presence of an error.
 func TestAProviderThatCannotBeBuiltFailsTheCollectWithItsCause(t *testing.T) {
@@ -136,7 +137,7 @@ func TestAProviderThatCannotBeBuiltFailsTheCollectWithItsCause(t *testing.T) {
 	api := &recordingAPI{buildFailure: cause}
 
 	got, err := walk.Collector{API: api.build}.Walk(
-		context.Background(), fixtureGroup, walk.Params{}, framework.ForeignContext{})
+		context.Background(), fixtureGroup, walk.Params{}, collectorclient.ForeignContext{})
 	if err == nil {
 		t.Fatalf("a provider that could not be built produced a successful walk of %d node(s)",
 			len(got.Nodes))
@@ -167,7 +168,7 @@ func TestAProviderThatCannotBeBuiltFailsTheCollectWithItsCause(t *testing.T) {
 // required field would otherwise dereference nothing and look like an empty group.
 func TestAWalkWithNoAPIConfiguredIsRefused(t *testing.T) {
 	_, err := walk.Collector{}.Walk(context.Background(), fixtureGroup, walk.Params{},
-		framework.ForeignContext{})
+		collectorclient.ForeignContext{})
 	if err == nil {
 		t.Fatal("a collector with no API was walked")
 	}
@@ -177,10 +178,10 @@ func TestAWalkWithNoAPIConfiguredIsRefused(t *testing.T) {
 // error. The rows that drive the two caps set them explicitly and go through
 // Walk directly, because what they assert is the REQUEST the walk made rather
 // than the result it returned.
-func mustWalk(t *testing.T, api *recordingAPI, id string) framework.Result {
+func mustWalk(t *testing.T, api *recordingAPI, id string) collectorclient.Result {
 	t.Helper()
 	got, err := walk.Collector{API: api.build}.Walk(
-		context.Background(), id, walk.Params{}, framework.ForeignContext{})
+		context.Background(), id, walk.Params{}, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("walking %q: %v", id, err)
 	}
@@ -188,7 +189,7 @@ func mustWalk(t *testing.T, api *recordingAPI, id string) framework.Result {
 }
 
 // render is a walk's nodes and edges as the bytes the envelope carries.
-func render(t *testing.T, got framework.Result) string {
+func render(t *testing.T, got collectorclient.Result) string {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{"nodes": got.Nodes, "edges": got.Edges})
 	if err != nil {

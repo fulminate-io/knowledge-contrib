@@ -3,8 +3,8 @@
 package main
 
 import (
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 	"github.com/fulminate-io/knowledge-contrib/common/correlation"
-	"github.com/fulminate-io/knowledge-contrib/framework"
 )
 
 // pipeline.go — THE STAGE ORDER, which is itself part of the specification.
@@ -19,7 +19,7 @@ import (
 
 // buildGraph turns normalized entries and whatever cloud context the collect
 // carries into the contract's nodes and edges.
-func buildGraph(entries []LogEntry, cloud CloudContext) ([]framework.Node, []framework.Edge, error) {
+func buildGraph(entries []LogEntry, cloud CloudContext) ([]collectorclient.Node, []collectorclient.Edge, error) {
 	// Severity is re-derived from the message body BEFORE clustering, because
 	// a template's aggregate severity is the maximum over its entries and its
 	// alias suffix comes from that aggregate. Reclassifying afterwards would

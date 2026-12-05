@@ -10,7 +10,7 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // drain_test.go — THE PAGER LOOP, which every one of this module's 62 list
@@ -188,9 +188,8 @@ func TestPaging_AMidPageFailureReachesTheWalkAsAnIncompleteAssertion(t *testing.
 	c := &Collector{
 		newCredential: func(context.Context) (azcore.TokenCredential, error) { return fakeCredential{}, nil },
 		buildSubs:     func(azcore.TokenCredential, string) []subCollector { return []subCollector{sub} },
-		lookupEnv:     func(string) (string, bool) { return "", false },
 	}
-	result, err := c.Walk(context.Background(), censusSubscription, Params{}, framework.ForeignContext{})
+	result, err := c.Walk(context.Background(), censusSubscription, Params{}, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatalf("Walk: %v", err)
 	}

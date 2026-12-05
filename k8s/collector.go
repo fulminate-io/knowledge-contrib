@@ -12,11 +12,11 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
-// collector.go — the COLLECTOR the framework serves: its params, its walk, and
-// the order the walk's four phases run in.
+// collector.go — the COLLECTOR main runs: its params, its walk, and the order
+// the walk's four phases run in.
 //
 // THE FOUR PHASES, AND WHY THE ORDER IS NOT ARBITRARY:
 //
@@ -41,20 +41,19 @@ import (
 // completeness after a partial enumeration would arm the server's
 // whole-remainder deletion against a graph it only half-read.
 
-// Params is this collector's tool parameters. It is the type the framework
-// infers the advertised params schema from, so a field added here becomes a
-// parameter the client validates before the call.
+// Params is this collector's params, decoded from --params or --params-file; a
+// key it does not name is refused before the walk.
 type Params struct {
 	// Context names a KUBECONFIG CONTEXT to collect. It is OPTIONAL: omitted
 	// means the kubeconfig's currently selected context.
 	//
-	// NOT TO BE CONFUSED with the collect input's declared foreign-graph
-	// context block, which is graph context from the knowledge store. This one
-	// is a Kubernetes cluster selector and nothing else.
+	// NOT TO BE CONFUSED with the declared foreign-graph context the walk
+	// receives, which is graph context from the knowledge client. This one is a
+	// Kubernetes cluster selector and nothing else.
 	Context string `json:"context,omitempty"`
 }
 
-// k8sCollector is the collector the framework serves.
+// k8sCollector is the collector main runs.
 type k8sCollector struct {
 	// sources is where the credential resolution reads from. Production uses
 	// [defaultCredentialSources]; a test substitutes an environment.
@@ -75,36 +74,27 @@ type clientBundle struct {
 	contextName string
 }
 
-func (c *k8sCollector) Tool() framework.ToolSpec {
-	return framework.ToolSpec{
-		Name: "collect",
-		Description: "Enumerate a Kubernetes cluster's objects and the relationships between them, " +
-			"reading through the standard kubeconfig resolution or an in-cluster service account.",
-		Summary: "Kubernetes resource inventory",
-	}
-}
-
 // Walk enumerates the cluster and returns what it found.
 //
-// id names the graph INSTANCE the result lands in and is the client's to
-// choose; it is not the cluster selector and it is not the graph family.
+// id names the graph INSTANCE the result lands in (the --graph-name); it is not
+// the cluster selector and it is not the graph type.
 //
 // foreign is the DECLARED foreign-graph context, filled by the client from the
 // families this collector's registration asked for. A collector never requests
 // it at run time, and an empty block means "nothing was declared" rather than
-// "the operator's graphs are empty" — so the two linkage shapes that need it
+// "the person's graphs are empty" — so the two linkage shapes that need it
 // produce nothing when it is absent, while the two that compose their target
 // from local metadata emit regardless. See linkage.go.
 func (c *k8sCollector) Walk(
-	ctx context.Context, id string, params Params, foreign framework.ForeignContext,
-) (framework.Result, error) {
+	ctx context.Context, id string, params Params, foreign collectorclient.ForeignContext,
+) (collectorclient.Result, error) {
 	if err := ctx.Err(); err != nil {
-		return framework.Result{}, fmt.Errorf("the collect was cancelled before it began: %w", err)
+		return collectorclient.Result{}, fmt.Errorf("the collect was cancelled before it began: %w", err)
 	}
 
 	cred, err := resolveCredential(params.Context, c.sources)
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 
 	build := c.newClients
@@ -113,7 +103,7 @@ func (c *k8sCollector) Walk(
 	}
 	clients, err := build(cred)
 	if err != nil {
-		return framework.Result{}, fmt.Errorf("building a Kubernetes client for context %q: %w", cred.ContextName, err)
+		return collectorclient.Result{}, fmt.Errorf("building a Kubernetes client for context %q: %w", cred.ContextName, err)
 	}
 
 	return walkCluster(ctx, clients, foreign)
@@ -126,14 +116,14 @@ func (c *k8sCollector) Walk(
 // decides completeness, and there is no way to assert a complete walk while a
 // reason is outstanding.
 type walkResult struct {
-	nodes   []framework.Node
-	edges   []framework.Edge
+	nodes   []collectorclient.Node
+	edges   []collectorclient.Edge
 	reasons []string
 }
 
-func (w *walkResult) addNode(n framework.Node) { w.nodes = append(w.nodes, n) }
+func (w *walkResult) addNode(n collectorclient.Node) { w.nodes = append(w.nodes, n) }
 
-func (w *walkResult) addEdges(edges ...framework.Edge) { w.edges = append(w.edges, edges...) }
+func (w *walkResult) addEdges(edges ...collectorclient.Edge) { w.edges = append(w.edges, edges...) }
 
 // incomplete records that this walk did not see everything, and why.
 func (w *walkResult) incomplete(format string, args ...any) {
@@ -141,30 +131,30 @@ func (w *walkResult) incomplete(format string, args ...any) {
 }
 
 // completeness turns the recorded reasons into the walk's assertion.
-func (w *walkResult) completeness() framework.Completeness {
+func (w *walkResult) completeness() collectorclient.Completeness {
 	if len(w.reasons) == 0 {
-		return framework.Complete()
+		return collectorclient.Complete()
 	}
 	reasons := append([]string(nil), w.reasons...)
 	sort.Strings(reasons)
-	return framework.Incomplete(strings.Join(reasons, "; "))
+	return collectorclient.Incomplete(strings.Join(reasons, "; "))
 }
 
 // walkCluster runs the four phases against an already-built set of clients. It
 // is separate from [k8sCollector.Walk] so a test drives it with fake clientsets
 // and no credential resolution at all.
-func walkCluster(ctx context.Context, clients clientBundle, foreign framework.ForeignContext) (framework.Result, error) {
+func walkCluster(ctx context.Context, clients clientBundle, foreign collectorclient.ForeignContext) (collectorclient.Result, error) {
 	w := &walkResult{}
 
 	// PHASE 1 — enumerate.
 	if err := enumerateTyped(ctx, clients, w); err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 	if err := enumerateDynamic(ctx, clients, w); err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 	if err := enumerateCustomResources(ctx, clients, w); err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 
 	// PHASE 2 — derive, from the enumeration alone.
@@ -187,9 +177,9 @@ func walkCluster(ctx context.Context, clients clientBundle, foreign framework.Fo
 	w.addEdges(buildLinkageEdges(w.nodes, foreign)...)
 
 	if err := ctx.Err(); err != nil {
-		return framework.Result{}, fmt.Errorf("the collect was cancelled mid-walk: %w", err)
+		return collectorclient.Result{}, fmt.Errorf("the collect was cancelled mid-walk: %w", err)
 	}
-	return framework.Result{Nodes: w.nodes, Edges: w.edges, Complete: w.completeness()}, nil
+	return collectorclient.Result{Nodes: w.nodes, Edges: w.edges, Complete: w.completeness()}, nil
 }
 
 // buildClients is the production client constructor.

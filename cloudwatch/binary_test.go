@@ -3,101 +3,114 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"google.golang.org/protobuf/encoding/protojson"
+
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient/collectortest"
+	knowledgev1 "github.com/fulminate-io/knowledge-contrib/common/collectorclient/knowledge/v1"
 )
 
-// binary_test.go — THE SHIPPED BINARY, BUILT AND SPAWNED.
+// binary_test.go — THE MODULE'S OWN main(), run as the program.
 //
-// WHY THE OTHER SPAWN TESTS DO NOT COVER THIS. Every other arm re-execs the TEST
-// binary, whose TestMain switches on an environment variable and calls
-// framework.ServeStdio itself. That exercises the collector and the framework
-// entry point and never runs main(). Until the landing rebase the module root's
-// main.go was the scaffold's refusal — it printed that the walk was not
-// implemented and exited non-zero — and the rebase replaced it with the serving
-// path every sibling module has. No run observed that change: a binary that
-// still refused would have passed the whole suite.
-//
-// WHAT THIS ARM UNIQUELY REACHES is main() itself: the signal wiring that gives
-// the walk a cancellable context, the call into the framework's stdio entry
-// point, and the process staying up to serve rather than printing and exiting.
-//
-// IT BUILDS THE ARTIFACT THE CONFIGURATION ENTRY NAMES. `go build -o cloudwatch .`
-// is the command the README documents and the entry's `command` field is pinned
-// against, so this test fails if the module's binary stops being buildable that
-// way as surely as if it stopped serving.
+// Every other program run here goes through a collector whose CloudWatch
+// client serves recorded pages. These rows run main() itself, with the
+// collector value it ships, so a main wired to the wrong collector, or a
+// declaration that does not validate, fails here.
 
-// TestTheBuiltBinaryServesTheCollectTool builds the module and speaks MCP to the
-// artifact.
-func TestTheBuiltBinaryServesTheCollectTool(t *testing.T) {
-	binary := buildCollectorBinary(t)
-
-	cmd := exec.Command(binary)
-	// The child's environment is set WHOLE and carries nothing, which is both
-	// the contract's own shape and what keeps this arm from reaching a real
-	// credential: the walk is never called here, only the handshake and the
-	// tool listing.
-	cmd.Env = []string{}
-	cmd.Dir = t.TempDir()
-	cmd.Stderr = os.Stderr
-
-	client := mcp.NewClient(&mcp.Implementation{Name: "cloudwatch-suite", Version: "v1"}, nil)
-	session, err := client.Connect(t.Context(), &mcp.CommandTransport{Command: cmd}, nil)
-	if err != nil {
-		t.Fatalf("the built binary did not complete an MCP handshake: %v; a binary that refuses at "+
-			"startup fails here, which is the transition this arm exists to observe", err)
+// TestTheProgramRegistersTheLogVocabularyAndTheCloudContext: main()'s
+// --print-settings exits 0 and prints the settings a run registers, which
+// declare the five node types this collector emits and ask for the aws and k8s
+// families with the resource_type metadata key and both edge fields.
+func TestTheProgramRegistersTheLogVocabularyAndTheCloudContext(t *testing.T) {
+	got := runProgram(t, []string{programModeEnv + "=" + modeMain, "PATH=" + os.Getenv("PATH")}, "--print-settings")
+	if got.code != 0 {
+		t.Fatalf("--print-settings exited %d: %s", got.code, got.stderr)
 	}
-	t.Cleanup(func() { _ = session.Close() })
-
-	list, err := session.ListTools(t.Context(), nil)
-	if err != nil {
-		t.Fatalf("listing the built binary's tools: %v", err)
+	settings := &knowledgev1.CollectorGraphSettings{}
+	if err := protojson.Unmarshal([]byte(got.stdout), settings); err != nil {
+		t.Fatalf("decoding the printed settings: %v\n%s", err, got.stdout)
 	}
-	tool := toolByName(t, list.Tools, toolName)
-	// The advertised input is the one a collect is validated against before it
-	// is sent, and its params object names this collector's log_groups key, so
-	// the binary serves this collector's parameters and not a scaffold's.
-	raw, err := json.Marshal(tool.InputSchema)
-	if err != nil {
-		t.Fatalf("marshaling the built binary's input schema: %v", err)
+	nodeTypes := settings.GetVocabulary().GetNodeTypes()
+	for _, want := range []string{nodeLogTemplate, nodeLogStream, nodeLogChunk, nodeLogLabel, nodeProxy} {
+		if !slices.Contains(nodeTypes, want) {
+			t.Errorf("the registration declares no %q node type: %v", want, nodeTypes)
+		}
 	}
-	var doc struct {
-		Properties struct {
-			Params struct {
-				Properties map[string]any `json:"properties"`
-			} `json:"params"`
-		} `json:"properties"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatalf("decoding the built binary's input schema: %v", err)
-	}
-	if _, ok := doc.Properties.Params.Properties["log_groups"]; !ok {
-		t.Errorf("the built binary's advertised params do not name log_groups: %s", raw)
+	for _, family := range []string{familyAWS, familyK8s} {
+		req := settings.GetContext()[family]
+		if req == nil {
+			t.Errorf("the registration asks for no %q context, so no proxy or correlation is ever emitted: %v",
+				family, settings.GetContext())
+			continue
+		}
+		if !slices.Contains(req.GetMetadataKeys(), metaResourceType) {
+			t.Errorf("the %q context asks for metadata keys %v, without %q", family, req.GetMetadataKeys(), metaResourceType)
+		}
+		if !slices.Contains(req.GetEdgeFields(), "from_id") || !slices.Contains(req.GetEdgeFields(), "to_id") {
+			t.Errorf("the %q context asks for edge fields %v, without both endpoints", family, req.GetEdgeFields())
+		}
 	}
 }
 
-// buildCollectorBinary builds this module exactly as the README documents and
-// returns the artifact's path.
+// TestTheProgramRefusesBadParamsThenNamesTheCredentialChain runs main() against
+// a service with an environment that leaves the AWS credential chain nothing to
+// read. A collect naming no log group exits 1 naming the missing key; one naming
+// max_entries 0 exits 1 naming the parameter and telling the caller to omit the
+// key; the same collect with a log group and no bound reaches the walk, which
+// exits 1 naming the credential chain. None of them finishes a collection.
 //
-// THE BUILD IS PART OF THE ASSERTION. A module whose binary does not build is a
-// module that ships nothing, and no other test in this package compiles the root
-// package as a COMMAND — `go test` builds it as a test binary, which links a
-// different main.
-func buildCollectorBinary(t *testing.T) string {
-	t.Helper()
-	binary := filepath.Join(t.TempDir(), "cloudwatch")
-	build := exec.Command("go", "build", "-o", binary, ".")
-	build.Env = os.Environ()
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build -o cloudwatch . failed: %v\n%s", err, out)
+// AN EMPTY ENVIRONMENT IS NOT ENOUGH. With HOME absent, the AWS SDK resolves the
+// home directory from the user database instead, so on a machine whose operator
+// has a shared credentials file the chain would still find it. Naming both
+// shared files at paths that do not exist and disabling the EC2 instance
+// metadata step leaves the chain nothing to read, and the proxy variables point
+// any other request at a closed port.
+func TestTheProgramRefusesBadParamsThenNamesTheCredentialChain(t *testing.T) {
+	for _, row := range []struct {
+		params      string
+		wants       []string
+		mustNotName []string
+	}{
+		{params: `{}`, wants: []string{"log_groups"}},
+		{params: `{"log_groups": ["/g"], "max_entries": 0}`, wants: []string{"max_entries", "omit the key"}},
+		{params: `{"log_groups": ["/g"]}`, wants: []string{"credential", "chain"}, mustNotName: []string{"log_groups", "max_entries"}},
+	} {
+		svc := collectortest.NewService(t)
+		dir := t.TempDir()
+		got := runProgram(t, []string{
+			programModeEnv + "=" + modeMain,
+			"PATH=" + os.Getenv("PATH"),
+			"KNOWLEDGE_CLIENT_URL=" + svc.URL,
+			"KNOWLEDGE_COLLECTOR_TOKEN=" + svc.Token,
+			"AWS_SHARED_CREDENTIALS_FILE=" + filepath.Join(dir, "absent-credentials"),
+			"AWS_CONFIG_FILE=" + filepath.Join(dir, "absent-config"),
+			"AWS_EC2_METADATA_DISABLED=true",
+			"HTTPS_PROXY=http://127.0.0.1:9",
+			"HTTP_PROXY=http://127.0.0.1:9",
+			"https_proxy=http://127.0.0.1:9",
+			"http_proxy=http://127.0.0.1:9",
+		}, "--graph-name", "requirements", "--params", row.params)
+		if got.code != 1 {
+			t.Errorf("params %s: exit %d, want 1: %s", row.params, got.code, got.stderr)
+		}
+		for _, want := range row.wants {
+			if !strings.Contains(strings.ToLower(got.stderr), strings.ToLower(want)) {
+				t.Errorf("params %s: the refusal does not name %q: %s", row.params, want, got.stderr)
+			}
+		}
+		for _, name := range row.mustNotName {
+			if strings.Contains(got.stderr, name) {
+				t.Errorf("params %s: a collect naming its log group and no bound was refused for %s: %s",
+					row.params, name, got.stderr)
+			}
+		}
+		if cols := svc.Collections(); len(cols) != 1 || cols[0].Finished {
+			t.Errorf("params %s: collections %+v, want one that was not finished", row.params, cols)
+		}
 	}
-	if _, err := os.Stat(binary); err != nil {
-		t.Fatalf("the build reported success and produced no artifact: %v", err)
-	}
-	return binary
 }

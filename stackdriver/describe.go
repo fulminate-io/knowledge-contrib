@@ -2,20 +2,16 @@
 
 package main
 
-import "github.com/fulminate-io/knowledge-contrib/framework"
+import "github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
-// describe.go — WHAT THIS COLLECTOR DECLARES ABOUT ITSELF, served on the
-// contract's required describe tool.
-//
-// ITS BEHAVIOR USED TO LIVE IN THE README ALONE, where nothing could compare it
-// to anything. The two booleans below are that block, moved to where the
-// collector is and served to the client that writes the entry.
+// describe.go — WHAT THIS COLLECTOR DECLARES ABOUT ITSELF, sent as its graph's
+// registration settings.
 
 // Describe declares this collector: its suggested behavior, its vocabulary and
-// the environment it reads.
-func (c *Collector) Describe() framework.Declaration {
-	return framework.Declaration{
-		Behavior: framework.BehaviorDeclaration{
+// the foreign-graph context it resolves its labels against.
+func (c *Collector) Describe() collectorclient.Declaration {
+	return collectorclient.Declaration{
+		Behavior: collectorclient.BehaviorDeclaration{
 			Embeddable: new(true),
 			Syncable:   new(true),
 		},
@@ -25,6 +21,6 @@ func (c *Collector) Describe() framework.Declaration {
 		EdgeTypes: []string{
 			edgeTypeHasLabel, edgeTypeBelongsTo, edgeTypeContains, edgeTypeEmittedBy, edgeTypeCorrelatesWith,
 		},
-		Environment: describedEnvironment(),
+		Context: DeclaredForeignContext(),
 	}
 }

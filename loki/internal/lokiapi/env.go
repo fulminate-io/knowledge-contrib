@@ -23,26 +23,15 @@ import (
 // directory is required.
 //
 // THE ADDRESS IS NOT HERE. LOKI_ADDR is the nineteenth name logcli declares and
-// this collector deliberately does not read it: the endpoint is a required TOOL
+// this collector deliberately does not read it: the endpoint is a required
 // PARAMETER, because the collect names which Loki it is collecting from.
 //
-// THIS COLLECTOR READS ALL EIGHTEEN. Reading a subset would be admissible, but
-// each name left out owes a written statement of what it costs an operator who
-// sets it and finds it ignored; reading them all discharges that in one line.
-// Names(), below, is what the module's install guide lists in its config entry,
-// and a config entry's env block is the child's WHOLE environment — nothing is
-// inherited from the daemon — so a name absent from the block is absent here.
-//
-// TWO NAMES BELOW ARE NOT LOKI'S AND ARE LISTED ANYWAY. SSL_CERT_FILE and
-// SSL_CERT_DIR are read by crypto/x509 on the unix platforms, outside any
-// module's own dependency closure, so no census of this module can find them.
-// A Loki address is an operator-hosted endpoint, commonly behind TLS with a
-// private certificate authority; the two names are file paths carrying no
-// credential, they are inert when unset and on a platform whose root reader
-// ignores them, and an operator whose entry omits them sees a transport error
-// naming neither cause. They are declared unconditionally, NOT gated on the
-// proxy flag and not conditional on the target platform: the entry decides what
-// the child receives, and the platform decides only whether x509 consults it.
+// THIS COLLECTOR READS ALL EIGHTEEN, from the environment it runs in. Reading a
+// subset would be admissible, but each name left out owes a written statement
+// of what it costs an operator who sets it and finds it ignored; reading them
+// all discharges that in one line. The standard proxy variables and the unix
+// trust roots (SSL_CERT_FILE, SSL_CERT_DIR) are read by net/http and
+// crypto/x509 from the same environment.
 const (
 	// Credentials.
 	EnvUsername        = "LOKI_USERNAME"
@@ -68,43 +57,6 @@ const (
 	EnvClientMinBackoff = "LOKI_CLIENT_MIN_BACKOFF"
 	EnvClientMaxBackoff = "LOKI_CLIENT_MAX_BACKOFF"
 )
-
-// proxyDelegateNames are the six standard Go proxy variables LOKI_ENV_PROXY
-// delegates to. Honoring that flag without these in the config entry's env
-// block would make the flag decide nothing, because net/http reads them from
-// the process environment and the child's environment is the block.
-var proxyDelegateNames = []string{
-	"HTTP_PROXY", "http_proxy",
-	"HTTPS_PROXY", "https_proxy",
-	"NO_PROXY", "no_proxy",
-}
-
-// trustRootNames are the two unix trust-root variables crypto/x509 consults.
-var trustRootNames = []string{"SSL_CERT_FILE", "SSL_CERT_DIR"}
-
-// lokiNames are the eighteen logcli names this collector reads, in the order
-// the ticket groups them.
-var lokiNames = []string{
-	EnvUsername, EnvPassword, EnvBearerToken, EnvBearerTokenFile, EnvAuthHeader, EnvOrgID,
-	EnvCACertPath, EnvTLSSkipVerify, EnvClientCertPath, EnvClientKeyPath,
-	EnvHTTPProxyURL, EnvEnvProxy, EnvHTTPCompression, EnvNoCache, EnvQueryTags,
-	EnvClientRetries, EnvClientMinBackoff, EnvClientMaxBackoff,
-}
-
-// Names returns every environment variable this collector reads: the eighteen
-// Loki names, the six proxy delegates and the two trust roots. It is what the
-// install guide's example config entry lists, and it is what the census test
-// checks the guide against, so the guide cannot drift from the code.
-//
-// The returned slice is a fresh copy, so a caller cannot reorder the package's
-// own list.
-func Names() []string {
-	out := make([]string, 0, len(lokiNames)+len(proxyDelegateNames)+len(trustRootNames))
-	out = append(out, lokiNames...)
-	out = append(out, proxyDelegateNames...)
-	out = append(out, trustRootNames...)
-	return out
-}
 
 // LookupFunc reads one environment variable. Every reader below takes one so a
 // test can supply an environment without mutating the process's, which matters
@@ -147,7 +99,7 @@ type Settings struct {
 const defaultAuthHeader = "Authorization"
 
 // Default retry behavior when the operator sets none. Retries are bounded and
-// small: a collect is one tool call an operator is waiting on, and a Loki that
+// small: a collect is one run an operator or a scheduler is waiting on, and a Loki that
 // is down should say so rather than be waited out.
 const (
 	defaultClientRetries    = 0
@@ -170,9 +122,8 @@ const (
 // one.
 //
 // AND A SET-BUT-EMPTY VALUE IS AN ERROR FOR A STRING ON THE SAME TERMS AS FOR A
-// BOOLEAN. Clearing a variable to the empty string in a config entry is not the
-// same as never setting it, and the entry's block is the child's whole
-// environment, so an operator who wrote `"LOKI_BEARER_TOKEN": ""` meant
+// BOOLEAN. Setting a variable to the empty string is not the same as never
+// setting it, so an operator who exported `LOKI_BEARER_TOKEN=` meant
 // something. Treating it as unset sends an UNAUTHENTICATED request and reports
 // nothing, which is the coercion this whole file refuses.
 func LoadSettings(lookup LookupFunc) (Settings, error) {
@@ -278,8 +229,8 @@ func envString(lookup LookupFunc, name string) (string, error) {
 	}
 	if raw == "" {
 		return "", fmt.Errorf(
-			"lokiapi: %s is set to the empty string; a name in the config entry's env block is a value the operator chose, "+
-				"and an empty one is not the same as leaving the name out — remove the line to leave it unset", name)
+			"lokiapi: %s is set to the empty string; a variable set in this collector's environment is a value the "+
+				"operator chose, and an empty one is not the same as leaving it unset — unset it to leave it out", name)
 	}
 	return raw, nil
 }
@@ -293,9 +244,9 @@ func envString(lookup LookupFunc, name string) (string, error) {
 // compression, bypass the cache. A default of true for any of them would be a
 // behavior nobody asked for.
 //
-// A SET-BUT-EMPTY NAME IS AN ERROR rather than the default: clearing a variable
-// to the empty string in a config entry is not the same as never setting it,
-// and deciding it silently is the coercion this whole file refuses.
+// A SET-BUT-EMPTY NAME IS AN ERROR rather than the default: setting a variable
+// to the empty string is not the same as never setting it, and deciding it
+// silently is the coercion this whole file refuses.
 func envBool(lookup LookupFunc, name string) (bool, error) {
 	raw, ok := lookup(name)
 	if !ok {

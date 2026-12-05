@@ -1,1 +1,0 @@
-../../../../scripts/gen-collector-tables.sh

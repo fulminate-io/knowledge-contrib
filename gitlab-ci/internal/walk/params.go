@@ -13,11 +13,10 @@ import (
 // params.go — the collect's own parameters and the collect id, validated once
 // and refused loudly.
 
-// Params is the collect tool's parameter object. The framework infers its schema,
-// advertises it inside the contract's input schema, and validates a call's
-// arguments against it before [Collector.Walk] is reached — so a value of the
-// wrong KIND is refused by the schema and never arrives here, and what this file
-// checks is the values a correctly typed call can still get wrong.
+// Params is the collect's parameter object, decoded from --params or
+// --params-file with an unknown key refused before [Collector.Walk] is reached —
+// so a value of the wrong KIND never arrives here, and what this file checks is
+// the values a correctly typed call can still get wrong.
 //
 // BOTH ARE POINTERS, and that is the difference between "unset" and "zero". A
 // caller that omits a cap wants this collector's default; a caller that sends 0
@@ -26,9 +25,9 @@ import (
 // the second into the first.
 type Params struct {
 	// MaxPipelineRuns bounds how many recent pipeline runs are read PER PROJECT.
-	MaxPipelineRuns *int `json:"max_pipeline_runs,omitempty" jsonschema:"how many recent pipeline runs to read per project (default 20, maximum 100)"`
+	MaxPipelineRuns *int `json:"max_pipeline_runs,omitempty"`
 	// MaxDeployments bounds how many recent deployments are read PER PROJECT.
-	MaxDeployments *int `json:"max_deployments,omitempty" jsonschema:"how many recent deployments to read per project (default 20, maximum 100)"`
+	MaxDeployments *int `json:"max_deployments,omitempty"`
 }
 
 // capCeiling is the largest value either cap may take.
@@ -107,8 +106,8 @@ func validGroup(raw string) (string, error) {
 	switch {
 	case group == "":
 		return "", fmt.Errorf(
-			"no group was named: the collect id IS the GitLab group to enumerate, and it is also " +
-				"the graph this collect writes into. This collector reads no environment variable " +
+			"no group was named: --graph-name IS the GitLab group to enumerate, and it is also " +
+				"the graph this collection writes into. This collector reads no environment variable " +
 				"to resolve one, so there is nothing to fall back to")
 	case len(group) > groupPathMaxLen:
 		return "", fmt.Errorf(
@@ -116,9 +115,9 @@ func validGroup(raw string) (string, error) {
 			group, len(group), groupPathMaxLen)
 	case strings.Contains(group, "://"):
 		return "", fmt.Errorf(
-			"the group %q looks like a URL. The collect id is the group's PATH, such as "+
+			"the group %q looks like a URL. --graph-name is the group's PATH, such as "+
 				"acme or acme/platform; the instance this collector talks to is chosen by its "+
-				"environment, not by this id", group)
+				"environment, not by the graph name", group)
 	case strings.HasPrefix(group, "/") || strings.HasSuffix(group, "/"):
 		return "", fmt.Errorf(
 			"the group %q starts or ends with a slash; a GitLab group path is its segments joined "+

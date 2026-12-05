@@ -10,9 +10,8 @@ import (
 	"strings"
 )
 
-// Params is what a collect names. Every field carries omitempty, so the
-// inferred schema requires none of them; validate refuses a collect that names
-// no record, list or search.
+// Params is what a collect names. Every field is optional; validate refuses a
+// collect that names no record, list or search.
 type Params struct {
 	// Companies, Contacts, Deals and Tickets are record ids; each record is
 	// read with the records associated with it.

@@ -3,7 +3,6 @@
 package k8slogs
 
 import (
-	"encoding/json"
 	"slices"
 	"testing"
 	"time"
@@ -11,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 	"github.com/fulminate-io/knowledge-contrib/k8s-logs/internal/logpipe"
 )
 
@@ -22,74 +21,70 @@ import (
 // pair is broken, and that is exactly what happened: a correct read side sat
 // next to a declaration nothing carried, and every read-side test passed against
 // a block that in production never arrived. What has to hold is that the block
-// an operator's ENTRY causes to be filled is a block THIS collector can consume.
+// the REGISTRATION causes to be filled is a block THIS collector can consume.
 //
-// BOTH SIDES ARE REAL. The declaration is the shipped DeclaredForeignContext,
-// serialized through the config entry's own JSON exactly as the loader would
-// read it; the consumer is the shipped CloudContextFrom over the shipped
-// framework.ForeignContext type. Nothing is stubbed but the graph payload, which
-// is the daemon's to supply and is not part of this seam.
+// BOTH SIDES ARE REAL. The declaration is the context the shipped Describe
+// sends as the registration's settings; the consumer is the shipped
+// CloudContextFrom over the shipped collectorclient.ForeignContext type.
+// Nothing is stubbed but the graph payload, which is the client's to supply and
+// is not part of this seam.
 //
-// WHAT IT DELIBERATELY DOES NOT CLAIM. It does not prove the daemon fills the
+// WHAT IT DELIBERATELY DOES NOT CLAIM. It does not prove the client fills the
 // block correctly — that is the client's own contract, tested there. It proves
 // the two ENDS agree: every family this collector declares is a family its read
 // side takes, and the `code` family it does not declare is one the read side
 // drops.
 
-// filledFromDeclaration builds the block a client WOULD fill for this entry: one
-// ForeignGraph per declared family, carrying one node shaped by that entry's
-// declared fields. It is derived from the declaration rather than hand-written,
-// so a family added to the declaration is automatically driven here too.
-func filledFromDeclaration(t *testing.T) framework.ForeignContext {
+// filledFromDeclaration builds the block a client WOULD fill for this
+// registration: one ForeignGraph per declared family, carrying one node shaped
+// by that family's declared fields. It is derived from the declaration rather
+// than hand-written, so a family added to the declaration is automatically
+// driven here too.
+func filledFromDeclaration(t *testing.T) collectorclient.ForeignContext {
 	t.Helper()
 
-	// THROUGH THE CONFIG ENTRY'S OWN JSON, not straight off the Go value: the
-	// declaration reaches the daemon as the config file's bytes, so a json tag
-	// that did not match would be invisible to a test that skipped the encode.
-	raw, err := ExampleEntry(OSLinux, false, "/home/you/.knowledge/bin/knowledge-collector-k8s-logs")
-	require.NoError(t, err)
-	var doc struct {
-		Collectors map[string]struct {
-			Context framework.ForeignContextDeclaration `json:"context"`
-		} `json:"collectors"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(raw), &doc))
-	decls := doc.Collectors[GraphFamily].Context
-	require.NotEmpty(t, decls, "the entry must carry the declaration for this seam to have a left side")
+	decls := (&Collector{}).Describe().Context
+	require.NotEmpty(t, decls, "the registration must carry the declaration for this seam to have a left side")
 
-	out := framework.ForeignContext{}
+	out := collectorclient.ForeignContext{}
 	for family, d := range decls {
-		graph := framework.ForeignGraph{GraphName: family + "-prod"}
-		// THE FIXTURE NODE CARRIES THE DECLARED TYPE, not a type this test made
-		// up from the family name. That substitution is what the old fixture did,
-		// and it is why this seam stayed green while the shipped declaration
-		// selected nothing: a fixture that answers with whatever was asked for
-		// cannot tell a right declaration from a wrong one. A family declaring NO
-		// node types therefore arrives with NO nodes, which is the honest fill for
-		// the gcp entry rather than a gap in the fixture.
-		for _, nodeType := range d.NodeTypes {
-			graph.Nodes = append(graph.Nodes, framework.ForeignNode{
-				ID:   family + ":resource/1",
-				Type: nodeType,
-				Metadata: map[string]string{
-					cloudMetaNamespace:    "dev",
-					cloudMetaCluster:      "my-cluster",
-					cloudMetaResourceType: family + ":compute",
-					cloudMetaRegion:       "us-east-1",
-					cloudMetaProvider:     family,
-				},
-			})
+		graph := collectorclient.ForeignGraph{GraphName: family + "-prod"}
+		// THE FIXTURE NODE CARRIES A DECLARED TYPE, not a type this test made up
+		// from the family name: a fixture that answers with whatever was asked
+		// for cannot tell a right declaration from a wrong one. A family selecting
+		// every node type takes the type the aws, azure and k8s collectors emit; a
+		// family declaring neither arrives with NO nodes.
+		nodeTypes := d.NodeTypes
+		if d.AllNodeTypes {
+			nodeTypes = []string{"cloud-resource"}
+		}
+		for _, nodeType := range nodeTypes {
+			node := collectorclient.ForeignNode{ID: family + ":resource/1", Type: nodeType, Metadata: map[string]string{}}
+			// ONLY THE DECLARED METADATA KEYS ARRIVE, as the client's projection
+			// leaves them.
+			for key, value := range map[string]string{
+				cloudMetaNamespace:    "dev",
+				cloudMetaCluster:      "my-cluster",
+				cloudMetaResourceType: family + ":compute",
+				cloudMetaRegion:       "us-east-1",
+				cloudMetaProvider:     family,
+			} {
+				if slices.Contains(d.MetadataKeys, key) {
+					node.Metadata[key] = value
+				}
+			}
+			graph.Nodes = append(graph.Nodes, node)
 		}
 		if len(d.EdgeFields) > 0 && len(graph.Nodes) > 0 {
-			graph.Edges = []framework.ForeignEdge{{FromID: family + ":resource/1", ToID: family + ":resource/2"}}
+			graph.Edges = []collectorclient.ForeignEdge{{FromID: family + ":resource/1", ToID: family + ":resource/2"}}
 		}
-		out[family] = []framework.ForeignGraph{graph}
+		out[family] = []collectorclient.ForeignGraph{graph}
 	}
 	// AND THE ONE FAMILY THE DECLARATION DOES NOT NAME, supplied anyway. The
 	// client fills `code` for every collector, so the read side meets it whether
 	// this collector asked or not, and dropping it is a behavior worth pinning
 	// rather than an accident.
-	out[framework.FamilyCode] = []framework.ForeignGraph{{GraphName: "some-repo"}}
+	out[collectorclient.FamilyCode] = []collectorclient.ForeignGraph{{GraphName: "some-repo"}}
 	return out
 }
 
@@ -105,26 +100,14 @@ func TestSeam_TheDeclaredFamiliesAreExactlyWhatTheReadSideConsumes(t *testing.T)
 	// CloudContextFrom: this module matches on resource metadata and never on a
 	// provider name), so the seam is checked by GRAPH NAME rather than by family
 	// key — the flattening is the behavior, not an obstacle to it.
-	byName := map[string]framework.ForeignGraph{}
+	byName := map[string]collectorclient.ForeignGraph{}
 	for _, g := range got.Cloud {
 		byName[g.GraphName] = g
 	}
 
-	declared := DeclaredForeignContext()
 	for _, family := range cloudProviderFamilies() {
 		g, ok := byName[family+"-prod"]
 		require.Truef(t, ok, "the read side dropped the declared family %q", family)
-
-		if len(declared[family].NodeTypes) == 0 {
-			// THE NAMES-ONLY ARM, ASSERTED RATHER THAN SKIPPED. The gcp entry
-			// declares no node types, so its graph reaches this collector as a NAME
-			// and nothing else: no resource to resolve against and no edge to
-			// confirm a correlation with. That is the disclosed pre-selector state,
-			// and stating it here is what keeps it from reading as a fixture gap.
-			assert.Emptyf(t, g.Nodes, "the %q entry declares no node types, so it carries no nodes", family)
-			assert.Emptyf(t, g.Edges, "the %q entry declares no node types, so there is no pivot and no edges", family)
-			continue
-		}
 		require.NotEmptyf(t, g.Nodes, "the %q graph arrived with no nodes", family)
 
 		// THE FIELDS THE DECLARATION ASKED FOR ARE THE FIELDS THE READ USES. A
@@ -181,16 +164,16 @@ func TestSeam_TheDeclarationDecidesWhetherTheCorrelationArmRunsAtAll(t *testing.
 	}}
 	streams, _ := logpipe.BuildStreams(entries, 0)
 
-	emptySlices := framework.ForeignContext{}
-	emptyGraphs := framework.ForeignContext{}
+	emptySlices := collectorclient.ForeignContext{}
+	emptyGraphs := collectorclient.ForeignContext{}
 	for _, family := range cloudProviderFamilies() {
-		emptySlices[family] = []framework.ForeignGraph{}
-		emptyGraphs[family] = []framework.ForeignGraph{{GraphName: family + "-prod"}}
+		emptySlices[family] = []collectorclient.ForeignGraph{}
+		emptyGraphs[family] = []collectorclient.ForeignGraph{{GraphName: family + "-prod"}}
 	}
 
 	for _, tc := range []struct {
 		name         string
-		block        framework.ForeignContext
+		block        collectorclient.ForeignContext
 		wantEmpty    bool
 		wantNoGraphs bool
 		wantResolver bool
@@ -201,7 +184,7 @@ func TestSeam_TheDeclarationDecidesWhetherTheCorrelationArmRunsAtAll(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.block.IsEmpty() {
-				t.Error("the framework block reads empty; it carries the declared families as present")
+				t.Error("the context block reads empty; it carries the declared families as present")
 			}
 			for _, family := range cloudProviderFamilies() {
 				if !slices.Contains(tc.block.Families(), family) {

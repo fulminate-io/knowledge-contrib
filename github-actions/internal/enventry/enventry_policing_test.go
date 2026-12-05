@@ -42,10 +42,7 @@ import (
 // theOneFileThatReadsTheEnvironment is the module-relative path of the only file
 // permitted to touch the process environment, with the reason.
 //
-// IT IS THE CREDENTIAL FILE. Everything else in this module is written against
-// injected values — the provider clients, the enumerations, the walk — so a
-// second file reading the environment would be a second, undeclared input to a
-// collector whose whole environment is what its config entry names.
+// It is the credential file; everything else in this module is written against injected values.
 const theOneFileThatReadsTheEnvironment = "internal/ghclients/ghclients.go"
 
 // TestExactlyOneFileInThisModuleTouchesTheEnvironment is the census, with its
@@ -97,12 +94,12 @@ func f() (string, string) {
 			for _, site := range sites {
 				if site.file != theOneFileThatReadsTheEnvironment {
 					t.Errorf("%s:%d reads the process environment, and the only file permitted to is %s. "+
-						"A stdio collector's whole environment is what its config entry declares, so a "+
-						"second reader is a second undeclared input",
+						"enventry and the README name every variable this collector reads, so a second "+
+						"reader is one neither names",
 						site.file, site.line, theOneFileThatReadsTheEnvironment)
 				}
-				if site.name != "" && !enventry.IsDeclared(site.name) {
-					t.Errorf("%s:%d reads %q, which this collector's entry does not declare",
+				if site.name != "" && !slices.Contains(enventry.Names(), site.name) {
+					t.Errorf("%s:%d reads %q, which enventry does not declare",
 						site.file, site.line, site.name)
 				}
 			}

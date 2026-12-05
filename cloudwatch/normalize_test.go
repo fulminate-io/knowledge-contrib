@@ -11,7 +11,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs/types"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // normalize_test.go — the three labels, the four message shapes, and the
@@ -83,7 +83,7 @@ func TestEventWithNoTimestampIsRefused(t *testing.T) {
 		LogGroup: "/g",
 		Pages:    []recordedPage{{Events: []recordedEvent{{EventID: "e-9", Message: "x", LogStreamName: "s"}}}},
 	}}
-	result, err := collectorWithFake(newFakeClientFor(t, groups)).Walk(context.Background(), "id", Params{LogGroups: []string{"/g"}}, framework.ForeignContext{})
+	result, err := collectorWithFake(newFakeClientFor(t, groups)).Walk(context.Background(), "id", Params{LogGroups: []string{"/g"}}, collectorclient.ForeignContext{})
 	if err == nil {
 		t.Fatal("an event with no timestamp was walked")
 	}

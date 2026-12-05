@@ -26,8 +26,8 @@ import (
 // A KNOWN PARITY BOUND, recorded rather than discovered. The built-in collector
 // suppresses a CROSS-ACCOUNT peering whose peer VPC it cannot find in another
 // account's already-collected cloud graph. That filter is a READ of another
-// graph, which the collector contract does not express: one collect returns one
-// envelope for one graph instance, and there is no cross-graph read. So this
+// graph, which this collector does not declare: one collection writes one
+// graph, and there is no cross-graph read. So this
 // collector emits the edge for EVERY active peering it sees, and its
 // cross-account PEERED_WITH and ROUTES_TO_PEER sets are SUPERSETS of the
 // built-in collector's rather than subsets. A superset of true relationships is

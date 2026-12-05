@@ -13,10 +13,9 @@ import (
 //
 // HOW THEY ARRIVE IS THE ONE THING THESE ARMS DO NOT COVER. The resolutions come
 // from the operator's cloud graph, which a collector process cannot read; they
-// reach the module as declared foreign-graph context on the collect input, and
-// the framework's Walk signature at this tree carries no such block. So the
-// EMISSION is proven here and the production ROUTE is not — see
-// pending_test.go, which names what is missing rather than standing in for it.
+// reach the module as the foreign-graph context BeginCollect answers. So the
+// EMISSION is proven here and the production ROUTE in pending_test.go, which
+// runs the program against a collector service.
 
 // TestProxyNodeIsDeduplicatedAndCarriesTheSharedIDConvention covers the id
 // convention (which is the knowledge client's and the server's, so a proxy

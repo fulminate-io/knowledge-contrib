@@ -13,7 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	k8stesting "k8s.io/client-go/testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // crd_test.go — R5-e, R5-f and R5-f2: the custom-resource half of the kind
@@ -219,7 +219,7 @@ func TestCRD_ClusterScopedEdgeTargets(t *testing.T) {
 func TestCRD_InstanceKindComesFromTheInstance(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
-		walk             func(t *testing.T) []framework.Node
+		walk             func(t *testing.T) []collectorclient.Node
 		wantID, wantKind string
 		notID            string
 		group            string
@@ -227,7 +227,7 @@ func TestCRD_InstanceKindComesFromTheInstance(t *testing.T) {
 	}{
 		{
 			name: "instance and definition name one kind",
-			walk: func(t *testing.T) []framework.Node {
+			walk: func(t *testing.T) []collectorclient.Node {
 				crd := crdFor("cert-manager.io", "v1", "certificates", "Certificate", true)
 				gvr := schema.GroupVersionResource{Group: "cert-manager.io", Version: "v1", Resource: "certificates"}
 				listKinds := emptyDynamic()
@@ -241,7 +241,7 @@ func TestCRD_InstanceKindComesFromTheInstance(t *testing.T) {
 		},
 		{
 			name: "instance kind differs from the declared kind",
-			walk: func(t *testing.T) []framework.Node {
+			walk: func(t *testing.T) []collectorclient.Node {
 				return walkOneCustomResource(t, "DeclaredKind", "InstanceKind")
 			},
 			wantID: "prod/InstanceKind/w1", wantKind: "InstanceKind", notID: "prod/DeclaredKind/w1",
@@ -249,7 +249,7 @@ func TestCRD_InstanceKindComesFromTheInstance(t *testing.T) {
 		},
 		{
 			name: "instance with no kind",
-			walk: func(t *testing.T) []framework.Node {
+			walk: func(t *testing.T) []collectorclient.Node {
 				return walkOneCustomResource(t, "Widget", "")
 			},
 			wantID: "prod/Widget/w1", wantKind: "Widget",
@@ -278,7 +278,7 @@ func TestCRD_InstanceKindComesFromTheInstance(t *testing.T) {
 // walkOneCustomResource runs a whole walk over one custom resource definition
 // declaring declaredKind, served by one instance whose own kind is
 // instanceKind, and returns the nodes.
-func walkOneCustomResource(t *testing.T, declaredKind, instanceKind string) []framework.Node {
+func walkOneCustomResource(t *testing.T, declaredKind, instanceKind string) []collectorclient.Node {
 	t.Helper()
 	const group, version, plural = "example.com", "v1", "widgets"
 	gvr := schema.GroupVersionResource{Group: group, Version: version, Resource: plural}

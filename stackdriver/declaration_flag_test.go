@@ -5,7 +5,7 @@ package main
 import (
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // declaration_flag_test.go — THE RESOLUTIONS REACH THE GRAPH WHATEVER THE
@@ -41,7 +41,7 @@ func flagFixtureCloud() *stubCloud {
 
 // flagArm runs the whole pipeline and result build under one flag setting and
 // returns the emitted graph.
-func flagArm(t *testing.T, correlationEnabled bool) ([]framework.Node, []framework.Edge) {
+func flagArm(t *testing.T, correlationEnabled bool) ([]collectorclient.Node, []collectorclient.Edge) {
 	t.Helper()
 	cfg := defaultPipelineConfig()
 	cfg.CorrelationEnabled = correlationEnabled
@@ -96,7 +96,7 @@ func TestTheCorrelationFlagGatesOnlyTheCorrelationHalf(t *testing.T) {
 	}
 }
 
-func countNodeType(nodes []framework.Node, nodeType string) int {
+func countNodeType(nodes []collectorclient.Node, nodeType string) int {
 	n := 0
 	for _, node := range nodes {
 		if node.Type == nodeType {
@@ -106,7 +106,7 @@ func countNodeType(nodes []framework.Node, nodeType string) int {
 	return n
 }
 
-func countEdgeType(edges []framework.Edge, edgeType string) int {
+func countEdgeType(edges []collectorclient.Edge, edgeType string) int {
 	n := 0
 	for _, e := range edges {
 		if e.Type == edgeType {

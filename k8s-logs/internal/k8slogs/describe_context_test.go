@@ -7,8 +7,6 @@ import (
 	"maps"
 	"slices"
 	"testing"
-
-	"github.com/fulminate-io/knowledge-contrib/framework"
 )
 
 // describe_context_test.go — THE RENDERED FOREIGN-GRAPH DECLARATION, read off
@@ -21,8 +19,7 @@ import (
 // produces an empty slice, no error, and a collect that reports success having
 // correlated against nothing. Both shapes this collector has shipped were of
 // that kind — a node type of "<family>-resource" that no provider emits, and a
-// field set that empties when the per-family declaration it was derived from
-// loses its arms.
+// field set that emptied when the declaration it was derived from lost its arms.
 //
 // SO THE ROWS BELOW READ Describe().Context AND NOTHING ELSE, and they name the
 // values rather than recomputing them: the five metadata keys are the ones the
@@ -122,45 +119,4 @@ func TestDescribedForeignContext_RendersTheEntrysOwnShape(t *testing.T) {
 	if got := slices.Sorted(maps.Keys(doc)); !slices.Equal(got, correlatedFamilies) {
 		t.Errorf("the rendered document carries the families %v, want %v", got, correlatedFamilies)
 	}
-}
-
-// TestDescribedForeignContext_IsNotDerivedFromTheStrippableDeclaration is the
-// REBASE row, and it is the one that would have caught the defect this file was
-// written for.
-//
-// THE COUPLING IT REFUSES. describedForeignContext once took its node fields,
-// metadata keys and edge fields from DeclaredForeignContext()'s per-family
-// value. That value is a different declaration with a different job — it is what
-// this module publishes for review — and a sibling change that empties one of
-// its arms silently empties the render. Measured against ticket 39's landed
-// values, the gcp arm becomes the selector with three empty halves.
-//
-// SO THE RENDER STATES THE SLICE ITSELF, and this row proves it: the render is
-// unchanged when the per-family declaration carries nothing at all.
-func TestDescribedForeignContext_IsNotDerivedFromTheStrippableDeclaration(t *testing.T) {
-	before := (&Collector{}).Describe().Context
-
-	stripped := framework.ForeignContextDeclaration{}
-	for _, family := range cloudProviderFamilies() {
-		stripped[family] = framework.ForeignFamilyDeclaration{Reason: "stripped by a sibling change"}
-	}
-	after := foreignContextFrom(stripped)
-
-	for _, family := range cloudProviderFamilies() {
-		got, want := after[family], before[family]
-		if !equalFamilyDeclaration(got, want) {
-			t.Errorf("family %q renders differently when the published declaration is emptied:\n after: %+v\nbefore: %+v",
-				family, got, want)
-		}
-	}
-}
-
-// equalFamilyDeclaration compares two rendered family declarations by value.
-func equalFamilyDeclaration(a, b framework.ForeignFamilyDeclaration) bool {
-	return a.AllNodeTypes == b.AllNodeTypes &&
-		slices.Equal(a.NodeTypes, b.NodeTypes) &&
-		slices.Equal(a.NodeFields, b.NodeFields) &&
-		slices.Equal(a.MetadataKeys, b.MetadataKeys) &&
-		slices.Equal(a.EdgeFields, b.EdgeFields) &&
-		slices.Equal(a.PathBasenames, b.PathBasenames)
 }

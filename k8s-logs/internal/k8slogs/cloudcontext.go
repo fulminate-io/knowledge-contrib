@@ -3,8 +3,8 @@
 package k8slogs
 
 import (
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 	"github.com/fulminate-io/knowledge-contrib/common/correlation"
-	"github.com/fulminate-io/knowledge-contrib/framework"
 
 	"github.com/fulminate-io/knowledge-contrib/k8s-logs/internal/logpipe"
 )
@@ -13,30 +13,30 @@ import (
 // EMITTED_BY edges and confirmed CORRELATES_WITH edges, and the pure functions
 // that turn it into those.
 //
-// WHY A COLLECTOR CANNOT COMPUTE THIS ITSELF. A collector is a separate process
-// reached over MCP: it has no graph caller and can fetch nothing. Everything it
-// knows about the operator's other graphs arrives in the declared block or does
-// not arrive at all. With no provider slice it emits zero proxies, zero
+// WHY A COLLECTOR CANNOT COMPUTE THIS ITSELF. A collector is a separate program
+// that calls the collector service: it has no graph reader and can fetch
+// nothing. Everything it knows about the operator's other graphs arrives in the
+// declared context or does not arrive at all. With no provider slice it emits zero proxies, zero
 // EMITTED_BY edges and zero confirmed correlations, which is the honest answer
 // for a run with nothing to resolve against.
 //
-// THE TRANSPORT IS THE COLLECT INPUT'S DECLARED FOREIGN-GRAPH CONTEXT BLOCK: a
-// collector's registration entry declares which foreign graph families and
-// which of their fields it needs, the client fills exactly that and nothing
-// else, and the block arrives beside `params` on the collect call as the walk's
-// fourth argument. The types below are the FRAMEWORK'S, so this module reads the
-// same shape the contract sends rather than a copy of it that could drift.
+// THE TRANSPORT IS THE DECLARED FOREIGN-GRAPH CONTEXT: a collector's
+// registration declares which foreign graph families and which of their fields
+// it needs, the client answers exactly that and nothing else at BeginCollect,
+// and the program hands it to the walk as the fourth argument. The types below
+// are the collector client module's, so this module reads the same shape the
+// program receives rather than a copy of it that could drift.
 //
-// AN ENTRY THAT DECLARES NOTHING YIELDS AN EMPTY BLOCK, and the collect then
+// A CONTEXT THAT CARRIES NOTHING YIELDS AN EMPTY BLOCK, and the collect then
 // emits zero proxies, zero EMITTED_BY edges and zero CORRELATES_WITH edges. That
 // zero is CORRECT rather than degraded: nothing was dropped, no cloud read
 // failed, and no resolution was attempted and abandoned. There is simply nothing
 // to resolve against, which is also what the built-in log pipeline produces with
 // no cloud graph attached.
 //
-// WHAT THE DECLARATION ASKS FOR IS IN declaration.go, as code rather than as a
-// comment here: DeclaredForeignContext returns one entry per registered
-// cloud-provider graph type, each asking for the resource nodes' id and type,
+// WHAT THE REGISTRATION ASKS FOR IS IN describe.go, as code rather than as a
+// comment here: describedForeignContext returns one entry per registered
+// cloud-provider graph type, each asking for every resource node's id and type,
 // the five matching metadata keys and the two edge endpoints. The metadata keys
 // are what a resource is MATCHED on and what a proxy carries for display; the
 // edges are what confirms a correlation.
@@ -49,11 +49,11 @@ import (
 // CloudContext is the `cloud` arm of the declared foreign-graph context block,
 // as this module reads it.
 //
-// It carries the framework's own slice type rather than a local copy: the graph
+// It carries the collector client module's own slice type rather than a local copy: the graph
 // name is the ACCOUNT a proxy id is built under, which is why it travels with
 // the nodes rather than being derived from them.
 type CloudContext struct {
-	Cloud []framework.ForeignGraph
+	Cloud []collectorclient.ForeignGraph
 }
 
 // CloudContextFrom takes the cloud-provider arms out of a collect's declared
@@ -66,8 +66,8 @@ type CloudContext struct {
 // exactly its input. Listing families to include would have to be revised every
 // time an operator registers a provider, and a stale list drops correlations
 // silently rather than failing.
-func CloudContextFrom(foreign framework.ForeignContext) CloudContext {
-	return CloudContext{Cloud: foreign.Except(framework.FamilyCode)}
+func CloudContextFrom(foreign collectorclient.ForeignContext) CloudContext {
+	return CloudContext{Cloud: foreign.Except(collectorclient.FamilyCode)}
 }
 
 // The metadata keys a supplied cloud node is matched and rendered on.

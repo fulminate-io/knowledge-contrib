@@ -2,7 +2,7 @@
 
 package main
 
-import "github.com/fulminate-io/knowledge-contrib/framework"
+import "github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 // declaration.go — THE FOREIGN-GRAPH CONTEXT THIS COLLECTOR DECLARES.
 //
@@ -11,10 +11,11 @@ import "github.com/fulminate-io/knowledge-contrib/framework"
 // candidate set resolveStreams matches log-stream service labels against, and
 // those resolutions become PROXY NODES, EMITTED_BY edges and, through
 // findCorrelations, the CORRELATES_WITH edges the pipeline appends. It declared
-// nothing, and a collector receives only what its entry declared, so the read
-// was of an empty block on every collect an operator has ever run: the whole
-// cross-graph half of this collector was dead by construction rather than by a
-// wrong string.
+// nothing, and a collector receives only what its registration declared, so the
+// read was of an empty block on every collect an operator has ever run: the
+// whole cross-graph half of this collector was dead by construction rather than
+// by a wrong string. Describe sends this declaration as the registration's
+// context.
 //
 // THE FIELD SET IS THIS MODULE'S OWN AND IS NOT INTERCHANGEABLE WITH ANOTHER
 // COLLECTOR'S. cloudContextFrom reads `node.ID`, `node.SymbolName` and the
@@ -55,9 +56,7 @@ import "github.com/fulminate-io/knowledge-contrib/framework"
 //
 // THEY ARE TWO CONSTANTS AND NOT ONE, even though the strings are equal today:
 // they are facts about two different collectors, and sharing one would make a
-// rename on either side invisible on the other. The cross-module census in the
-// root module holds both against those modules' own constants and reds BY NAME
-// on a declared type its owning module does not emit.
+// rename on either side invisible on the other.
 const (
 	awsNodeTypeCloudResource = "cloud-resource"
 	k8sNodeTypeCloudResource = "cloud-resource"
@@ -76,15 +75,16 @@ const (
 const metaResourceType = "resource_type"
 
 // declaredForeignContext is what this collector declares it needs from other
-// graphs, keyed by graph family in the shape the client's config loader decodes.
+// graphs, keyed by graph family; Describe sends it as the registration's
+// context requests.
 //
 // THE EDGES ARE DECLARED AS WELL AS THE NODES, and that is what makes a
 // CORRELATES_WITH edge possible at all. The nodes answer "which cloud resource
 // is this service label", which the proxy half needs; the edges answer "do these
 // two resources depend on each other", which is the half that upgrades a
 // temporal coincidence between two templates into a correlation.
-func declaredForeignContext() framework.ForeignContextDeclaration {
-	return framework.ForeignContextDeclaration{
+func declaredForeignContext() collectorclient.ForeignContextDeclaration {
+	return collectorclient.ForeignContextDeclaration{
 		familyAWS: {
 			NodeTypes:    []string{awsNodeTypeCloudResource},
 			NodeFields:   []string{"id", "symbol_name"},

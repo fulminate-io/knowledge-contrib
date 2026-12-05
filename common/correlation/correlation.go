@@ -8,7 +8,7 @@
 // IT IS COMMON CODE BECAUSE THE COLLECTORS MAY NOT DEPEND ON EACH OTHER. Every
 // logs collector needs this detector and no collector may import a sibling, so
 // it lives in its own module that each of them requires — the same shape
-// cmd/collectors/framework already has. Nothing here is provider-specific: the
+// cmd/collectors/common/collectorclient already has. Nothing here is provider-specific: the
 // detector takes the caller's own data as values and returns pairs.
 package correlation
 

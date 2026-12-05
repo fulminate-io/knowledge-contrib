@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // params_test.go — the checks a JSON Schema cannot make, each refused by name.
@@ -55,7 +55,7 @@ func TestTheWindowReachesTheRequest(t *testing.T) {
 		EndTime:       "2026-03-01T13:00:00Z",
 		FilterPattern: `"upstream"`,
 	}
-	if _, err := collectorWithFake(client).Walk(context.Background(), "id", params, framework.ForeignContext{}); err != nil {
+	if _, err := collectorWithFake(client).Walk(context.Background(), "id", params, collectorclient.ForeignContext{}); err != nil {
 		t.Fatalf("walk: %v", err)
 	}
 	if len(client.inputs) != 1 {
@@ -98,7 +98,7 @@ func TestTheFirstRequestAsksForTheCapOrAFullPage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			client := newFakeClientFor(t, groups)
 			result, err := collectorWithFake(client).Walk(context.Background(), "id",
-				Params{LogGroups: []string{"/g"}, MaxEntries: tc.bound}, framework.ForeignContext{})
+				Params{LogGroups: []string{"/g"}, MaxEntries: tc.bound}, collectorclient.ForeignContext{})
 			if err != nil {
 				t.Fatalf("walk: %v", err)
 			}

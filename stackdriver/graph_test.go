@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // graph_test.go — the emitted vocabulary, the whole-batch endpoint invariant,
@@ -23,7 +23,7 @@ import (
 func TestEmittedNodeTypesAndMetadataKeys(t *testing.T) {
 	nodes, _ := graphFor(t, recordedEntries())
 
-	byType := make(map[string][]framework.Node)
+	byType := make(map[string][]collectorclient.Node)
 	for _, n := range nodes {
 		byType[n.Type] = append(byType[n.Type], n)
 	}
@@ -133,15 +133,16 @@ func TestTheBatchIsWholeAndEveryIDNamesOneNode(t *testing.T) {
 	}
 }
 
-// TestChunkContentSurvivesTheJSONEnvelope is the arm that justifies the base64
-// encoding, and it carries its own disproof: the RAW compressed bytes are shown
-// to be corrupted by the same encoder in the same run. Go's JSON encoder
-// replaces every byte sequence that is not valid UTF-8 with the replacement
-// character rather than refusing it, so a raw zstd frame in a JSON string does
-// not fail — it succeeds and silently destroys the payload.
+// TestChunkContentSurvivesTheJSONEnvelope is an arm that justifies the base64
+// encoding through a text encoder, and it carries its own disproof: the RAW
+// compressed bytes are shown to be corrupted by the same encoder in the same
+// run. Go's JSON encoder replaces every byte sequence that is not valid UTF-8
+// with the replacement character rather than refusing it, so a raw zstd frame
+// in a JSON string does not fail — it succeeds and silently destroys the
+// payload.
 func TestChunkContentSurvivesTheJSONEnvelope(t *testing.T) {
 	nodes, _ := graphFor(t, recordedEntries())
-	var chunk framework.Node
+	var chunk collectorclient.Node
 	for _, n := range nodes {
 		if n.Type == nodeTypeLogChunk {
 			chunk = n
@@ -157,7 +158,7 @@ func TestChunkContentSurvivesTheJSONEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshaling the chunk node: %v", err)
 	}
-	var back framework.Node
+	var back collectorclient.Node
 	if err := json.Unmarshal(wire, &back); err != nil {
 		t.Fatalf("unmarshalling the chunk node: %v", err)
 	}
@@ -179,11 +180,11 @@ func TestChunkContentSurvivesTheJSONEnvelope(t *testing.T) {
 
 	// THE DISPROOF: the same bytes carried raw do NOT survive.
 	rawBytes := compressed
-	rawWire, err := json.Marshal(framework.Node{ID: "x", Type: "y", Content: string(rawBytes)})
+	rawWire, err := json.Marshal(collectorclient.Node{ID: "x", Type: "y", Content: string(rawBytes)})
 	if err != nil {
 		t.Fatalf("marshaling the raw-content node: %v", err)
 	}
-	var rawBack framework.Node
+	var rawBack collectorclient.Node
 	if err := json.Unmarshal(rawWire, &rawBack); err != nil {
 		t.Fatalf("unmarshalling the raw-content node: %v", err)
 	}
@@ -301,7 +302,7 @@ func TestTheEmittedGraphIsIdenticalAcrossRuns(t *testing.T) {
 }
 
 // graphFor runs the real pipeline and assembles the graph.
-func graphFor(t *testing.T, entries []logEntry) ([]framework.Node, []framework.Edge) {
+func graphFor(t *testing.T, entries []logEntry) ([]collectorclient.Node, []collectorclient.Edge) {
 	t.Helper()
 	out, err := runPipeline(entries, defaultPipelineConfig(), nil)
 	if err != nil {
@@ -319,8 +320,8 @@ func renderGraph(t *testing.T, entries []logEntry) string {
 	t.Helper()
 	nodes, edges := graphFor(t, entries)
 	b, err := json.Marshal(struct {
-		Nodes []framework.Node
-		Edges []framework.Edge
+		Nodes []collectorclient.Node
+		Edges []collectorclient.Edge
 	}{nodes, edges})
 	if err != nil {
 		t.Fatalf("rendering: %v", err)
@@ -329,7 +330,7 @@ func renderGraph(t *testing.T, entries []logEntry) string {
 }
 
 // checkMetadataKeys asserts a node carries every named key with a non-empty value.
-func checkMetadataKeys(n framework.Node, keys ...string) error {
+func checkMetadataKeys(n collectorclient.Node, keys ...string) error {
 	var errs []error
 	for _, k := range keys {
 		if n.Metadata[k] == "" {
@@ -341,7 +342,7 @@ func checkMetadataKeys(n framework.Node, keys ...string) error {
 
 // checkEndpointTypes asserts an edge runs between the two node types named, in
 // that direction.
-func checkEndpointTypes(typeByID map[string]string, e framework.Edge, from, to string) error {
+func checkEndpointTypes(typeByID map[string]string, e collectorclient.Edge, from, to string) error {
 	var errs []error
 	if typeByID[e.FromID] != from {
 		errs = append(errs, fmt.Errorf("%s edge runs FROM a %s, want a %s", e.Type, typeByID[e.FromID], from))

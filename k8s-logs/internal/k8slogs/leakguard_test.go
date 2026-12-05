@@ -5,14 +5,14 @@ package k8slogs
 import (
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework/frameworktest"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient/collectortest"
 )
 
 // leakguard_test.go — the goroutine-leak gate for the package that actually
 // holds the collector's long-lived resources.
 //
 // IT WAS IN THE WRONG PACKAGE. The gate was installed from package main, where
-// the stdio round trip lives, while every apiserver connection this collector
+// the program tests live, while every apiserver connection this collector
 // opens is opened here. The models it was copied from both install the gate in
 // the package under test, and nothing checked that this one contained its
 // subject.
@@ -32,5 +32,5 @@ import (
 // package declares it cannot account for, and it would need its own reason
 // written beside it.
 func TestMain(m *testing.M) {
-	frameworktest.VerifyNoGoroutineLeaks(m)
+	collectortest.VerifyNoGoroutineLeaks(m)
 }

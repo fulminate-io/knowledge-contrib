@@ -18,7 +18,8 @@ import (
 // ids, which the declared context's edges carry. What was actually missing was a
 // shared implementation, since every logs collector needs the same detector and
 // no collector may import a sibling. It now lives in
-// cmd/collectors/common/correlation, required the way the framework is.
+// cmd/collectors/common/correlation, required the way the collector client
+// module is.
 //
 // WHAT STAYS HERE is the only part that is genuinely this collector's: which of
 // ITS objects answer the detector's questions, and how ITS declared cloud

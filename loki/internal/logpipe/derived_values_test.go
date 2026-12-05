@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // literal_test coverage — EVERY EMITTED ID AND EVERY EMITTED TIME, against an
@@ -46,7 +46,7 @@ var (
 )
 
 // literalGraph runs the whole produce path over that fixture.
-func literalGraph(t *testing.T) ([]framework.Node, []framework.Edge) {
+func literalGraph(t *testing.T) ([]collectorclient.Node, []collectorclient.Edge) {
 	t.Helper()
 	entries := []Entry{
 		{Timestamp: litLater, Severity: SeverityInfo, Message: litMessage, Labels: litLabels},
@@ -120,7 +120,7 @@ func TestEveryEmittedIDAgainstAnExpectationComputedInTheTest(t *testing.T) {
 	wantChunkA := expectedChunkID(t, wantStream, wantTemplate, litBucketA)
 	wantChunkB := expectedChunkID(t, wantStream, wantTemplate, litBucketB)
 
-	byType := map[string][]framework.Node{}
+	byType := map[string][]collectorclient.Node{}
 	for _, n := range nodes {
 		byType[n.Type] = append(byType[n.Type], n)
 	}

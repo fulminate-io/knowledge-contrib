@@ -113,7 +113,7 @@ func buildSelector(q Query) string {
 }
 
 // sanitizeFieldName restricts a label name to characters that cannot introduce
-// a LogQL operator. The filters reach this collector from a tool call, so they
+// a LogQL operator. The filters reach this collector from the params, so they
 // are untrusted input in exactly the way a query parameter is.
 func sanitizeFieldName(name string) string {
 	return keepRunes(name, func(r rune) bool {

@@ -11,7 +11,7 @@ import "testing"
 // on this side, so selecting on a `level` LABEL would drop every entry whose
 // level is in its body, which is most of them; with only a level filter there
 // is nothing to select, so the query falls back rather than sending `{}`, which
-// Loki refuses. The structured filters reach this collector from a tool call,
+// Loki refuses. The structured filters reach this collector from the params,
 // so they are untrusted in exactly the way a query parameter is: both the name
 // and the value lose every character that could close the matcher or open a new
 // stage, and the VALUE sanitizer keeps spaces and '=', which are harmless inside

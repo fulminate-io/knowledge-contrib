@@ -13,7 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // walk_crds.go — THE DYNAMIC HALF OF THE KIND FLOOR: every custom resource the
@@ -185,17 +185,15 @@ func walkCustomResource(
 // states. A group with no extractor contributes nodes and owner edges only,
 // which is the ordinary case: most custom resources describe something this
 // graph has no other node for.
-type crdExtractor func(item *unstructured.Unstructured, kind string) []framework.Edge
+type crdExtractor func(item *unstructured.Unstructured, kind string) []collectorclient.Edge
 
 // crdExtractorFor returns the extractor registered for an API group, or nil.
 //
 // THIS IS A LOOKUP, NOT A REGISTRY THAT PANICS. The built-in collector's
 // equivalent panics on an empty group, a nil extractor and a duplicate
-// registration — a reasonable shape inside a long-lived daemon with many
-// packages, and the wrong one here: an init-time panic in a process whose whole
-// surface is one MCP tool kills the provider before it can answer, and the
-// caller sees a broken JSON-RPC frame rather than an error. The table below is
-// a package-level literal, so a duplicate key is a COMPILE error and there is
+// registration. Here an init-time panic would end the program before it reads
+// its settings, with a stack trace rather than an error. The table below is a
+// package-level literal, so a duplicate key is a COMPILE error and there is
 // nothing left to check at runtime.
 func crdExtractorFor(group string) crdExtractor {
 	return crdExtractors[group]

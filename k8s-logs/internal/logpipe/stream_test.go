@@ -5,7 +5,7 @@ package logpipe
 import (
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // stream_test.go — the fingerprint's separate input, the cardinality split, and
@@ -81,7 +81,7 @@ func TestCardinalityDecidesWhetherALabelBecomesANode(t *testing.T) {
 	}
 }
 
-func hasLabelNode(nodes []framework.Node, id string) bool {
+func hasLabelNode(nodes []collectorclient.Node, id string) bool {
 	for _, n := range nodes {
 		if n.ID == id {
 			return true

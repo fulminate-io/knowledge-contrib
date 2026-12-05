@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/hubspot/internal/walk"
 )
@@ -65,7 +65,7 @@ var allowedFields = []string{"content", "id", "metadata", "symbol_name", "type"}
 
 // assertMetadataAllowlisted fails the test for a node field or metadata key
 // outside the allowlists, and for an allowlisted key the corpus never sets.
-func assertMetadataAllowlisted(t *testing.T, res framework.Result) {
+func assertMetadataAllowlisted(t *testing.T, res collectorclient.Result) {
 	t.Helper()
 	seen := map[string]map[string]bool{}
 	for _, n := range res.Nodes {
@@ -114,8 +114,8 @@ func TestTheTokenReachesOnlyTheAuthorizationHeader(t *testing.T) {
 		assertCarriesNoToken(t, r.key+"'s body", string(mustJSON(t, r.body)))
 	}
 	assertCarriesNoToken(t, "the graph", string(mustJSON(t, struct {
-		N []framework.Node
-		E []framework.Edge
+		N []collectorclient.Node
+		E []collectorclient.Edge
 	}{res.Nodes, res.Edges})))
 	assertMetadataAllowlisted(t, res)
 

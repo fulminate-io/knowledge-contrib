@@ -14,7 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // walk_test.go — the WALK'S OWN behavior: determinism, completeness, and the
@@ -48,7 +48,7 @@ first=%d nodes second=%d nodes
 
 // firstNodeDifference names the first differing node, so a failure above points
 // at one resource rather than at two slice lengths.
-func firstNodeDifference(a, b framework.Result) string {
+func firstNodeDifference(a, b collectorclient.Result) string {
 	for i := range a.Nodes {
 		if i >= len(b.Nodes) {
 			return "the second walk is shorter, first missing node: " + a.Nodes[i].ID
@@ -94,7 +94,7 @@ func TestWalk_CancellationYieldsAnIncompleteResult(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	res, err := newTestCollector(fixtureClients()).Walk(ctx, "acct", Params{}, framework.ForeignContext{})
+	res, err := newTestCollector(fixtureClients()).Walk(ctx, "acct", Params{}, collectorclient.ForeignContext{})
 	if err != nil {
 		// A cancelled context may surface either as a refused walk or as an
 		// incomplete one depending on where it lands; both are correct and
@@ -201,7 +201,7 @@ func TestWalk_ACollectThatCannotProceedFailsNamingWhatToSet(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := tc.collector().Walk(context.Background(), "acct", Params{}, framework.ForeignContext{})
+			_, err := tc.collector().Walk(context.Background(), "acct", Params{}, collectorclient.ForeignContext{})
 			if err == nil {
 				t.Fatalf("a collect with an %s must fail rather than producing an empty graph", tc.name)
 			}

@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // proxy_test.go — the SIX PROXY FAMILIES, one row each.
@@ -24,7 +24,7 @@ import (
 // endpoints land in the same batch; a family that emitted its edge and forgot
 // its node would produce exactly the dangling edge it exists to avoid.
 
-func proxyNodeByID(t *testing.T, nodes []framework.Node, id string) framework.Node {
+func proxyNodeByID(t *testing.T, nodes []collectorclient.Node, id string) collectorclient.Node {
 	t.Helper()
 	for _, n := range nodes {
 		if n.ID == id {
@@ -33,7 +33,7 @@ func proxyNodeByID(t *testing.T, nodes []framework.Node, id string) framework.No
 		}
 	}
 	t.Fatalf("no proxy node with id %q among %d nodes", id, len(nodes))
-	return framework.Node{}
+	return collectorclient.Node{}
 }
 
 // === PXY-a: EXPOSED_BY ===
@@ -45,7 +45,7 @@ func TestProxy_ExposedBy_DedupesTwoIngressEntriesForOneLoadBalancer(t *testing.T
 		"service_type": "LoadBalancer",
 		"lb_ingress":   "ip=203.0.113.5,hostname=203.0.113.5",
 	})
-	nodes, edges := buildProxyFamilies([]framework.Node{svc}, "")
+	nodes, edges := buildProxyFamilies([]collectorclient.Node{svc}, "")
 
 	assert.Equal(t, 1, countEdges(edges, edgeExposedBy),
 		"two ingress entries resolving to the SAME load balancer are one relationship")
@@ -64,7 +64,7 @@ func TestProxy_RunsInCluster_OneEdgePerResourceAndNoSelfOrProxyEdges(t *testing.
 	// A Service with a load balancer, so the EXPOSED_BY family mints a proxy
 	// into the same result. Exactly one RUNS_IN_CLUSTER edge per input node
 	// leaves no edge for that proxy or the cluster proxy to start.
-	nodes := []framework.Node{
+	nodes := []collectorclient.Node{
 		node("Namespace/prod", "Namespace", nil),
 		namespacedNode("prod", "Pod", "api-1", nil),
 		namespacedNode("prod", "Service", "api", map[string]string{"lb_ingress": "ip=203.0.113.5"}),
@@ -84,7 +84,7 @@ func TestProxy_RunsInCluster_OneEdgePerResourceAndNoSelfOrProxyEdges(t *testing.
 }
 
 func TestProxy_RunsInCluster_EKSContext(t *testing.T) {
-	nodes := []framework.Node{namespacedNode("prod", "Pod", "api-1", nil)}
+	nodes := []collectorclient.Node{namespacedNode("prod", "Pod", "api-1", nil)}
 	const context = "arn:aws:eks:us-east-1:123456789012:cluster/prod"
 	proxies, edges := buildProxyFamilies(nodes, context)
 	proxyID := proxyIDFor("123456789012", context)
@@ -100,7 +100,7 @@ func TestProxy_BackedByVM_GCE(t *testing.T) {
 	n := node("Node/gke-node-1", "Node", map[string]string{
 		"provider_id": "gce://fulminate-services/us-central1-a/gke-node-1",
 	})
-	proxies, edges := buildProxyFamilies([]framework.Node{n}, "")
+	proxies, edges := buildProxyFamilies([]collectorclient.Node{n}, "")
 	proxyID := proxyIDFor("fulminate-services",
 		"projects/fulminate-services/zones/us-central1-a/instances/gke-node-1")
 	assert.True(t, hasEdge(edges, "Node/gke-node-1", proxyID, edgeBackedByVM))
@@ -126,7 +126,7 @@ func TestProxy_AssumesIdentity_BothIDMintingArms(t *testing.T) {
 		metaKeyAzureClientID: "11111111-2222-3333-4444-555555555555",
 	})
 
-	proxies, edges := buildProxyFamilies([]framework.Node{irsa, azure}, "")
+	proxies, edges := buildProxyFamilies([]collectorclient.Node{irsa, azure}, "")
 
 	accountArm := proxyIDFor("123456789012", "arn:aws:iam::123456789012:role/api-role")
 	danglingArm := proxyIDFor("", "11111111-2222-3333-4444-555555555555")
@@ -157,7 +157,7 @@ func TestProxy_AssumesIdentity_GCPArm(t *testing.T) {
 	sa := namespacedNode("prod", "ServiceAccount", "gcp-sa", map[string]string{
 		metaKeyGCPServiceAccount: "api@fulminate-services.iam.gserviceaccount.com",
 	})
-	proxies, edges := buildProxyFamilies([]framework.Node{sa}, "")
+	proxies, edges := buildProxyFamilies([]collectorclient.Node{sa}, "")
 	proxyID := proxyIDFor("fulminate-services",
 		"projects/fulminate-services/serviceAccounts/api@fulminate-services.iam.gserviceaccount.com")
 	assert.True(t, hasEdge(edges, "prod/ServiceAccount/gcp-sa", proxyID, edgeAssumesIdentity))
@@ -181,7 +181,7 @@ func TestProxy_UsesDisk_BothIDMintingArms(t *testing.T) {
 		"volume_driver": "ebs.csi.aws.com",
 	})
 
-	proxies, edges := buildProxyFamilies([]framework.Node{gce, ebs}, "")
+	proxies, edges := buildProxyFamilies([]collectorclient.Node{gce, ebs}, "")
 
 	accountArm := proxyIDFor("fulminate-services",
 		"projects/fulminate-services/zones/us-central1-a/disks/pvc-abc")
@@ -210,7 +210,7 @@ func TestProxy_ConnectsTo_EvidenceCarriesTheMatchNotTheValue(t *testing.T) {
 		"database_url": "postgres://admin:" + password + "@" + host + ":5432/app",
 	})
 
-	proxies, edges := buildProxyFamilies([]framework.Node{workload}, "")
+	proxies, edges := buildProxyFamilies([]collectorclient.Node{workload}, "")
 	require.Equal(t, 1, countEdges(edges, edgeConnectsTo))
 	e := findEdge(edges, edgeConnectsTo)
 
@@ -233,7 +233,7 @@ func TestProxy_ConnectsTo_DedupesTwoMatchesToOneTarget(t *testing.T) {
 		"database_url":  "postgres://" + host + ":5432/app",
 		"database_host": host,
 	})
-	_, edges := buildProxyFamilies([]framework.Node{workload}, "")
+	_, edges := buildProxyFamilies([]collectorclient.Node{workload}, "")
 	assert.Equal(t, 1, countEdges(edges, edgeConnectsTo),
 		"a workload naming the same database twice has one dependency")
 }
@@ -244,7 +244,7 @@ func TestProxy_ConnectsTo_DedupesTwoMatchesToOneTarget(t *testing.T) {
 // the whole proxy mechanism rests on: a second collect of an unchanged cluster
 // must mint the SAME ids, or the graph grows a duplicate proxy per run.
 func TestProxy_IDSchemeIsDeterministicAcrossRuns(t *testing.T) {
-	nodes := []framework.Node{
+	nodes := []collectorclient.Node{
 		node("Node/gke-node-1", "Node", map[string]string{
 			"provider_id": "gce://fulminate-services/us-central1-a/gke-node-1"}),
 		namespacedNode("prod", "ServiceAccount", "api-sa", map[string]string{
@@ -274,14 +274,14 @@ func TestProxy_TargetWithNoForeignIDMintsNothing(t *testing.T) {
 func TestProxy_SuppressFixturesMintNoEdgeAndNoProxy(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		nodes    []framework.Node
+		nodes    []collectorclient.Node
 		context  string
 		edgeType string
 		why      string
 	}{
 		{
 			name:     "EXPOSED_BY, a Service with no load balancer",
-			nodes:    []framework.Node{namespacedNode("prod", "Service", "internal", map[string]string{"service_type": "ClusterIP"})},
+			nodes:    []collectorclient.Node{namespacedNode("prod", "Service", "internal", map[string]string{"service_type": "ClusterIP"})},
 			edgeType: edgeExposedBy,
 			why:      "no edge means no proxy was minted either",
 		},
@@ -289,7 +289,7 @@ func TestProxy_SuppressFixturesMintNoEdgeAndNoProxy(t *testing.T) {
 			// A self-managed cluster, or an operator-renamed context, names no
 			// cloud resource.
 			name:     "RUNS_IN_CLUSTER, an unresolvable context",
-			nodes:    []framework.Node{namespacedNode("prod", "Pod", "api-1", nil)},
+			nodes:    []collectorclient.Node{namespacedNode("prod", "Pod", "api-1", nil)},
 			context:  "my-laptop-cluster",
 			edgeType: edgeRunsInCluster,
 			why:      "a context naming no managed cluster has no cluster proxy",
@@ -299,7 +299,7 @@ func TestProxy_SuppressFixturesMintNoEdgeAndNoProxy(t *testing.T) {
 			// account, so a proxy here would be a second proxy for a VM whose
 			// account a later pass can learn; the other providerID does not parse.
 			name: "BACKED_BY_VM, no determinable account",
-			nodes: []framework.Node{
+			nodes: []collectorclient.Node{
 				node("Node/ip-10-0-0-1", "Node", map[string]string{"provider_id": "aws:///us-east-1a/i-0123456789abcdef0"}),
 				node("Node/weird", "Node", map[string]string{"provider_id": "not-a-provider-id"}),
 			},
@@ -308,13 +308,13 @@ func TestProxy_SuppressFixturesMintNoEdgeAndNoProxy(t *testing.T) {
 		},
 		{
 			name:     "ASSUMES_IDENTITY, no annotation",
-			nodes:    []framework.Node{namespacedNode("prod", "ServiceAccount", "plain", nil)},
+			nodes:    []collectorclient.Node{namespacedNode("prod", "ServiceAccount", "plain", nil)},
 			edgeType: edgeAssumesIdentity,
 			why:      "a ServiceAccount with no identity annotation assumes nothing",
 		},
 		{
 			name: "USES_DISK, a volume naming no cloud disk",
-			nodes: []framework.Node{node("PersistentVolume/pv-local", "PersistentVolume", map[string]string{
+			nodes: []collectorclient.Node{node("PersistentVolume/pv-local", "PersistentVolume", map[string]string{
 				"volume_handle": "/mnt/disks/ssd0",
 				"volume_driver": "kubernetes.io/no-provisioner",
 			})},
@@ -323,7 +323,7 @@ func TestProxy_SuppressFixturesMintNoEdgeAndNoProxy(t *testing.T) {
 		},
 		{
 			name: "CONNECTS_TO, no recognized endpoint",
-			nodes: []framework.Node{workloadNode("prod/Deployment/api", map[string]string{
+			nodes: []collectorclient.Node{workloadNode("prod/Deployment/api", map[string]string{
 				"database_url": "postgres://postgres.prod.svc.cluster.local:5432/app",
 			})},
 			edgeType: edgeConnectsTo,
@@ -352,24 +352,24 @@ func TestProxy_RunsInCluster_SkipsProxiesAndTheClusterProxyID(t *testing.T) {
 		"projects/fulminate-services/locations/us-central1/clusters/main-us-central1")
 	for _, tc := range []struct {
 		name string
-		skip []framework.Node
+		skip []collectorclient.Node
 	}{
 		{
 			name: "proxy-typed nodes",
-			skip: []framework.Node{
+			skip: []collectorclient.Node{
 				{ID: proxyIDFor("", "203.0.113.5"), Type: nodeTypeProxy, SymbolName: "203.0.113.5"},
 				{ID: clusterProxyID, Type: nodeTypeProxy, SymbolName: "main-us-central1"},
 			},
 		},
 		{
 			name: "the cluster proxy id on an ordinary type",
-			skip: []framework.Node{
+			skip: []collectorclient.Node{
 				{ID: clusterProxyID, Type: nodeTypeCloudResource, SymbolName: "main-us-central1"},
 			},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			nodes := append([]framework.Node{namespacedNode("prod", "Pod", "api-1", nil)}, tc.skip...)
+			nodes := append([]collectorclient.Node{namespacedNode("prod", "Pod", "api-1", nil)}, tc.skip...)
 			edges := buildRunsInClusterEdges(nodes, context, newProxyAccumulator())
 
 			require.Len(t, edges, 1, "only the one non-proxy resource gets an edge")

@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/slack/internal/slackapi"
 	"github.com/fulminate-io/knowledge-contrib/slack/internal/walk"
@@ -239,14 +239,14 @@ func (f *fixture) collector() walk.Collector {
 }
 
 // walkWith runs one walk against the fixture with the fixture token set.
-func (f *fixture) walkWith(ctx context.Context, t *testing.T, p walk.Params) (framework.Result, error) {
+func (f *fixture) walkWith(ctx context.Context, t *testing.T, p walk.Params) (collectorclient.Result, error) {
 	t.Helper()
 	t.Setenv(walk.TokenVariable, fixtureToken)
-	return f.collector().Walk(ctx, "acme", p, framework.ForeignContext{})
+	return f.collector().Walk(ctx, "acme", p, collectorclient.ForeignContext{})
 }
 
 // mustWalk runs one walk and fails the test on an error.
-func (f *fixture) mustWalk(t *testing.T, p walk.Params) framework.Result {
+func (f *fixture) mustWalk(t *testing.T, p walk.Params) collectorclient.Result {
 	t.Helper()
 	res, err := f.walkWith(t.Context(), t, p)
 	if err != nil {
@@ -305,8 +305,8 @@ func fixtureMessageIDs(t *testing.T) map[string]bool {
 }
 
 // nodesOfType is the ids of every node of type kind.
-func nodesOfType(res framework.Result, kind string) map[string]framework.Node {
-	out := map[string]framework.Node{}
+func nodesOfType(res collectorclient.Result, kind string) map[string]collectorclient.Node {
+	out := map[string]collectorclient.Node{}
 	for _, n := range res.Nodes {
 		if n.Type == kind {
 			out[n.ID] = n
@@ -316,7 +316,7 @@ func nodesOfType(res framework.Result, kind string) map[string]framework.Node {
 }
 
 // edgesOfType is every edge of type kind, as "from -> to".
-func edgesOfType(res framework.Result, kind string) map[string]bool {
+func edgesOfType(res collectorclient.Result, kind string) map[string]bool {
 	out := map[string]bool{}
 	for _, e := range res.Edges {
 		if e.Type == kind {

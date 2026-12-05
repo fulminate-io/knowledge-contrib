@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // defaults_test.go — THE PRODUCTION DEFAULTS, each observed by an input wide
@@ -232,7 +232,7 @@ func patternList(templates []*LogTemplate) []string {
 	return out
 }
 
-func nodePatterns(nodes []framework.Node) []string {
+func nodePatterns(nodes []collectorclient.Node) []string {
 	out := make([]string, 0, len(nodes))
 	for _, n := range nodes {
 		if n.Type == nodeLogTemplate {
@@ -242,7 +242,7 @@ func nodePatterns(nodes []framework.Node) []string {
 	return out
 }
 
-func countPattern(nodes []framework.Node, pattern string) int {
+func countPattern(nodes []collectorclient.Node, pattern string) int {
 	n := 0
 	for _, node := range nodes {
 		if node.Type == nodeLogTemplate && node.Metadata["pattern"] == pattern {
@@ -252,7 +252,7 @@ func countPattern(nodes []framework.Node, pattern string) int {
 	return n
 }
 
-func countPatternPrefix(nodes []framework.Node, prefix string) int {
+func countPatternPrefix(nodes []collectorclient.Node, prefix string) int {
 	n := 0
 	for _, node := range nodes {
 		if node.Type == nodeLogTemplate && strings.HasPrefix(node.Metadata["pattern"], prefix) {

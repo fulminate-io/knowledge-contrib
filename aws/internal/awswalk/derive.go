@@ -132,7 +132,7 @@ func (w *walkContext) recordEKSCluster(arn, issuerHost string) {
 //
 // A PASS RUNS EVEN WHEN A SERVICE WALK FAILED. It derives from what WAS
 // collected, which is the honest thing to do with a partial account; the result
-// says the walk was partial through walk_complete, and suppressing the derivation
+// says the walk was partial by being incomplete, and suppressing the derivation
 // as well would lose relationships among the resources that did come back.
 func (w *walkContext) runDerivedPasses() {
 	w.deriveSecurityGroupRules()

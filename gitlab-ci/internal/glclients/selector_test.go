@@ -15,8 +15,8 @@ import (
 //
 // IT IS SPLIT FROM THE TOKEN ARMS DELIBERATELY. The two are read from the same
 // environment by the same lookup, and that is the whole reason to keep their
-// assertions apart: a selector is written into a config file as a literal and a
-// token never is, so a reader who conflates them writes the wrong install row.
+// assertions apart: a selector names a host and a token is a secret, so a reader
+// who conflates them documents the wrong one.
 
 // TestTheInstanceSelectorHasFourArms.
 //
@@ -127,8 +127,7 @@ func TestTheProviderIsBuiltOnlyWithACredential(t *testing.T) {
 		t.Fatal("the provider was built with no credential in the environment")
 	}
 
-	// The userinfo refusal reaches the builder too, which is what keeps the
-	// install script's own guard from being undone here.
+	// The userinfo refusal reaches the builder too.
 	t.Setenv(enventry.PrimaryTokenVariable, "a-token-for-this-test-only")
 	t.Setenv(enventry.BaseURLVariable, "https://someone:secret@gitlab.example.com/")
 	if _, _, err := glclients.API(t.Context()); err == nil {

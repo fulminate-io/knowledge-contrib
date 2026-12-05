@@ -396,7 +396,7 @@ func TestTheProxyDecisionIsMadeOnceAtConstruction(t *testing.T) {
 // so "the header was sent" and "the transport was configured" are separate
 // observations. The TLS rows are the one assertion this suite makes about the
 // TLS configuration: that the operator's own explicit choice is what sets it,
-// over a TLS 1.2 floor. Whether a handshake then succeeds is the standard
+// over a TLS 1.3 floor. Whether a handshake then succeeds is the standard
 // library's, and asserting it would need a private certificate authority to
 // dial.
 func TestTheTransportCarriesTheOperatorsFlags(t *testing.T) {
@@ -414,8 +414,8 @@ func TestTheTransportCarriesTheOperatorsFlags(t *testing.T) {
 			field: func(tr *http.Transport) any { return tr.TLSClientConfig.InsecureSkipVerify }, want: false},
 		{name: "the operator's explicit skip-verify reaches the transport", env: map[string]string{EnvTLSSkipVerify: "true"},
 			field: func(tr *http.Transport) any { return tr.TLSClientConfig.InsecureSkipVerify }, want: true},
-		{name: "the minimum TLS version is 1.2", env: nil,
-			field: func(tr *http.Transport) any { return tr.TLSClientConfig.MinVersion }, want: uint16(0x0303)},
+		{name: "the minimum TLS version is 1.3", env: nil,
+			field: func(tr *http.Transport) any { return tr.TLSClientConfig.MinVersion }, want: uint16(0x0304)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tr, err := buildTransport(mustSettings(t, tc.env))

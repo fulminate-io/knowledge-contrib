@@ -10,11 +10,10 @@ import (
 // params.go — the collect's own parameters and the collect id, validated once
 // and refused loudly.
 
-// Params is the collect tool's parameter object. The framework infers its
-// schema, advertises it inside the contract's input schema, and validates a
-// call's arguments against it before [Collector.Walk] is reached — so a value of
-// the wrong KIND is refused by the schema and never arrives here, and what this
-// file checks is the values a correctly typed call can still get wrong.
+// Params is the collect's parameter object, decoded from --params or
+// --params-file with an unknown key refused before [Collector.Walk] is reached —
+// so a value of the wrong KIND never arrives here, and what this file checks is
+// the values a correctly typed call can still get wrong.
 //
 // THERE IS NO `workspace` PARAMETER AND THERE IS NO HISTORY-DEPTH PARAMETER, and
 // both absences are decisions. The workspace is the collect id; see
@@ -29,7 +28,7 @@ import (
 type Params struct {
 	// MaxConcurrency bounds how many of the five parallel enumerations run at
 	// once.
-	MaxConcurrency *int `json:"max_concurrency,omitempty" jsonschema:"how many enumerations to run at once (default 10, maximum 32)"`
+	MaxConcurrency *int `json:"max_concurrency,omitempty"`
 }
 
 // ConcurrencyCeiling is the largest value the bound may take. It is EXPORTED for
@@ -84,8 +83,8 @@ func validWorkspace(raw string) (string, error) {
 	switch {
 	case workspace == "":
 		return "", fmt.Errorf(
-			"no workspace was named: the collect id IS the Bitbucket workspace to enumerate, and " +
-				"it is also the graph this collect writes into. This collector reads no environment " +
+			"no workspace was named: --graph-name IS the Bitbucket workspace to enumerate, and " +
+				"it is also the graph this collection writes into. This collector reads no environment " +
 				"variable and takes no parameter naming one, so there is nothing to fall back to")
 	case len(workspace) > workspaceMaxLen:
 		return "", fmt.Errorf(

@@ -14,7 +14,7 @@ import (
 
 	"github.com/fulminate-io/knowledge-contrib/common/correlation"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // parity_test.go — the whole emitted graph compared, node for node and edge for
@@ -172,12 +172,12 @@ func parityFixture() ([]*logTemplate, []*logStream, []*logChunk, []resolvedProxy
 //
 // THE CONTENT COMPARISON IS THE ONE DELIBERATE DIFFERENCE and it is decoded on
 // both sides rather than skipped: the comparator writes the chunk payload as raw
-// bytes and this module base64-encodes it, because this module's envelope is
-// JSON and Go's encoder replaces invalid UTF-8 rather than refusing it. The
+// bytes and this module base64-encodes it, because a node's Content is a string
+// that carries valid UTF-8 only (see chunkContentEncoding). The
 // BYTES must still be identical, which is what this compares.
-func checkNodes(want []goldenNode, got []framework.Node) error {
+func checkNodes(want []goldenNode, got []collectorclient.Node) error {
 	var errs []error
-	gotByID := make(map[string]framework.Node, len(got))
+	gotByID := make(map[string]collectorclient.Node, len(got))
 	for _, n := range got {
 		gotByID[n.ID] = n
 	}
@@ -263,11 +263,11 @@ func checkMetadata(id string, got, want map[string]string) error {
 }
 
 // checkEdges compares the two edge sets keyed by (from, to, type).
-func checkEdges(want []goldenEdge, got []framework.Edge) error {
+func checkEdges(want []goldenEdge, got []collectorclient.Edge) error {
 	var errs []error
 	key := func(from, to, typ string) string { return from + "\x00" + to + "\x00" + typ }
 
-	gotByKey := make(map[string]framework.Edge, len(got))
+	gotByKey := make(map[string]collectorclient.Edge, len(got))
 	for _, e := range got {
 		gotByKey[key(e.FromID, e.ToID, e.Type)] = e
 	}
@@ -310,7 +310,7 @@ func checkEdges(want []goldenEdge, got []framework.Edge) error {
 	return errors.Join(errs...)
 }
 
-func countEdges(edges []framework.Edge) map[string]int {
+func countEdges(edges []collectorclient.Edge) map[string]int {
 	out := make(map[string]int, len(edges))
 	for _, e := range edges {
 		out[e.Type]++

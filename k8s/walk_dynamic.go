@@ -14,7 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // walk_dynamic.go — the SIX FIXED KINDS THAT ARE THEMSELVES CUSTOM RESOURCES:
@@ -51,7 +51,7 @@ func enumerateDynamic(ctx context.Context, c clientBundle, w *walkResult) error 
 		gvr           schema.GroupVersionResource
 		kind          string
 		clusterScoped bool
-		edges         func(*unstructured.Unstructured, string) []framework.Edge
+		edges         func(*unstructured.Unstructured, string) []collectorclient.Edge
 	}{
 		{gatewayClassGVR, "GatewayClass", true, nil},
 		{gatewayGVR, "Gateway", false, nil},
@@ -79,7 +79,7 @@ func walkDynamicKind(
 	gvr schema.GroupVersionResource,
 	kind string,
 	clusterScoped bool,
-	edges func(*unstructured.Unstructured, string) []framework.Edge,
+	edges func(*unstructured.Unstructured, string) []collectorclient.Edge,
 ) error {
 	var ri dynamic.ResourceInterface = client.Resource(gvr)
 	if !clusterScoped {
@@ -141,14 +141,14 @@ func addUnstructured(w *walkResult, item *unstructured.Unstructured, kind string
 // kind that is not Service names something this graph does not hold and gets no
 // edge; a backendRef with its own namespace crosses namespaces legally and the
 // edge follows it.
-func routeBackendEdges(item *unstructured.Unstructured, kind string) []framework.Edge {
+func routeBackendEdges(item *unstructured.Unstructured, kind string) []collectorclient.Edge {
 	routeID := resourceID(item.GetNamespace(), kind, item.GetName())
 	rules, ok := nestedSlice(item.Object, "spec", "rules")
 	if !ok {
 		return nil
 	}
 
-	var out []framework.Edge
+	var out []collectorclient.Edge
 	seen := map[string]bool{}
 	for _, rule := range rules {
 		ruleMap, ok := rule.(map[string]any)
@@ -181,7 +181,7 @@ func routeBackendEdges(item *unstructured.Unstructured, kind string) []framework
 				continue
 			}
 			seen[target] = true
-			out = append(out, framework.Edge{FromID: routeID, ToID: target, Type: edgeRoutesTo})
+			out = append(out, collectorclient.Edge{FromID: routeID, ToID: target, Type: edgeRoutesTo})
 		}
 	}
 	return out
@@ -192,10 +192,9 @@ func routeBackendEdges(item *unstructured.Unstructured, kind string) []framework
 // THE STANDARD HELPER PANICS, AND THIS IS NOT A HYPOTHETICAL. unstructured's
 // NestedSlice deep-copies what it returns, and its copier PANICS on any value
 // outside the JSON type set — "cannot deep copy int". Every failure path in
-// this collector returns an error instead, because a panic inside an MCP tool
-// handler takes down the in-process dispatcher and breaks the JSON-RPC framing
-// for the caller, who then sees a broken frame rather than a message. A reader
-// that walks a body it did not decode itself must not carry that risk.
+// this collector returns an error instead, because a panic ends the program
+// with a stack trace rather than a message naming the failure. A reader that
+// walks a body it did not decode itself must not carry that risk.
 //
 // The no-copy read is also the cheaper one: a route list on a large Gateway API
 // object is copied for nothing when the caller only reads it.

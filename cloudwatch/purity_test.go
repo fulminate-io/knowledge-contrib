@@ -30,9 +30,9 @@ var moduleSources embed.FS
 //
 // WHY IT IS A TEST AND NOT A COMMENT. The header calls itself a purity lock and
 // names what the module may and may not require, and for one commit it did so
-// while misdeclaring its own dependency set: the MCP SDK was marked indirect
-// though a test imports it directly, and goleak was absent from the require list
-// though a test reaches it. Neither is visible to `go build`, which compiles no
+// while misdeclaring its own dependency set: a module a test imported directly
+// was marked indirect, and goleak was absent from the require list though a
+// test reaches it. Neither is visible to `go build`, which compiles no
 // test files, so the module built standalone and could not be vetted or tested
 // standalone.
 //
@@ -55,15 +55,15 @@ var directRequirements = []string{
 	"github.com/aws/aws-sdk-go-v2",
 	"github.com/aws/aws-sdk-go-v2/config",
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs",
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient",
 	"github.com/fulminate-io/knowledge-contrib/common/correlation",
-	"github.com/fulminate-io/knowledge-contrib/framework",
-	"github.com/modelcontextprotocol/go-sdk",
+	"google.golang.org/protobuf",
 }
 
 // forbiddenRequirements are the modules this one must never require AT ALL,
 // directly or transitively. Each is a boundary rather than a preference.
 var forbiddenRequirements = map[string]string{
-	"github.com/fulminate-io/knowledge/cmd/knowledge":        "the client's own implementation of this contract; the crossing is JSON over MCP, never a Go type",
+	"github.com/fulminate-io/knowledge/cmd/knowledge":        "the client's own implementation of the collector service; a collector calls it through the collector client module's bindings, never a client package",
 	"github.com/fulminate-io/knowledge/cmd/knowledge/server": "the server; a collector speaks to it through no Go package at all",
 	"github.com/fulminate-io/knowledge":                      "the root contract module; a collector needs no generated protobuf",
 }

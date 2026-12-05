@@ -3,6 +3,7 @@
 package ghclients_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -65,11 +66,9 @@ func TestTheTokenResolutionOnEveryArm(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name: "PRESENT AND EMPTY IS A MISSING TOKEN. The transport preserves the " +
-				"difference between an absent name and one set to the empty string, so a " +
-				"config entry can hand this collector the name without the secret — and " +
-				"that is the same input as no token at all as far as the provider is " +
-				"concerned",
+			name: "PRESENT AND EMPTY IS A MISSING TOKEN. An environment can hold the " +
+				"name without the secret — and that is the same input as no token at all " +
+				"as far as the provider is concerned",
 			env:     map[string]string{"GITHUB_TOKEN": "", "GH_TOKEN": ""},
 			wantErr: true,
 		},
@@ -96,21 +95,6 @@ func TestTheTokenResolutionOnEveryArm(t *testing.T) {
 						t.Errorf("the refusal does not name %q: %v", name, err)
 					}
 				}
-				// AND IT TELLS THEM THE RIGHT THING TO DO. The entry carries a
-				// REFERENCE to the variable and the value stays in the serving
-				// environment; an error instructing an operator to write the
-				// token into the entry as a value tells them to do what every
-				// one of this collector's documents forbids, and what the
-				// installer will not write.
-				if !strings.Contains(err.Error(), "${"+enventry.PrimaryTokenVariable+"}") {
-					t.Errorf("the refusal does not show the reference form the entry carries: %v", err)
-				}
-				for _, forbidden := range []string{"with your own token as the value", "as the value"} {
-					if strings.Contains(err.Error(), forbidden) {
-						t.Errorf("the refusal instructs a literal credential value (%q): %v",
-							forbidden, err)
-					}
-				}
 				return
 			}
 			if err != nil {
@@ -125,9 +109,8 @@ func TestTheTokenResolutionOnEveryArm(t *testing.T) {
 }
 
 // TestTheResolutionConsultsNothingButTheDeclaredNames is the closure assertion at
-// the read site: a name the config entry does not declare is a name the child
-// process does not have, so a reader that consulted a third one would fail on
-// every correctly configured machine.
+// the read site: the resolution consults the two declared names, in order, and
+// no third one.
 func TestTheResolutionConsultsNothingButTheDeclaredNames(t *testing.T) {
 	var consulted []string
 	_, _ = ghclients.Token(func(name string) (string, bool) {
@@ -139,8 +122,8 @@ func TestTheResolutionConsultsNothingButTheDeclaredNames(t *testing.T) {
 		t.Fatal("the resolution consulted no variable at all")
 	}
 	for _, name := range consulted {
-		if !enventry.IsDeclared(name) {
-			t.Errorf("the resolution consulted %q, which this collector's entry does not declare",
+		if !slices.Contains(enventry.Names(), name) {
+			t.Errorf("the resolution consulted %q, which enventry does not declare",
 				name)
 		}
 	}

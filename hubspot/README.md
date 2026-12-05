@@ -1,31 +1,46 @@
 # hubspot collector
 
-A knowledge collector for HubSpot. It serves one tool over MCP on stdio: a
-daemon spawns it, calls that tool with a collect id and the targets the collect
-names, and writes what it returns into a graph of its own.
+A knowledge collector for HubSpot. It is a program you run by hand or from a
+scheduler: it registers its graph type with a running knowledge client, reads
+the records, lists and searches you name with the records associated with
+them, sends what it read as one collection, and exits.
 
-It reads. Every call it makes is a HubSpot CRM read (batch reads and searches
-are POSTs that read), with your own HubSpot token.
+It reads. Every call it makes to HubSpot is a CRM read (batch reads and
+searches are POSTs that read), with your own HubSpot token.
 
-## Install
+## Running it
 
 ```bash
 export HUBSPOT_ACCESS_TOKEN=pat-...
-curl -fsSL https://raw.githubusercontent.com/fulminate-io/knowledge-contrib/main/install.sh | sh -s -- hubspot
+export KNOWLEDGE_CLIENT_URL=http://127.0.0.1:15023
+export KNOWLEDGE_COLLECTOR_TOKEN=...              # the graph's token, from Fulminate Desktop
+knowledge-collector-hubspot --graph-name acme --params '{"companies": ["9876543210"]}'
 ```
 
-The install script copies `HUBSPOT_ACCESS_TOKEN` from your shell into the
-collector's credential file (`~/.knowledge/collectors.d/hubspot.json`) and
-writes the `${HUBSPOT_ACCESS_TOKEN}` reference into the entry. The value is
-never written into the entry itself.
+| Flag | Variable | What it is |
+|---|---|---|
+| `--client-url URL` | `KNOWLEDGE_CLIENT_URL` | the knowledge client's address on this machine: a loopback address (127.0.0.0/8, ::1) or localhost (required) |
+| `--token-file PATH` or `--token TOKEN` | `KNOWLEDGE_COLLECTOR_TOKEN` | the graph's token; `--token` is visible to other processes on the machine |
+| `--graph-name NAME` | | the graph inside the type this collection is of, such as an account name (required) |
+| `--graph-type NAME` | | the graph type to register and collect into (default `hubspot`) |
+| `--params JSON` or `--params-file PATH` | | the params below, as one JSON object |
+| `--embeddable` | | register the graph as embeddable; this collector suggests it |
+| `--settings-file PATH` | | register these settings (protobuf JSON) in place of the collector's own |
+| `--print-settings` | | print the settings a run would register, and exit |
+| `--version`, `--describe-summary`, `--help` | | print and exit |
+
+The first run with no graph token registers the graph type and exits 2: the
+token is provided once, by Fulminate Desktop's Collectors page. The exit status
+is 0 when the collection was accepted, 1 when it was refused or the walk
+failed, and 2 when a setting is missing or malformed, named on stderr.
 
 ## The token
 
-`HUBSPOT_ACCESS_TOKEN` is the only variable the collector reads: a HubSpot
-Service Key, or the access token of an existing legacy private app. HubSpot no
-longer lets new legacy private apps be created, so a new token is a Service Key,
-created by a super admin or a user with the Developer tools access permission.
-Grant the read scopes for what you collect:
+`HUBSPOT_ACCESS_TOKEN` is the only variable the collector reads for HubSpot: a
+HubSpot Service Key, or the access token of an existing legacy private app.
+HubSpot no longer lets new legacy private apps be created, so a new token is a
+Service Key, created by a super admin or a user with the Developer tools access
+permission. Grant the read scopes for what you collect:
 
 | Read | Scope |
 |---|---|
@@ -36,12 +51,14 @@ Grant the read scopes for what you collect:
 | lists | `crm.lists.read` |
 
 Calls, emails, meetings, notes and tasks are read as the records associated
-with the ones you name; grant the scopes HubSpot asks for them. A rejected
-token (401) or a missing scope (403) fails the collect and names the cause.
+with the ones you name; grant the scopes HubSpot asks for them. A collect with
+no token, a rejected token (401) or a missing scope (403) fails and names the
+cause.
 
 ## Params
 
-A collect names at least one target. A collect that names none is refused.
+A collect names at least one target. A collect that names none is refused, and
+a key the collector does not take is refused by name.
 
 | Param | Type | What it selects |
 |---|---|---|
@@ -59,10 +76,8 @@ filter groups, more than six filters in a group, more than 18 filters in all,
 or a body over 3,000 characters, HubSpot's own limits. A search with more than
 HubSpot's 10,000 results per query is read on in `hs_object_id` windows.
 
-```jsonc
-collect({ "type": "hubspot", "id": "acme", "params": {
-  "companies": ["9876543210"]
-}})
+```json
+{"companies": ["9876543210"]}
 ```
 
 A 429 is waited out the way HubSpot signals it: the
@@ -72,10 +87,10 @@ HubSpot's whole per-account search budget, so another integration searching the
 same account makes these searches wait and can end them rate-limited. A read
 still limited after three requests or twenty seconds of waiting, a spent daily
 limit, an account migration (477) and a 429 HubSpot gives no wait for are kept
-as far as they got and the walk is reported incomplete. `walk_complete` is also
-false when an associated record does not read, an associations batch answers
-with errors for some inputs, a server error interrupts a read, or the walk is
-cancelled.
+as far as they got and the collection is sent as incomplete. A collection is
+also incomplete when an associated record does not read, an associations batch
+answers with errors for some inputs, a server error interrupts a read, or the
+run is interrupted. An incomplete collection removes nothing from the graph.
 
 ## What it produces
 
@@ -97,15 +112,7 @@ carries `list_id` and `object_type_id`.
 Node ids are `hubspot:<object type>:<record id>` (a contact and a company with
 the same record id are two nodes) and `hubspot:list:<list id>`.
 
-A node carries no `summary`. Summaries are a collector's own to write, and
-there is no summarizer to opt into; this collector writes none, so a node is
-embedded and keyword-indexed from its name and its `content`.
+A node carries no `summary`. This collector writes none, so a node is embedded
+and keyword-indexed from its name and its `content`.
 
-## Register by hand
-
-```bash
-knowledge collector add --tool collect -e 'HUBSPOT_ACCESS_TOKEN=${HUBSPOT_ACCESS_TOKEN}' hubspot -- /absolute/path/to/knowledge-collector-hubspot
-```
-
-with `HUBSPOT_ACCESS_TOKEN` set in `collectors.d/hubspot.json` beside your
-`collectors.json`.
+It declares no context from other graphs.

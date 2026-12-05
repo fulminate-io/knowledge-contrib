@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/bitbucket-pipelines/internal/walk"
 )
@@ -36,10 +36,10 @@ func TestTheCollectIDIsValidatedBeforeAnythingIsRead(t *testing.T) {
 		forbid []string
 		why    string
 	}{
-		{id: "", names: []string{"collect id", "workspace", "no environment variable", "no parameter", "fall back"},
+		{id: "", names: []string{"--graph-name", "workspace", "no environment variable", "no parameter", "fall back"},
 			why: "an empty id has nothing to quote, so the message names what the id IS and that " +
 				"this collector reads no variable and takes no parameter naming a workspace"},
-		{id: "   ", names: []string{"collect id", "workspace"},
+		{id: "   ", names: []string{"--graph-name", "workspace"},
 			why: "whitespace trims to empty and takes the same arm"},
 		{id: "acme/api", names: []string{"acme/api", "'/'"},
 			why: "a repository path is the most likely wrong value and the message says so"},
@@ -65,7 +65,7 @@ func TestTheCollectIDIsValidatedBeforeAnythingIsRead(t *testing.T) {
 			why: "a digit is valid"},
 	} {
 		_, err := offline(t).Walk(context.Background(), arm.id, walk.Params{},
-			framework.ForeignContext{})
+			collectorclient.ForeignContext{})
 		if err == nil {
 			t.Errorf("the walk of %q returned no error with no credential set; %s", arm.id, arm.why)
 			continue
@@ -101,7 +101,7 @@ func TestMaxConcurrencyIsRefusedOutsideItsBounds(t *testing.T) {
 	} {
 		value := arm.value
 		_, err := offline(t).Walk(context.Background(), "acme",
-			walk.Params{MaxConcurrency: &value}, framework.ForeignContext{})
+			walk.Params{MaxConcurrency: &value}, collectorclient.ForeignContext{})
 		if err == nil {
 			t.Errorf("max_concurrency %d was accepted", arm.value)
 			continue

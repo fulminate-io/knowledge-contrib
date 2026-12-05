@@ -11,7 +11,7 @@ import (
 
 	"github.com/fulminate-io/knowledge-contrib/common/correlation"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 	"github.com/fulminate-io/knowledge-contrib/k8s-logs/internal/logpipe"
 )
 
@@ -22,7 +22,7 @@ import (
 // provider slices under, and it is the same name the sibling fixtures already
 // pass at the map's key position.
 //
-// A FIXTURE HAS TO PICK A FAMILY NOW. The framework block used to be a struct
+// A FIXTURE HAS TO PICK A FAMILY NOW. The context block used to be a struct
 // with a `Cloud` field, so a fixture said "cloud" by construction and could not
 // be wrong about it. Under the map-keyed contract the KEY is the family, there
 // is no built-in cloud type to key on, and a fixture picks one the way an
@@ -32,9 +32,9 @@ import (
 const cloudFixtureFamily = "aws"
 
 func cloudFixture() CloudContext {
-	return CloudContext{Cloud: []framework.ForeignGraph{{
+	return CloudContext{Cloud: []collectorclient.ForeignGraph{{
 		GraphName: "fulminate-services",
-		Nodes: []framework.ForeignNode{
+		Nodes: []collectorclient.ForeignNode{
 			{ID: "ns/dev", Type: "k8s_namespace", Metadata: map[string]string{
 				"namespace": "dev", "cluster_name": "main", "resource_type": "k8s_namespace",
 				"region": "us-central1", "provider": "gcp",
@@ -43,7 +43,7 @@ func cloudFixture() CloudContext {
 				"namespace": "other", "cluster_name": "main",
 			}},
 		},
-		Edges: []framework.ForeignEdge{{FromID: "ns/dev", ToID: "ns/other"}},
+		Edges: []collectorclient.ForeignEdge{{FromID: "ns/dev", ToID: "ns/other"}},
 	}}}
 }
 
@@ -91,7 +91,7 @@ func TestAnEmptyContextResolvesNothing(t *testing.T) {
 		t.Fatal("an empty cloud context produced a resolver; with none supplied nothing resolves and " +
 			"nothing is confirmed")
 	}
-	nodesOnly := CloudContext{Cloud: []framework.ForeignGraph{{GraphName: "acct"}}}
+	nodesOnly := CloudContext{Cloud: []collectorclient.ForeignGraph{{GraphName: "acct"}}}
 	if !nodesOnly.IsEmpty() {
 		t.Fatal("a graph carrying no nodes did not report itself empty")
 	}
@@ -107,9 +107,9 @@ func TestTheClusterMustAgreeWhereBothSidesKnowIt(t *testing.T) {
 
 	// A cloud node carrying NO cluster matches on the namespace alone, which is
 	// the right answer for a cloud graph that does not model clusters.
-	unclustered := CloudContext{Cloud: []framework.ForeignGraph{{
+	unclustered := CloudContext{Cloud: []collectorclient.ForeignGraph{{
 		GraphName: "acct",
-		Nodes:     []framework.ForeignNode{{ID: "r1", Metadata: map[string]string{"namespace": "dev"}}},
+		Nodes:     []collectorclient.ForeignNode{{ID: "r1", Metadata: map[string]string{"namespace": "dev"}}},
 	}}}
 	if got := unclustered.Resolutions(other); len(got) != 1 {
 		t.Fatalf("%d resolutions against a cloud node that models no cluster, want 1", len(got))
@@ -119,9 +119,9 @@ func TestTheClusterMustAgreeWhereBothSidesKnowIt(t *testing.T) {
 // TestANamespaceResolvingToSeveralResourcesIsDroppedFromCorrelation — picking
 // one arbitrarily would make the edges a function of the slice's order.
 func TestANamespaceResolvingToSeveralResourcesIsDroppedFromCorrelation(t *testing.T) {
-	ambiguous := CloudContext{Cloud: []framework.ForeignGraph{{
+	ambiguous := CloudContext{Cloud: []collectorclient.ForeignGraph{{
 		GraphName: "acct",
-		Nodes: []framework.ForeignNode{
+		Nodes: []collectorclient.ForeignNode{
 			{ID: "r1", Metadata: map[string]string{"namespace": "dev"}},
 			{ID: "r2", Metadata: map[string]string{"namespace": "dev"}},
 		},
@@ -185,7 +185,7 @@ func TestAWalkWithACloudContextEmitsProxiesAndEmittedBy(t *testing.T) {
 	params.Context = "gke_fulminate-services_us-central1_main"
 
 	without := &Collector{NewClient: func(string) (kubernetes.Interface, error) { return client, nil }}
-	control, err := without.Walk(context.Background(), "id", params, framework.ForeignContext{})
+	control, err := without.Walk(context.Background(), "id", params, collectorclient.ForeignContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestAWalkWithACloudContextEmitsProxiesAndEmittedBy(t *testing.T) {
 	}
 
 	with := &Collector{NewClient: func(string) (kubernetes.Interface, error) { return client, nil }}
-	res, err := with.Walk(context.Background(), "id", params, framework.ForeignContext{"aws": cloudFixture().Cloud})
+	res, err := with.Walk(context.Background(), "id", params, collectorclient.ForeignContext{"aws": cloudFixture().Cloud})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestAWalkWithACloudContextEmitsProxiesAndEmittedBy(t *testing.T) {
 	}
 }
 
-func countType(nodes []framework.Node, nodeType string) int {
+func countType(nodes []collectorclient.Node, nodeType string) int {
 	n := 0
 	for _, node := range nodes {
 		if node.Type == nodeType {
@@ -234,7 +234,7 @@ func countType(nodes []framework.Node, nodeType string) int {
 	return n
 }
 
-func countEdge(edges []framework.Edge, edgeType string) int {
+func countEdge(edges []collectorclient.Edge, edgeType string) int {
 	n := 0
 	for _, e := range edges {
 		if e.Type == edgeType {
@@ -272,34 +272,34 @@ func TestAWalkWithACloudContextEmitsAConfirmedCorrelation(t *testing.T) {
 	params := devParams()
 	params.Namespaces = []string{"dev", "data"}
 
-	resolving := []framework.ForeignNode{
+	resolving := []collectorclient.ForeignNode{
 		{ID: "r-api", Metadata: map[string]string{"namespace": "dev"}},
 		{ID: "r-db", Metadata: map[string]string{"namespace": "data"}},
 	}
 	for _, tc := range []struct {
 		name             string
-		graph            framework.ForeignGraph
+		graph            collectorclient.ForeignGraph
 		wantCorrelations int
 		wantNoProxies    bool
 		why              string
 	}{
-		{name: "unmatched", graph: framework.ForeignGraph{
+		{name: "unmatched", graph: collectorclient.ForeignGraph{
 			GraphName: "acct",
-			Nodes:     []framework.ForeignNode{{ID: "r-zzz", Metadata: map[string]string{"namespace": "zzz"}}},
-			Edges:     []framework.ForeignEdge{},
+			Nodes:     []collectorclient.ForeignNode{{ID: "r-zzz", Metadata: map[string]string{"namespace": "zzz"}}},
+			Edges:     []collectorclient.ForeignEdge{},
 		}, wantCorrelations: 0, wantNoProxies: true, why: "a slice that resolved nothing"},
-		{name: "unconfirmed", graph: framework.ForeignGraph{GraphName: "acct", Nodes: resolving},
+		{name: "unconfirmed", graph: collectorclient.ForeignGraph{GraphName: "acct", Nodes: resolving},
 			wantCorrelations: 0, why: "no dependency supplied; an overlapping pair is a CANDIDATE, and a temporal " +
 				"coincidence is not a fact the graph carries"},
-		{name: "confirmed", graph: framework.ForeignGraph{
-			GraphName: "acct", Nodes: resolving, Edges: []framework.ForeignEdge{{FromID: "r-api", ToID: "r-db"}},
+		{name: "confirmed", graph: collectorclient.ForeignGraph{
+			GraphName: "acct", Nodes: resolving, Edges: []collectorclient.ForeignEdge{{FromID: "r-api", ToID: "r-db"}},
 		}, wantCorrelations: 1, why: "the dependency supplied; with none the fixture produces no candidate and the " +
 			"rows that want zero prove nothing"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := &Collector{NewClient: func(string) (kubernetes.Interface, error) { return client, nil }}
 			res, err := c.Walk(context.Background(), "id", params,
-				framework.ForeignContext{cloudFixtureFamily: []framework.ForeignGraph{tc.graph}})
+				collectorclient.ForeignContext{cloudFixtureFamily: []collectorclient.ForeignGraph{tc.graph}})
 			if err != nil {
 				t.Fatalf("the collect failed: %v. A typed nil resolver assigned into the detector's interfaces is "+
 					"not nil, so the detector calls through it", err)
@@ -337,19 +337,19 @@ func TestAWalkWithACloudContextEmitsAConfirmedCorrelation(t *testing.T) {
 // and the module emits a CORRELATES_WITH edge no declared graph carried. The
 // graph that declared an edge has to be part of what the lookup asks for.
 func TestAnEdgeDeclaredInOneGraphDoesNotConfirmAPairFromAnother(t *testing.T) {
-	twoGraphs := CloudContext{Cloud: []framework.ForeignGraph{
+	twoGraphs := CloudContext{Cloud: []collectorclient.ForeignGraph{
 		{
 			GraphName: "acctA",
-			Nodes: []framework.ForeignNode{
+			Nodes: []collectorclient.ForeignNode{
 				{ID: "ns/dev", Metadata: map[string]string{"namespace": "dev"}},
 				{ID: "ns/other", Metadata: map[string]string{"namespace": "other"}},
 			},
-			Edges: []framework.ForeignEdge{},
+			Edges: []collectorclient.ForeignEdge{},
 		},
 		{
 			GraphName: "acctB",
-			Nodes:     []framework.ForeignNode{{ID: "unrelated", Metadata: map[string]string{"namespace": "zzz"}}},
-			Edges:     []framework.ForeignEdge{{FromID: "ns/dev", ToID: "ns/other"}},
+			Nodes:     []collectorclient.ForeignNode{{ID: "unrelated", Metadata: map[string]string{"namespace": "zzz"}}},
+			Edges:     []collectorclient.ForeignEdge{{FromID: "ns/dev", ToID: "ns/other"}},
 		},
 	}}
 	streams := []*logpipe.Stream{
@@ -373,13 +373,13 @@ func TestAnEdgeDeclaredInOneGraphDoesNotConfirmAPairFromAnother(t *testing.T) {
 	// THE CONTROL, in the same run: move the same edge into acctA and the same
 	// pair IS confirmed, so the refusal above is about which graph declared it
 	// rather than about the fixture.
-	sameGraph := CloudContext{Cloud: []framework.ForeignGraph{{
+	sameGraph := CloudContext{Cloud: []collectorclient.ForeignGraph{{
 		GraphName: "acctA",
-		Nodes: []framework.ForeignNode{
+		Nodes: []collectorclient.ForeignNode{
 			{ID: "ns/dev", Metadata: map[string]string{"namespace": "dev"}},
 			{ID: "ns/other", Metadata: map[string]string{"namespace": "other"}},
 		},
-		Edges: []framework.ForeignEdge{{FromID: "ns/dev", ToID: "ns/other"}},
+		Edges: []collectorclient.ForeignEdge{{FromID: "ns/dev", ToID: "ns/other"}},
 	}}}
 	if !sameGraph.Correlation(streams).HasDependency(
 		correlation.ResolvedResource{Account: "acctA", ID: "ns/dev"},

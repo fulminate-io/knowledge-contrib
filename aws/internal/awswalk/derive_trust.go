@@ -25,8 +25,8 @@ import (
 // collector emits a TRUSTS edge only for a foreign principal it can FIND in
 // another account's already-collected cloud graph, and it also writes a mirrored
 // edge INTO that peer account's graph. Neither is expressible here: the first is
-// a cross-graph READ and the second a cross-graph WRITE, and one collect returns
-// one envelope for one graph instance. So this collector carries the LOCAL edge —
+// a cross-graph READ and the second a cross-graph WRITE, and one collection
+// writes one graph. So this collector carries the LOCAL edge —
 // from the foreign principal ARN to the local role — for every cross-account
 // principal a trust policy names, which makes its TRUSTS set a SUPERSET of the
 // built-in collector's, and it attempts no mirrored edge at all.

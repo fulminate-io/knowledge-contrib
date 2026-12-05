@@ -6,23 +6,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"k8s.io/client-go/rest"
 )
 
-// empty_sensitive_test.go — WHICH DECLARED NAMES TELL PRESENT-AND-EMPTY APART
-// FROM ABSENT, measured through this collector's own resolution.
+// empty_sensitive_test.go — THE SERVICE-HOST VARIABLE TELLS PRESENT-AND-EMPTY
+// APART FROM ABSENT, measured through this collector's own resolution.
 //
-// WHY THE QUESTION MATTERS OUTSIDE THIS MODULE. A worked entry that renders
-// `${NAME:-}` hands the child that name present and empty, because the reference
-// is expanded by the process serving the collect and resolves to the empty
-// string when that process does not hold the name. This collector's resolver
-// branches on the PRESENCE of the service-host variable, so present-and-empty
-// takes the in-pod arm and produces a different refusal from absent — the same
-// arm a real value takes. The describe declaration carries that answer per name
-// and the installer's documentation gate reads it; this test keeps it true.
+// This collector's resolver branches on the PRESENCE of the service-host
+// variable, so present-and-empty takes the in-pod arm and produces a different
+// refusal from absent — the same arm a real value takes.
 
 // resolveOutcome drives Resolver.Config with a kubeconfig that cannot resolve
 // and an in-cluster loader that always fails, so the only thing that can move
@@ -39,8 +33,8 @@ func resolveOutcome(t *testing.T) string {
 	return err.Error()
 }
 
-// TestTheServiceHostNameTellsEmptyApartFromAbsent is the measurement the mark
-// rests on, and it drives all three states rather than two: present-and-empty
+// TestTheServiceHostNameTellsEmptyApartFromAbsent drives all three states
+// rather than two: present-and-empty
 // must be byte-identical to a REAL VALUE and DIFFERENT from absent. Two states
 // would leave "empty behaves oddly" indistinguishable from "empty is its own
 // third thing".
@@ -62,7 +56,7 @@ func TestTheServiceHostNameTellsEmptyApartFromAbsent(t *testing.T) {
 	real := resolveOutcome(t)
 
 	if empty == absent {
-		t.Errorf("%s present-and-empty produced the same refusal as absent; the mark on it would be false\nboth: %s",
+		t.Errorf("%s present-and-empty produced the same refusal as absent; the branch is not a presence branch\nboth: %s",
 			EnvKubernetesServiceHost, empty)
 	}
 	if empty != real {
@@ -77,38 +71,6 @@ real:  %s`, EnvKubernetesServiceHost, empty, real)
 	}
 	if !contains(empty, "service account") {
 		t.Errorf("the present-and-empty arm is not the in-cluster refusal: %s", empty)
-	}
-}
-
-// TestTheDeclarationMarksExactlyTheDiscriminatingNames is the derivation: the
-// declaration this module serves must mark the name measured above and nothing
-// else. It reds when a mark is added for a name that does not discriminate and
-// when the one that does loses its mark.
-func TestTheDeclarationMarksExactlyTheDiscriminatingNames(t *testing.T) {
-	var marked []string
-	for _, e := range DescribedEnvironment() {
-		if e.EmptySensitive {
-			marked = append(marked, e.Name)
-		}
-	}
-	slices.Sort(marked)
-	want := []string{EnvKubernetesServiceHost}
-	if !slices.Equal(marked, want) {
-		t.Errorf("the declaration marks %v, but the measured discriminating set is %v", marked, want)
-	}
-	// The control: the declaration is not empty, so a DescribedEnvironment that
-	// returned nothing at all would not satisfy the row above.
-	if len(DescribedEnvironment()) < 2 {
-		t.Error("the declaration carries fewer than two names; this comparison would be near-vacuous")
-	}
-	// AND THE MARK IS ON A not-carried NAME, which is the whole reason the
-	// installer reads the marks off their own answer rather than off the class
-	// table: that table drops this class by construction, so this mark would have
-	// nowhere to travel.
-	for _, e := range DescribedEnvironment() {
-		if e.Name == EnvKubernetesServiceHost && e.Class != "not-carried" {
-			t.Errorf("%s is declared %q; the mark's carrier assumes it stays not-carried", e.Name, e.Class)
-		}
 	}
 }
 

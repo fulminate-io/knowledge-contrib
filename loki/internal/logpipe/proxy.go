@@ -5,7 +5,7 @@ package logpipe
 import (
 	"fmt"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // proxy.go — the cloud-linkage families: the proxy node, its EMITTED_BY edge,
@@ -41,12 +41,12 @@ import (
 // node and TWO edges: the node is the resource and the edges are the claims
 // about it. Emitting a second node for the same resource would put a duplicate
 // id in the batch.
-func emitProxies(resolutions []Resolution) ([]framework.Node, []framework.Edge, error) {
+func emitProxies(resolutions []Resolution) ([]collectorclient.Node, []collectorclient.Edge, error) {
 	if len(resolutions) == 0 {
 		return nil, nil, nil
 	}
-	nodes := make([]framework.Node, 0, len(resolutions))
-	edges := make([]framework.Edge, 0, len(resolutions))
+	nodes := make([]collectorclient.Node, 0, len(resolutions))
+	edges := make([]collectorclient.Edge, 0, len(resolutions))
 	seen := make(map[string]struct{}, len(resolutions))
 	for i, r := range resolutions {
 		if r.Account == "" || r.ResourceID == "" {
@@ -58,7 +58,7 @@ func emitProxies(resolutions []Resolution) ([]framework.Node, []framework.Edge, 
 		id := ProxyID(r.Account, r.ResourceID)
 		if _, dup := seen[id]; !dup {
 			seen[id] = struct{}{}
-			nodes = append(nodes, framework.Node{
+			nodes = append(nodes, collectorclient.Node{
 				ID:         id,
 				Type:       NodeProxy,
 				SymbolName: r.LabelKey + "=" + r.LabelValue,
@@ -73,7 +73,7 @@ func emitProxies(resolutions []Resolution) ([]framework.Node, []framework.Edge, 
 				},
 			})
 		}
-		edges = append(edges, framework.Edge{
+		edges = append(edges, collectorclient.Edge{
 			FromID: LabelNodeID(r.LabelKey, r.LabelValue),
 			ToID:   id,
 			Type:   EdgeEmittedBy,

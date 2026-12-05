@@ -12,8 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/fulminate-io/knowledge-contrib/bitbucket-pipelines/internal/installentry"
 )
 
 // family_census_policing_test.go — THIS MODULE NEVER CLAIMS THE BUILT-IN GRAPH TYPE NAME.
@@ -25,9 +23,9 @@ import (
 //
 // WHY A CENSUS AND NOT ONE ASSERTION ON THE FAMILY CONSTANT. The constant is one
 // site; the failure this guards against is a `cicd` literal appearing somewhere
-// ELSE later — a second family constant, a default, a config-entry key in a
-// worked example, a fallback in an install helper. A shape census over every
-// file catches the site that has not been written yet.
+// ELSE later — a second family constant, a default, a graph type in a worked
+// example. A shape census over every file catches the site that has not been
+// written yet.
 //
 // THE ONE EXEMPTION IS DECLARED RATHER THAN PATTERN-MATCHED, and it is real: the
 // node `source` field carries the tag `cicd` deliberately, because that field
@@ -42,8 +40,6 @@ var exemptCICDLiterals = map[string]string{
 		"provider's nodes carry it",
 	filepath.Join("internal", "walk", "walk_test.go"): "the assertion that the provider metadata " +
 		"is NOT the family name while the source tag IS the domain tag",
-	"family_census_test.go": "the declared-family row, which asserts the worked entry carries " +
-		"no such key",
 	"family_census_policing_test.go": "this census's own subject, including the planted control it " +
 		"is driven over",
 }
@@ -76,7 +72,7 @@ func TestTheBuiltInFamilyNameAppearsOnlyInItsLiveExemptions(t *testing.T) {
 		t.Errorf(`%d site(s) carry the literal %q outside the declared exemptions:
   %s
 That name is a built-in graph type and the client refuses to register it; this collector's family is %q.`,
-			len(hits), "cicd", strings.Join(hits, "\n  "), installentry.FamilyName)
+			len(hits), "cicd", strings.Join(hits, "\n  "), "bitbucket-pipelines")
 	}
 	for relative, reason := range exemptCICDLiterals {
 		if exemptHits[relative] == 0 {

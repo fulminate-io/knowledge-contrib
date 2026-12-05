@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package collect
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
+	"github.com/fulminate-io/knowledge-contrib/loki/internal/logpipe"
+)
+
+// declaration_test.go — the DECLARE side of this module's foreign-graph context.
+//
+// THIS MODULE HAD NO DECLARATION AT ALL. It consumed a foreign context on every
+// collect and asked for none, so the block always arrived empty and every proxy,
+// EMITTED_BY edge and CORRELATES_WITH edge the cloud half can emit was
+// unreachable in production while the read-side suite stayed green against
+// blocks the tests handed it. The rows below hold that the declaration exists
+// and names the fields the read side actually reads; that the registration
+// carries it is the module's --print-settings row (main_test.go).
+//
+// NO ASSERTION LIBRARY, and that is a constraint rather than a style: this
+// collector is PUBLISHED STANDALONE and the workspace's standalone census builds
+// and tests it with the workspace off, so a test-only dependency here is a
+// dependency its operators acquire.
+
+func TestDeclaredForeignContext_NamesTheFieldsTheResolverMatchesOn(t *testing.T) {
+	decl := DeclaredForeignContext()
+	if len(decl) == 0 {
+		t.Fatal("this module reads a foreign context on every collect, so it declares one")
+	}
+
+	for _, family := range decl.Families() {
+		d := decl[family]
+		if d.Reason == "" {
+			t.Errorf("the %q entry owes a reason a reviewer can check", family)
+		}
+
+		// THE EXTERNAL EXPECTATION this module can state without importing another
+		// module: a declared node type is never the family name with a suffix. That
+		// is the shape four sibling declarations shipped with, and it is a string no
+		// collector emits.
+		if slices.Contains(d.NodeTypes, family+"-resource") {
+			t.Errorf("the %q entry declares the family name with a suffix rather than a type that "+
+				"collector emits; that spelling selects zero nodes", family)
+		}
+		if !slices.Equal(d.NodeTypes, []string{"cloud-resource"}) {
+			t.Errorf("the %q entry declares %v; it must name the one node type that inventory "+
+				"collector emits", family, d.NodeTypes)
+		}
+
+		// THE THREE VALUES matchableNames INDEXES ON. `symbol_name` is a node field;
+		// `name` and `service` are metadata keys, and an undeclared key arrives
+		// ABSENT rather than empty, so a declaration missing them indexes every
+		// candidate under its symbol name alone.
+		if err := checkContains(family, "node_fields", d.NodeFields, "symbol_name"); err != nil {
+			t.Error(err)
+		}
+		if err := checkContains(family, "metadata_keys", d.MetadataKeys, metaName); err != nil {
+			t.Error(err)
+		}
+		if err := checkContains(family, "metadata_keys", d.MetadataKeys, metaService); err != nil {
+			t.Error(err)
+		}
+
+		// THE ID, without which the edge read has no pivot and the client refuses
+		// the declaration by name.
+		if err := checkContains(family, "node_fields", d.NodeFields, "id"); err != nil {
+			t.Error(err)
+		}
+		if err := checkContains(family, "edge_fields", d.EdgeFields, "from_id"); err != nil {
+			t.Error(err)
+		}
+		if err := checkContains(family, "edge_fields", d.EdgeFields, "to_id"); err != nil {
+			t.Error(err)
+		}
+
+		if family == "cloud" || family == "logs" {
+			t.Errorf("the %s family is retired; a declaration naming it is refused at collect time", family)
+		}
+	}
+
+	// GCP IS ABSENT AND THAT IS ASSERTED rather than left implicit, because an
+	// absent family otherwise reads as an oversight.
+	if _, declared := decl["gcp"]; declared {
+		t.Error("gcp emits its resource type as the node type; the only admissible spelling today " +
+			"selects no nodes, so the family waits for an explicit family-level selector")
+	}
+}
+
+func checkContains(family, what string, list []string, want string) error {
+	var errs []error
+	if !slices.Contains(list, want) {
+		errs = append(errs, fmt.Errorf("the %q entry's %s is %v and must declare %q", family, what, list, want))
+	}
+	return errors.Join(errs...)
+}
+
+// TestTheDeclaredFieldSetIsTheOneTheResolverReads is the seam row, and the
+// mutation that proves it.
+//
+// A block is built FROM the declaration — a field the declaration does not name
+// is ABSENT from the node, exactly as the client's projection leaves it — and
+// handed to this module's real resolver. Then the same thing with the k8s-logs
+// collector's metadata keys substituted, which is the copy-paste a reader of that
+// module's declaration would most plausibly make.
+func TestTheDeclaredFieldSetIsTheOneTheResolverReads(t *testing.T) {
+	const resourceName = "checkout"
+
+	build := func(decl collectorclient.ForeignContextDeclaration) logpipe.CloudContext {
+		var graphs []collectorclient.ForeignGraph
+		for _, family := range decl.Families() {
+			d := decl[family]
+			node := collectorclient.ForeignNode{}
+			for _, field := range d.NodeFields {
+				if field == "id" {
+					node.ID = family + ":res-1"
+				}
+				// symbol_name is deliberately NOT filled: this row is about the
+				// metadata half, and a node carrying its name in both places would
+				// resolve under either declaration and prove nothing.
+			}
+			for _, key := range d.MetadataKeys {
+				if node.Metadata == nil {
+					node.Metadata = map[string]string{}
+				}
+				node.Metadata[key] = "declared-but-unused"
+			}
+			if _, declared := node.Metadata[metaName]; declared {
+				node.Metadata[metaName] = resourceName
+			}
+			graphs = append(graphs, collectorclient.ForeignGraph{
+				GraphName: family + "-acct", Nodes: []collectorclient.ForeignNode{node},
+			})
+		}
+		return logpipe.NewCloudContext(graphs)
+	}
+
+	own := build(DeclaredForeignContext())
+	if own == nil {
+		t.Fatal("the block filled from this module's own declaration is empty")
+	}
+	if _, resolved := own.ResolveService(resourceName); !resolved {
+		t.Error("a resource whose NAME metadata equals the label value must resolve under this " +
+			"module's own declaration — if it does not, the declaration and the resolver disagree")
+	}
+
+	// THE MUTATION: k8s-logs' metadata keys, which omit `name` and `service`.
+	mutated := collectorclient.ForeignContextDeclaration{}
+	for family, d := range DeclaredForeignContext() {
+		d.MetadataKeys = []string{"namespace", "cluster_name", "resource_type", "region", "provider"}
+		mutated[family] = d
+	}
+	borrowed := build(mutated)
+	if borrowed == nil {
+		t.Fatal("control: the nodes must still arrive; only the keys the resolver reads are missing")
+	}
+	if _, resolved := borrowed.ResolveService(resourceName); resolved {
+		t.Error("a declaration carrying the k8s-logs field set resolved a name it never asked for; " +
+			"those keys drop `name` and `service`, which are the two this module matches on")
+	}
+}

@@ -13,9 +13,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/fulminate-io/knowledge-contrib/gitlab-ci/internal/installentry"
 )
+
+// familyName is the graph type this collector registers under, which main.go
+// gives the program as its Spec name.
+const familyName = "gitlab-ci"
 
 // family_name_test.go — TWO NAMES THIS MODULE MAY NOT REGISTER UNDER, censused
 // over its own source.
@@ -50,12 +52,12 @@ var theSitesEachNameMayAppearAt = map[string]map[string]string{
 
 // TestEachNameSitsOnlyAtItsDeclaredSites is the census, over one walk of the
 // module: each forbidden name appears only at its admitted sites, and the family
-// name is written exactly once, in the install entry. The entry's key IS the
-// graph family, so a second declaration of it is a second answer to what this
-// collector is called.
+// name is written exactly once, in main.go's Spec. The Spec's name IS the graph
+// type the program registers, so a second declaration of it is a second answer
+// to what this collector is called.
 func TestEachNameSitsOnlyAtItsDeclaredSites(t *testing.T) {
 	root := moduleDirectory(t)
-	sites := stringLiteralSites(t, root, root, []string{"cicd", "gitlab", installentry.FamilyName})
+	sites := stringLiteralSites(t, root, root, []string{"cicd", "gitlab", familyName})
 
 	// THE KNOWN POSITIVE: the two legitimate sites must actually be found, or the
 	// census is not reading the module and its silence about a third would mean
@@ -71,7 +73,7 @@ func TestEachNameSitsOnlyAtItsDeclaredSites(t *testing.T) {
 
 	var familySites []literalSite
 	for _, site := range sites {
-		if site.literal == installentry.FamilyName {
+		if site.literal == familyName {
 			familySites = append(familySites, site)
 			continue
 		}
@@ -86,11 +88,11 @@ func TestEachNameSitsOnlyAtItsDeclaredSites(t *testing.T) {
 	}
 
 	if len(familySites) != 1 {
-		t.Errorf("the family name %q is written at %d sites, want exactly 1 — the install entry's "+
-			"own constant: %v", installentry.FamilyName, len(familySites), familySites)
+		t.Errorf("the family name %q is written at %d sites, want exactly 1 — main.go's Spec: %v",
+			familyName, len(familySites), familySites)
 	}
-	if len(familySites) == 1 && familySites[0].file != "internal/installentry/installentry.go" {
-		t.Errorf("the family name is declared in %s rather than in the install entry", familySites[0].file)
+	if len(familySites) == 1 && familySites[0].file != "main.go" {
+		t.Errorf("the family name is declared in %s rather than in main.go's Spec", familySites[0].file)
 	}
 }
 

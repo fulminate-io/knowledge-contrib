@@ -2,12 +2,7 @@
 
 package main
 
-import (
-	"encoding/json"
-	"fmt"
-
-	"github.com/fulminate-io/knowledge-contrib/framework"
-)
+import "github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 // declaration.go — THE FOREIGN-GRAPH CONTEXT THIS COLLECTOR DECLARES.
 //
@@ -16,8 +11,9 @@ import (
 // unconditionally, finds correlations with it when correlation is enabled, and
 // assembleGraph turns both into the proxy nodes, EMITTED_BY edges and
 // CORRELATES_WITH edges the result carries. It declared nothing, and a collector
-// receives only what its entry declared, so the read was of an empty block on
-// every collect an operator has ever run. The cross-graph half of this collector
+// receives only what its registration declared, so the read was of an empty
+// block on every collect an operator has ever run. Describe sends this
+// declaration as the registration's context. The cross-graph half of this collector
 // was dead by construction rather than by a wrong string — a different cause
 // from the sibling collectors whose declarations named node types nothing emits,
 // and the same consequence.
@@ -48,15 +44,15 @@ import (
 // the graph names and no nodes: zero candidates, exactly as declaring nothing
 // does, plus a refusal for every operator running no gcp collector. So gcp waits
 // for an explicit family-level selector, and the README says so.
+//
+// A family's Reason is not sent; it records why the family is declared.
 
 // The node types the three declared inventory collectors emit, spelled here
 // because each is a separate Go module this one cannot import.
 //
 // THEY ARE THREE CONSTANTS AND NOT ONE, even though the strings are equal today:
 // they are facts about three different collectors, and sharing one would make a
-// rename on any side invisible on the others. The cross-module census in the
-// root module holds each against its own module's constant and reds BY NAME on a
-// declared type the family's collector does not emit.
+// rename on any side invisible on the others.
 const (
 	awsNodeTypeCloudResource   = "cloud-resource"
 	azureNodeTypeCloudResource = "cloud-resource"
@@ -90,15 +86,11 @@ const cloudResourceReason = "EMITTED_BY and confirmed CORRELATES_WITH: a log str
 	"collector cannot stand behind."
 
 // DeclaredForeignContext is what this collector declares it needs from other
-// graphs, keyed by family in the shape the client's config loader decodes.
-// IT IS A LITERAL MAP AND NOT A LOOP, deliberately. A declaration whose node
-// type is computed rather than written is invisible to a source-reading census —
-// which is exactly how four sibling declarations shipped a type string no
-// collector emits without a single literal in the tree to find. Spelling each
-// entry out is what lets the cross-module census hold every declared string
-// against the emitters' own constants.
-func DeclaredForeignContext() framework.ForeignContextDeclaration {
-	return framework.ForeignContextDeclaration{
+// graphs, keyed by family; Describe sends it as the registration's context
+// requests.
+// It is a literal map: each declared node type is written out.
+func DeclaredForeignContext() collectorclient.ForeignContextDeclaration {
+	return collectorclient.ForeignContextDeclaration{
 		familyAWS: {
 			NodeTypes:    []string{awsNodeTypeCloudResource},
 			NodeFields:   []string{"id", "symbol_name"},
@@ -121,26 +113,4 @@ func DeclaredForeignContext() framework.ForeignContextDeclaration {
 			Reason:       cloudResourceReason,
 		},
 	}
-}
-
-// contextBlockIndent is the indentation the README's worked entry sits at: the
-// `context` key is two levels inside `collectors` → `stackdriver`, and this
-// module's documented entry is indented two spaces per level.
-const contextBlockIndent = "      "
-
-// RenderedContextBlock is the exact `context` fragment this module's README must
-// carry, indentation included.
-//
-// THE README IS THE ONLY ARTIFACT THAT CARRIES THIS ENTRY. This module renders
-// no config entry in Go — there is no ExampleEntry to drift from — so nothing
-// but a generator and a pin can keep the documented block honest, and nothing
-// but the client's own loader can say whether it loads. Both exist: this
-// fragment is pinned against the README here, and the client's README-loads test
-// drives the whole documented file through the real loader.
-func RenderedContextBlock() (string, error) {
-	body, err := json.MarshalIndent(DeclaredForeignContext(), contextBlockIndent, "  ")
-	if err != nil {
-		return "", fmt.Errorf("stackdriver: rendering the declared context block: %w", err)
-	}
-	return contextBlockIndent + `"context": ` + string(body), nil
 }

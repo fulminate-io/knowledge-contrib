@@ -8,7 +8,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // build.go — the walk's intermediate resources and relations, and the ONE place
@@ -96,7 +96,7 @@ func (r *Result) Add(other Result) {
 // declared would be a node no query in the world is looking for, and refusing it
 // here is what turns the coverage assertion from a one-way superset check into
 // an equality.
-func Build(r Result) ([]framework.Node, []framework.Edge, error) {
+func Build(r Result) ([]collectorclient.Node, []collectorclient.Edge, error) {
 	nodes, err := buildNodes(r.Resources)
 	if err != nil {
 		return nil, nil, err
@@ -108,11 +108,11 @@ func Build(r Result) ([]framework.Node, []framework.Edge, error) {
 	return nodes, edges, nil
 }
 
-func buildNodes(resources []Resource) ([]framework.Node, error) {
+func buildNodes(resources []Resource) ([]collectorclient.Node, error) {
 	sorted := slices.Clone(resources)
 	slices.SortStableFunc(sorted, func(a, b Resource) int { return cmp.Compare(a.ID, b.ID) })
 
-	nodes := make([]framework.Node, 0, len(sorted))
+	nodes := make([]collectorclient.Node, 0, len(sorted))
 	seen := make(map[string]bool, len(sorted))
 	for _, res := range sorted {
 		if res.ID == "" {
@@ -135,12 +135,12 @@ func buildNodes(resources []Resource) ([]framework.Node, error) {
 	return nodes, nil
 }
 
-func node(res Resource) framework.Node {
+func node(res Resource) collectorclient.Node {
 	meta := make(map[string]string, len(res.Metadata)+2)
 	maps.Copy(meta, res.Metadata)
 	meta["resource_type"] = res.ResourceType
 	meta["provider"] = Provider
-	return framework.Node{
+	return collectorclient.Node{
 		ID:         res.ID,
 		Type:       NodeType,
 		SymbolName: res.Name,
@@ -151,7 +151,7 @@ func node(res Resource) framework.Node {
 	}
 }
 
-func buildEdges(relations []Relation) ([]framework.Edge, error) {
+func buildEdges(relations []Relation) ([]collectorclient.Edge, error) {
 	sorted := slices.Clone(relations)
 	slices.SortStableFunc(sorted, func(a, b Relation) int {
 		return cmp.Or(
@@ -161,7 +161,7 @@ func buildEdges(relations []Relation) ([]framework.Edge, error) {
 		)
 	})
 
-	edges := make([]framework.Edge, 0, len(sorted))
+	edges := make([]collectorclient.Edge, 0, len(sorted))
 	seen := make(map[Relation]bool, len(sorted))
 	for _, rel := range sorted {
 		if rel.FromID == "" || rel.ToID == "" {
@@ -184,7 +184,7 @@ func buildEdges(relations []Relation) ([]framework.Edge, error) {
 		// would be a new assertion about the operator's other graphs rather than a
 		// reproduction of what the source provider already states, and this
 		// collector makes none.
-		edges = append(edges, framework.Edge{FromID: rel.FromID, ToID: rel.ToID, Type: rel.Type})
+		edges = append(edges, collectorclient.Edge{FromID: rel.FromID, ToID: rel.ToID, Type: rel.Type})
 	}
 	return edges, nil
 }

@@ -5,8 +5,8 @@ package logpipe
 import (
 	"testing"
 
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 	"github.com/fulminate-io/knowledge-contrib/common/correlation"
-	"github.com/fulminate-io/knowledge-contrib/framework"
 )
 
 // proxy_test.go — the three cloud-linkage families.
@@ -263,7 +263,7 @@ func TestTheZeroResolutionArmEmitsNoneOfTheThree(t *testing.T) {
 
 // countByType counts nodes of a type in the emitted SLICE, so two nodes sharing
 // one id count as two.
-func countByType(nodes []framework.Node, want string) int {
+func countByType(nodes []collectorclient.Node, want string) int {
 	n := 0
 	for _, node := range nodes {
 		if node.Type == want {
@@ -274,7 +274,7 @@ func countByType(nodes []framework.Node, want string) int {
 }
 
 // keysOf renders a map's keys for a failure message.
-func keysOf(m map[string]framework.Node) []string {
+func keysOf(m map[string]collectorclient.Node) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
 		out = append(out, k)

@@ -1,16 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package walk is this collector's implementation of the framework's collector
-// interface: it validates the call's parameters, reads the repository list, fans
-// out over the five enumerations that need it, joins the variable references the
-// pipeline definitions carried, and hands back what they found together with this
-// walk's completeness assertion.
-//
-// WHAT IT IS NOT is an MCP server. The framework advertises the tool, validates
-// the arguments against the schema it advertised, encodes the envelope and
-// serves the transport; nothing about any of that is visible here. This package
-// answers exactly one question: what CI/CD does this workspace have, and how is
-// it connected.
+// Package walk is this collector's implementation of the collectorclient
+// Collector interface: it validates the collect's parameters, reads the
+// repository list, fans out over the five enumerations that need it, joins the
+// variable references the pipeline definitions carried, and hands back what they
+// found together with this walk's completeness assertion. It answers one
+// question: what CI/CD does this workspace have, and how is it connected.
 package walk
 
 import (
@@ -20,7 +15,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
 	"github.com/fulminate-io/knowledge-contrib/bitbucket-pipelines/internal/bbclient"
 	"github.com/fulminate-io/knowledge-contrib/bitbucket-pipelines/internal/bbgraph"
@@ -47,7 +42,7 @@ const DefaultConcurrency = 10
 // named so the refusal message for an oversized bound can state it.
 const parallelEnumerations = 5
 
-// Collector is the walk the framework serves.
+// Collector is the Bitbucket Pipelines walk.
 type Collector struct {
 	// Client builds the provider client for one walk from the credentials the
 	// environment supplied. It is a field rather than a call inside Walk so a
@@ -55,25 +50,10 @@ type Collector struct {
 	// the provider, with no credential and no network. Nil means [bbclient.New],
 	// which is what the shipped binary uses.
 	Client ClientBuilder
-	// ToolName overrides the served tool's name. Empty means the framework's
-	// default, which is what the config-file entry's own example names.
-	ToolName string
 }
 
 // ClientBuilder builds the API client one walk enumerates through.
 type ClientBuilder func(username, appPassword string) *bbclient.Client
-
-// Tool names the MCP tool this collector serves.
-func (c Collector) Tool() framework.ToolSpec {
-	return framework.ToolSpec{
-		Name: c.ToolName,
-		Description: "Enumerate a Bitbucket workspace's Pipelines CI/CD resources and their " +
-			"relationships: repositories, pipeline definitions, recent runs, runners and their " +
-			"labels, deployment environments and their approval gates, and pipeline variable " +
-			"names.",
-		Summary: "Bitbucket Pipelines runs",
-	}
-}
 
 // Walk enumerates one workspace.
 //
@@ -82,8 +62,8 @@ func (c Collector) Tool() framework.ToolSpec {
 // reads no environment variable naming one, so a caller that sends a malformed
 // id gets a refusal rather than a walk of something else. It also means this
 // collector holds no second definition of the graph's identity — it builds no
-// graph name at all, because for a registered family the graph name IS the
-// collect id, resolved on the client's side before this binary is called.
+// graph name at all, because the graph name IS the id, the --graph-name the
+// program was given.
 //
 // THE COMPLETENESS ASSERTION IS THE LOAD-BEARING RETURN. Anything this walk did
 // not see makes it INCOMPLETE and the reason names which enumeration and which
@@ -95,8 +75,8 @@ func (c Collector) Tool() framework.ToolSpec {
 // the operator's graph.
 //
 // THE FOREIGN-CONTEXT BLOCK IS NAMED `_`, AND THAT IS A STATEMENT RATHER THAN AN
-// OMISSION. The block carries what this collector's registration entry DECLARED
-// it needs from the operator's other graphs, and this entry declares nothing — so
+// OMISSION. The block carries what this collector's declaration says it needs
+// from the operator's other graphs, and this declaration names nothing — so
 // the block is always the zero value and reading it could tell this walk nothing.
 //
 // WHY THIS COLLECTOR DECLARES NOTHING. Every relationship it emits is one the
@@ -106,23 +86,23 @@ func (c Collector) Tool() framework.ToolSpec {
 // is not this collector's to do. A test pins the consequence: a non-empty block
 // changes no byte of the output.
 func (c Collector) Walk(
-	ctx context.Context, id string, params Params, _ framework.ForeignContext,
-) (framework.Result, error) {
+	ctx context.Context, id string, params Params, _ collectorclient.ForeignContext,
+) (collectorclient.Result, error) {
 	workspace, err := validWorkspace(id)
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 	limit, err := params.concurrency()
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 	depth, err := historyDepth()
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 	username, appPassword, err := credentials()
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
 
 	build := c.Client
@@ -149,7 +129,7 @@ func (c Collector) Walk(
 	repositories, repoErr := collect.Repositories(client).Run(ctx, workspace)
 	repoIncomplete, fatal := phaseOneOutcome(workspace, repoErr)
 	if fatal != nil {
-		return framework.Result{}, fatal
+		return collectorclient.Result{}, fatal
 	}
 
 	// PHASE 2, FIVE IN PARALLEL over the shared list.
@@ -176,9 +156,9 @@ func (c Collector) Walk(
 
 	nodes, edges, err := bbgraph.Build(enumerated)
 	if err != nil {
-		return framework.Result{}, err
+		return collectorclient.Result{}, err
 	}
-	return framework.Result{Nodes: nodes, Edges: edges, Complete: complete}, nil
+	return collectorclient.Result{Nodes: nodes, Edges: edges, Complete: complete}, nil
 }
 
 // fanOutToVerdict runs the second phase seeded with phase one's marks and
@@ -186,7 +166,7 @@ func (c Collector) Walk(
 // enumeration of subs.
 func (c Collector) fanOutToVerdict(
 	ctx context.Context, limit int, workspace string, subs []collect.Subcollector, phaseOne []string,
-) (bbgraph.Result, framework.Completeness) {
+) (bbgraph.Result, collectorclient.Completeness) {
 	enumerated, incomplete, failures := c.fanOut(ctx, limit, workspace, subs, phaseOne)
 	return enumerated, completeness(workspace, len(subs)+1, incomplete, failures)
 }
@@ -234,9 +214,9 @@ func phaseOneOutcome(workspace string, err error) (incomplete []string, fatal er
 // or a failure by investigating.
 func completeness(
 	workspace string, total int, incomplete, failures []string,
-) framework.Completeness {
+) collectorclient.Completeness {
 	if len(incomplete) == 0 && len(failures) == 0 {
-		return framework.Complete()
+		return collectorclient.Complete()
 	}
 	var parts []string
 	if len(failures) > 0 {
@@ -250,7 +230,7 @@ func completeness(
 				"repository: %s",
 			len(incomplete), strings.Join(incomplete, "; ")))
 	}
-	return framework.Incomplete(fmt.Sprintf(
+	return collectorclient.Incomplete(fmt.Sprintf(
 		"%d of %d enumerations of the workspace %q did not complete — %s",
 		len(incomplete)+len(failures), total, workspace, strings.Join(parts, "; and ")))
 }

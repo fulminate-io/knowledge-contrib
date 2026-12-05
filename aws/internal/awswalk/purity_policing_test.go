@@ -22,11 +22,12 @@ import (
 // build, with "use of internal package ... not allowed", so no test is owed for
 // it. What the compiler does NOT catch is a require on the ROOT module or on
 // gen/, both of which are importable and would make this collector depend on the
-// generated wire types rather than on the JSON contract.
+// client's generated wire types rather than on the collectorclient module's own
+// copy of the published proto's bindings.
 //
 // AND IT DOES NOT CATCH THE OTHER DIRECTION EITHER: `go mod tidy` DROPS a require
-// nothing imports, so a refactor that stopped importing the framework would leave
-// this module with no require on it at all — which builds fine inside the
+// nothing imports, so a refactor that stopped importing collectorclient would
+// leave this module with no require on it at all — which builds fine inside the
 // workspace and cannot be tidied outside it. So the assertion runs in BOTH
 // directions, and neither half is satisfied by the other.
 
@@ -35,49 +36,49 @@ import (
 // edit to it re-runs this test.
 const modFilePath = "../../go.mod"
 
-func TestPurity_RequiresTheFrameworkAndNothingElseOfOurs(t *testing.T) {
+func TestPurity_RequiresTheClientModuleAndNothingElseOfOurs(t *testing.T) {
 	body, err := os.ReadFile(filepath.FromSlash(modFilePath))
 	if err != nil {
 		t.Fatalf("read %s: %v", modFilePath, err)
 	}
 	text := string(body)
 
-	const frameworkPath = "github.com/fulminate-io/knowledge-contrib/framework"
+	const clientModulePath = "github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 
-	// DIRECTION ONE: the framework require is present. Without it `go mod tidy`
-	// has dropped the dependency this module is built on.
-	if !strings.Contains(text, frameworkPath) {
+	// DIRECTION ONE: the collectorclient require is present. Without it `go mod
+	// tidy` has dropped the dependency this module is built on.
+	if !strings.Contains(text, clientModulePath) {
 		t.Errorf("%s carries no require on %s; `go mod tidy` drops a require nothing imports, so this module "+
-			"would build inside the workspace and fail to resolve outside it", modFilePath, frameworkPath)
+			"would build inside the workspace and fail to resolve outside it", modFilePath, clientModulePath)
 	}
 	// AND ITS REPLACE, which is what makes the require resolve to the in-tree
 	// module rather than to a published version that does not exist.
-	if !strings.Contains(text, "replace "+frameworkPath+" => ../framework") {
-		t.Errorf("%s carries no `replace %s => ../framework`; the bare require resolves to a version that was "+
-			"never published", modFilePath, frameworkPath)
+	if !strings.Contains(text, "replace "+clientModulePath+" => ../common/collectorclient") {
+		t.Errorf("%s carries no `replace %s => ../common/collectorclient`; the bare require resolves to a version "+
+			"that was never published", modFilePath, clientModulePath)
 	}
 
 	// DIRECTION TWO: nothing ELSE of ours. Each of these is importable — no
-	// compiler refuses it — and each would make this collector depend on our Go
-	// types rather than on the JSON contract it is a peer consumer of.
+	// compiler refuses it — and each would make this collector depend on the
+	// client's or the server's Go types.
 	forbidden := map[string]string{
 		"github.com/fulminate-io/knowledge/cmd/knowledge\n":      "the client module",
 		"github.com/fulminate-io/knowledge/cmd/knowledge/server": "the server module",
 	}
 	for path, what := range forbidden {
 		if strings.Contains(text, path) {
-			t.Errorf("%s requires %s (%s); a collector consumes the contract as JSON over MCP and requires "+
-				"nothing of ours but the framework", modFilePath, path, what)
+			t.Errorf("%s requires %s (%s); a collector reaches the client through the collector service and "+
+				"requires nothing of ours but the collectorclient module", modFilePath, path, what)
 		}
 	}
 	// THE ROOT MODULE takes its own check, because its path is a PREFIX of the
-	// framework's and a naive substring test would report the framework require as
-	// a root require on every run.
+	// collectorclient module's and a naive substring test would report that
+	// require as a root require on every run.
 	for line := range strings.SplitSeq(text, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) >= 2 && fields[0] == "github.com/fulminate-io/knowledge" {
-			t.Errorf("%s requires the ROOT module (%s); that is the generated wire contract, and this collector "+
-				"crosses to the client as JSON rather than as a Go type", modFilePath, strings.TrimSpace(line))
+			t.Errorf("%s requires the ROOT module (%s); that is the client's generated wire contract, and this "+
+				"collector takes its bindings from the collectorclient module", modFilePath, strings.TrimSpace(line))
 		}
 	}
 }

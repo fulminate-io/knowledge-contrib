@@ -375,14 +375,9 @@ func TestReleaseClosesTheOwnTabOnly(t *testing.T) {
 	}
 }
 
-// TestEnvironmentAndUserDataDir asserts the exported declaration and the
-// directory resolution: set, unset with HOME, set and empty, neither.
-func TestEnvironmentAndUserDataDir(t *testing.T) {
-	env := Environment()
-	if len(env) != 2 || env[0].Name != "KNOWLEDGE_CHROME_USER_DATA_DIR" || env[0].Class != "path" || !env[0].EmptySensitive ||
-		env[1].Name != "HOME" || env[1].Class != "path" || env[1].EmptySensitive {
-		t.Errorf("Environment() = %+v, want KNOWLEDGE_CHROME_USER_DATA_DIR (path, empty-sensitive) and HOME (path)", env)
-	}
+// TestUserDataDir asserts the directory resolution: set, unset with HOME, set
+// and empty, neither.
+func TestUserDataDir(t *testing.T) {
 	lookup := func(m map[string]string) func(string) (string, bool) {
 		return func(k string) (string, bool) { v, ok := m[k]; return v, ok }
 	}

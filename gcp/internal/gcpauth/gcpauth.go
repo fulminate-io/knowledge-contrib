@@ -44,8 +44,7 @@ func Find(ctx context.Context, finder Finder) (*google.Credentials, error) {
 			"no usable credential: this collector authenticates ONLY through Application Default "+
 				"Credentials, which looks for the file named by GOOGLE_APPLICATION_CREDENTIALS, then the "+
 				"logged-in account's well-known file under the home directory, then the instance metadata "+
-				"server. Every one of those names must be present in this collector's own environment "+
-				"block for the child process to see it: %w", err)
+				"server, in this collector's own environment: %w", err)
 	}
 	if creds == nil {
 		// A finder that returns neither a credential nor an error has told this

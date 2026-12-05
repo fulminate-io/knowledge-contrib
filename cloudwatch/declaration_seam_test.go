@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fulminate-io/knowledge-contrib/framework"
+	"github.com/fulminate-io/knowledge-contrib/common/collectorclient"
 )
 
 // declaration_seam_test.go — THE DECLARE SIDE AND THE READ SIDE, DRIVEN AS ONE.
@@ -39,13 +39,13 @@ const seamServiceLabel = "api-server"
 //
 // resourceType is the value the declared `resource_type` metadata key carries —
 // when the declaration names that key at all.
-func filledFromDeclaration(decl framework.ForeignContextDeclaration, resourceType string) framework.ForeignContext {
-	out := framework.ForeignContext{}
+func filledFromDeclaration(decl collectorclient.ForeignContextDeclaration, resourceType string) collectorclient.ForeignContext {
+	out := collectorclient.ForeignContext{}
 	for _, family := range decl.Families() {
 		d := decl[family]
-		graph := framework.ForeignGraph{GraphName: family + "-acct"}
+		graph := collectorclient.ForeignGraph{GraphName: family + "-acct"}
 		for _, nodeType := range d.NodeTypes {
-			node := framework.ForeignNode{}
+			node := collectorclient.ForeignNode{}
 			for _, field := range d.NodeFields {
 				switch field {
 				case "id":
@@ -73,9 +73,9 @@ func filledFromDeclaration(decl framework.ForeignContextDeclaration, resourceTyp
 			graph.Nodes = append(graph.Nodes, node)
 		}
 		if len(d.EdgeFields) > 0 && len(graph.Nodes) > 0 {
-			graph.Edges = []framework.ForeignEdge{{FromID: family + ":res-1", ToID: family + ":res-2"}}
+			graph.Edges = []collectorclient.ForeignEdge{{FromID: family + ":res-1", ToID: family + ":res-2"}}
 		}
-		out[family] = []framework.ForeignGraph{graph}
+		out[family] = []collectorclient.ForeignGraph{graph}
 	}
 	return out
 }
@@ -108,7 +108,7 @@ func seamEntries() []LogEntry {
 
 // seamGraph builds the graph for one declared block, failing the test on a walk
 // error rather than returning one.
-func seamGraph(t *testing.T, cloud CloudContext) ([]framework.Node, []framework.Edge) {
+func seamGraph(t *testing.T, cloud CloudContext) ([]collectorclient.Node, []collectorclient.Edge) {
 	t.Helper()
 	nodes, edges, err := buildGraph(seamEntries(), cloud)
 	if err != nil {
@@ -118,7 +118,7 @@ func seamGraph(t *testing.T, cloud CloudContext) ([]framework.Node, []framework.
 }
 
 // countEdge counts EMITTED_BY edges, the one type this seam's rows assert on.
-func countEdge(edges []framework.Edge) int {
+func countEdge(edges []collectorclient.Edge) int {
 	n := 0
 	for _, e := range edges {
 		if e.Type == edgeEmittedBy {
@@ -156,7 +156,7 @@ func TestSeam_OnlyThisModulesOwnDeclarationResolves(t *testing.T) {
 
 		// THE PRE-CHANGE ARM, in the same run: the entry as it shipped declared
 		// nothing, so the collector received the zero value.
-		emptyNodes, emptyEdges := seamGraph(t, cloudContextFrom(framework.ForeignContext{}))
+		emptyNodes, emptyEdges := seamGraph(t, cloudContextFrom(collectorclient.ForeignContext{}))
 		if got := countType(emptyNodes); got != 0 {
 			t.Errorf("an undeclared entry emitted %d proxy node(s); it receives an empty block and must "+
 				"emit none — which is what this collector did on every collect until the declaration existed", got)
@@ -167,7 +167,7 @@ func TestSeam_OnlyThisModulesOwnDeclarationResolves(t *testing.T) {
 	})
 
 	t.Run("BorrowedFieldSet", func(t *testing.T) {
-		mutated := framework.ForeignContextDeclaration{}
+		mutated := collectorclient.ForeignContextDeclaration{}
 		for family, d := range declaredForeignContext() {
 			d.MetadataKeys = []string{"namespace", "cluster_name", "region", "provider"}
 			mutated[family] = d
@@ -221,7 +221,7 @@ func TestSeam_OnlyThisModulesOwnDeclarationResolves(t *testing.T) {
 				t.Fatalf("the %q family is declared and no resource type in this module's own prefix lists "+
 					"belongs to it; either widen the lists in the same change or drop the declaration", family)
 			}
-			one := framework.ForeignContextDeclaration{family: decl[family]}
+			one := collectorclient.ForeignContextDeclaration{family: decl[family]}
 			nodes, _ := seamGraph(t, cloudContextFrom(filledFromDeclaration(one, resourceType)))
 			if countType(nodes) == 0 {
 				t.Errorf("the %q family declares fields that resolve nothing against a %q resource",
