@@ -39,8 +39,9 @@ type ForeignFamilyDeclaration struct {
 }
 
 // ForeignContextDeclaration is a collector's whole context declaration, keyed
-// by graph family: "code", or a registered custom graph type. The client
-// refuses at BeginCollect a family it cannot supply, naming it.
+// by graph family: "code", a registered custom graph type, or FamilyOwn for
+// the graph type the run collects into. The client refuses at BeginCollect a
+// family it cannot supply, naming it.
 type ForeignContextDeclaration map[string]ForeignFamilyDeclaration
 
 // Families returns the declared family names, sorted.

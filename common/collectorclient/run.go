@@ -45,9 +45,9 @@ type Collector[P any] interface {
 	Describe() Declaration
 	// Walk enumerates the source and returns what it found with its
 	// completeness. id is the graph name the collection is of. foreign is the
-	// context BeginCollect answered for the declaration's families; it is empty
-	// for a collector that declares none. An error ends the run with nothing
-	// written.
+	// context BeginCollect answered for the declaration's families, FamilyOwn's
+	// under FamilyOwn; it is empty for a collector that declares none. An error
+	// ends the run with nothing written.
 	Walk(ctx context.Context, id string, params P, foreign ForeignContext) (Result, error)
 }
 
@@ -75,6 +75,14 @@ func Main[P any](spec Spec, c Collector[P]) int {
 	return run(ctx, stop, os.Args[1:], os.LookupEnv, os.Stdout, os.Stderr, spec, c)
 }
 
+// Run runs collector c as Main does, over args, the variables env reads,
+// stdout and stderr, under ctx, and answers the exit status. It neither puts
+// the TLS profile on http.DefaultTransport nor watches for signals, and ctx
+// does not cancel the calls after the walk.
+func Run[P any](ctx context.Context, args []string, env func(string) (string, bool), stdout, stderr io.Writer, spec Spec, c Collector[P]) int {
+	return run(ctx, func() {}, args, env, stdout, stderr, spec, c)
+}
+
 // run answers a query in args, or registers c's graph type with the client
 // the settings name, sends one collection of c's walk and finishes it. stop
 // is called once the walk has returned, and the calls after the walk are not
@@ -97,12 +105,17 @@ func run[P any](ctx context.Context, stop func(), args []string, env func(string
 		return exitAccepted
 	}
 
+	d := c.Describe()
+	own := ""
+	if _, ok := d.Context[FamilyOwn]; ok {
+		own = cfg.graphType
+	}
 	var settings *knowledgev1.CollectorGraphSettings
 	if cfg.hasSettingsFile {
-		if settings, err = settingsFromFile(cfg.settings); err != nil {
+		if settings, err = settingsFromFile(cfg.settings, d, cfg.graphType); err != nil {
 			return o.fail(exitUsage, "%v", err)
 		}
-	} else if settings, err = settingsOf(c.Describe(), cfg.embeddable); err != nil {
+	} else if settings, err = settingsOf(d, cfg.embeddable, cfg.graphType); err != nil {
 		return o.fail(exitRefused, "the collector's declaration is invalid: %v", err)
 	}
 	settings = escaped(settings)
@@ -119,7 +132,7 @@ func run[P any](ctx context.Context, stop func(), args []string, env func(string
 	if err != nil {
 		return o.fail(exitUsage, "%v", err)
 	}
-	return collect(ctx, stop, o, cfg, settings, params, scope, c)
+	return collect(ctx, stop, o, cfg, settings, own, params, scope, c)
 }
 
 // output is where a run writes: stdout for answers and the finish's summary,
@@ -137,13 +150,13 @@ func (o output) fail(code int, format string, a ...any) int {
 
 // collect registers cfg.graphType with settings, begins a collection of
 // cfg.graphName with scope, writes a non-empty context report BeginCollect
-// answered to stderr, walks c with params and the context answered, sends the
-// result and finishes it, and answers the exit status. Every string
-// of the Register, BeginCollect and FinishCollect requests passes through
-// wireText (escaped), and every row through nodeProto or edgeProto. stop is
-// called once the walk has returned; the calls after it are not cancelled by
-// ctx.
-func collect[P any](ctx context.Context, stop func(), o output, cfg config, settings *knowledgev1.CollectorGraphSettings, params P, scope string, c Collector[P]) int {
+// answered to stderr, walks c with params and the context answered, the
+// family own keyed FamilyOwn, sends the result and finishes it, and answers
+// the exit status. Every string of the Register, BeginCollect and
+// FinishCollect requests passes through wireText (escaped), and every row
+// through nodeProto or edgeProto. stop is called once the walk has returned;
+// the calls after it are not cancelled by ctx.
+func collect[P any](ctx context.Context, stop func(), o output, cfg config, settings *knowledgev1.CollectorGraphSettings, own string, params P, scope string, c Collector[P]) int {
 	client := knowledgev1connect.NewCollectorServiceClient(http.DefaultClient, cfg.clientURL)
 	reg, err := client.Register(ctx, authed(escaped(&knowledgev1.RegisterRequest{GraphType: cfg.graphType, Settings: settings}), cfg.token))
 	if err != nil {
@@ -166,7 +179,7 @@ func collect[P any](ctx context.Context, stop func(), o output, cfg config, sett
 		fmt.Fprintf(o.stderr, "%s collector: %s\n", o.spec.Name, report)
 	}
 
-	result, err := c.Walk(ctx, cfg.graphName, params, contextOf(begun.Msg.GetContext()))
+	result, err := c.Walk(ctx, cfg.graphName, params, contextOf(begun.Msg.GetContext(), own))
 	stop()
 	if err != nil {
 		return o.fail(exitRefused, "the walk failed, and nothing was written: %v", err)
@@ -194,9 +207,13 @@ func collect[P any](ctx context.Context, stop func(), o output, cfg config, sett
 		return o.fail(exitRefused, "%s failed before the knowledge client answered, so whether the collection was written is not known: %v", call, err)
 	}
 	fmt.Fprintln(o.stdout, finished.Msg.GetSummary())
-	if finished.Msg.GetRemovedNothing() {
+	switch {
+	case finished.Msg.GetRemovedNothing():
 		fmt.Fprintf(o.stderr, "%s collector: the walk was incomplete (%s), so nothing was removed from %s/%s\n",
 			o.spec.Name, result.Complete.Reason(), cfg.graphType, cfg.graphName)
+	case !result.Complete.IsComplete() && finished.Msg.GetNodesRemoved() > 0:
+		fmt.Fprintf(o.stderr, "%s collector: the walk was incomplete (%s), so only the %d nodes it named were removed from %s/%s\n",
+			o.spec.Name, result.Complete.Reason(), finished.Msg.GetNodesRemoved(), cfg.graphType, cfg.graphName)
 	}
 	return exitAccepted
 }

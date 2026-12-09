@@ -143,12 +143,22 @@ message SendRowsRequest {
   uint32 sequence = 2;
   repeated CollectorNode nodes = 3;
   repeated CollectorEdge edges = 4;
+  // Ids of nodes of this graph the collector asserts are gone. FinishCollect
+  // removes each one the graph holds, with every edge from it and to it,
+  // whether the collection is complete or not. An id the graph does not hold
+  // removes nothing and is counted in removals_not_found. An id that is empty
+  // or only whitespace is refused; an id that is also the id of a node this
+  // collection sends is refused by FinishCollect. Either refusal ends the
+  // collection with nothing written and nothing removed.
+  repeated string remove_node_ids = 5;
 }
 
 message SendRowsResponse {
   // Totals held for the collection so far.
   uint64 nodes_received = 1;
   uint64 edges_received = 2;
+  // Removal ids held for the collection so far.
+  uint64 removals_received = 3;
 }
 
 message CollectorNode {
@@ -202,8 +212,14 @@ message FinishCollectResponse {
   uint64 nodes = 3;
   uint64 edges = 4;
   uint64 cross_graph_edges = 5;
-  // True when the collection was marked incomplete.
+  // True when the collection was marked incomplete and removed no node it
+  // named.
   bool removed_nothing = 6;
-  // What was collected; carries the reason when nothing was removed.
+  // What was collected and what the named removals did; carries the reason
+  // when the collection was marked incomplete.
   string summary = 7;
+  // Nodes removed because the collection named them.
+  uint64 nodes_removed = 8;
+  // Named ids the graph did not hold.
+  uint64 removals_not_found = 9;
 }

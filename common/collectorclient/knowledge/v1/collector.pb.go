@@ -867,9 +867,17 @@ type SendRowsRequest struct {
 	CollectionId string                 `protobuf:"bytes,1,opt,name=collection_id,json=collectionId,proto3" json:"collection_id,omitempty"`
 	// 1 for the first call, then one more each call; a repeat of the last
 	// accepted number is acknowledged and adds nothing.
-	Sequence      uint32           `protobuf:"varint,2,opt,name=sequence,proto3" json:"sequence,omitempty"`
-	Nodes         []*CollectorNode `protobuf:"bytes,3,rep,name=nodes,proto3" json:"nodes,omitempty"`
-	Edges         []*CollectorEdge `protobuf:"bytes,4,rep,name=edges,proto3" json:"edges,omitempty"`
+	Sequence uint32           `protobuf:"varint,2,opt,name=sequence,proto3" json:"sequence,omitempty"`
+	Nodes    []*CollectorNode `protobuf:"bytes,3,rep,name=nodes,proto3" json:"nodes,omitempty"`
+	Edges    []*CollectorEdge `protobuf:"bytes,4,rep,name=edges,proto3" json:"edges,omitempty"`
+	// Ids of nodes of this graph the collector asserts are gone. FinishCollect
+	// removes each one the graph holds, with every edge from it and to it,
+	// whether the collection is complete or not. An id the graph does not hold
+	// removes nothing and is counted in removals_not_found. An id that is empty
+	// or only whitespace is refused; an id that is also the id of a node this
+	// collection sends is refused by FinishCollect. Either refusal ends the
+	// collection with nothing written and nothing removed.
+	RemoveNodeIds []string `protobuf:"bytes,5,rep,name=remove_node_ids,json=removeNodeIds,proto3" json:"remove_node_ids,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -932,13 +940,22 @@ func (x *SendRowsRequest) GetEdges() []*CollectorEdge {
 	return nil
 }
 
+func (x *SendRowsRequest) GetRemoveNodeIds() []string {
+	if x != nil {
+		return x.RemoveNodeIds
+	}
+	return nil
+}
+
 type SendRowsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Totals held for the collection so far.
 	NodesReceived uint64 `protobuf:"varint,1,opt,name=nodes_received,json=nodesReceived,proto3" json:"nodes_received,omitempty"`
 	EdgesReceived uint64 `protobuf:"varint,2,opt,name=edges_received,json=edgesReceived,proto3" json:"edges_received,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Removal ids held for the collection so far.
+	RemovalsReceived uint64 `protobuf:"varint,3,opt,name=removals_received,json=removalsReceived,proto3" json:"removals_received,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *SendRowsResponse) Reset() {
@@ -981,6 +998,13 @@ func (x *SendRowsResponse) GetNodesReceived() uint64 {
 func (x *SendRowsResponse) GetEdgesReceived() uint64 {
 	if x != nil {
 		return x.EdgesReceived
+	}
+	return 0
+}
+
+func (x *SendRowsResponse) GetRemovalsReceived() uint64 {
+	if x != nil {
+		return x.RemovalsReceived
 	}
 	return 0
 }
@@ -1339,12 +1363,18 @@ type FinishCollectResponse struct {
 	Nodes           uint64                 `protobuf:"varint,3,opt,name=nodes,proto3" json:"nodes,omitempty"`
 	Edges           uint64                 `protobuf:"varint,4,opt,name=edges,proto3" json:"edges,omitempty"`
 	CrossGraphEdges uint64                 `protobuf:"varint,5,opt,name=cross_graph_edges,json=crossGraphEdges,proto3" json:"cross_graph_edges,omitempty"`
-	// True when the collection was marked incomplete.
+	// True when the collection was marked incomplete and removed no node it
+	// named.
 	RemovedNothing bool `protobuf:"varint,6,opt,name=removed_nothing,json=removedNothing,proto3" json:"removed_nothing,omitempty"`
-	// What was collected; carries the reason when nothing was removed.
-	Summary       string `protobuf:"bytes,7,opt,name=summary,proto3" json:"summary,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// What was collected and what the named removals did; carries the reason
+	// when the collection was marked incomplete.
+	Summary string `protobuf:"bytes,7,opt,name=summary,proto3" json:"summary,omitempty"`
+	// Nodes removed because the collection named them.
+	NodesRemoved uint64 `protobuf:"varint,8,opt,name=nodes_removed,json=nodesRemoved,proto3" json:"nodes_removed,omitempty"`
+	// Named ids the graph did not hold.
+	RemovalsNotFound uint64 `protobuf:"varint,9,opt,name=removals_not_found,json=removalsNotFound,proto3" json:"removals_not_found,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *FinishCollectResponse) Reset() {
@@ -1424,6 +1454,20 @@ func (x *FinishCollectResponse) GetSummary() string {
 		return x.Summary
 	}
 	return ""
+}
+
+func (x *FinishCollectResponse) GetNodesRemoved() uint64 {
+	if x != nil {
+		return x.NodesRemoved
+	}
+	return 0
+}
+
+func (x *FinishCollectResponse) GetRemovalsNotFound() uint64 {
+	if x != nil {
+		return x.RemovalsNotFound
+	}
+	return 0
 }
 
 var File_knowledge_v1_collector_proto protoreflect.FileDescriptor
@@ -1525,15 +1569,17 @@ const file_knowledge_v1_collector_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"D\n" +
 	"\x14CollectorContextEdge\x12\x17\n" +
 	"\afrom_id\x18\x01 \x01(\tR\x06fromId\x12\x13\n" +
-	"\x05to_id\x18\x02 \x01(\tR\x04toId\"\xb8\x01\n" +
+	"\x05to_id\x18\x02 \x01(\tR\x04toId\"\xe0\x01\n" +
 	"\x0fSendRowsRequest\x12#\n" +
 	"\rcollection_id\x18\x01 \x01(\tR\fcollectionId\x12\x1a\n" +
 	"\bsequence\x18\x02 \x01(\rR\bsequence\x121\n" +
 	"\x05nodes\x18\x03 \x03(\v2\x1b.knowledge.v1.CollectorNodeR\x05nodes\x121\n" +
-	"\x05edges\x18\x04 \x03(\v2\x1b.knowledge.v1.CollectorEdgeR\x05edges\"`\n" +
+	"\x05edges\x18\x04 \x03(\v2\x1b.knowledge.v1.CollectorEdgeR\x05edges\x12&\n" +
+	"\x0fremove_node_ids\x18\x05 \x03(\tR\rremoveNodeIds\"\x8d\x01\n" +
 	"\x10SendRowsResponse\x12%\n" +
 	"\x0enodes_received\x18\x01 \x01(\x04R\rnodesReceived\x12%\n" +
-	"\x0eedges_received\x18\x02 \x01(\x04R\redgesReceived\"\xac\x04\n" +
+	"\x0eedges_received\x18\x02 \x01(\x04R\redgesReceived\x12+\n" +
+	"\x11removals_received\x18\x03 \x01(\x04R\x10removalsReceived\"\xac\x04\n" +
 	"\rCollectorNode\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12\x1f\n" +
@@ -1574,7 +1620,7 @@ const file_knowledge_v1_collector_proto_rawDesc = "" +
 	"\rcollection_id\x18\x01 \x01(\tR\fcollectionId\x12\x1a\n" +
 	"\bcomplete\x18\x02 \x01(\bR\bcomplete\x12+\n" +
 	"\x11incomplete_reason\x18\x03 \x01(\tR\x10incompleteReason\x12#\n" +
-	"\rlast_sequence\x18\x04 \x01(\rR\flastSequence\"\xf0\x01\n" +
+	"\rlast_sequence\x18\x04 \x01(\rR\flastSequence\"\xc3\x02\n" +
 	"\x15FinishCollectResponse\x12\x1d\n" +
 	"\n" +
 	"graph_type\x18\x01 \x01(\tR\tgraphType\x12\x1d\n" +
@@ -1584,7 +1630,9 @@ const file_knowledge_v1_collector_proto_rawDesc = "" +
 	"\x05edges\x18\x04 \x01(\x04R\x05edges\x12*\n" +
 	"\x11cross_graph_edges\x18\x05 \x01(\x04R\x0fcrossGraphEdges\x12'\n" +
 	"\x0fremoved_nothing\x18\x06 \x01(\bR\x0eremovedNothing\x12\x18\n" +
-	"\asummary\x18\a \x01(\tR\asummary2\xd9\x02\n" +
+	"\asummary\x18\a \x01(\tR\asummary\x12#\n" +
+	"\rnodes_removed\x18\b \x01(\x04R\fnodesRemoved\x12,\n" +
+	"\x12removals_not_found\x18\t \x01(\x04R\x10removalsNotFound2\xd9\x02\n" +
 	"\x10CollectorService\x12I\n" +
 	"\bRegister\x12\x1d.knowledge.v1.RegisterRequest\x1a\x1e.knowledge.v1.RegisterResponse\x12U\n" +
 	"\fBeginCollect\x12!.knowledge.v1.BeginCollectRequest\x1a\".knowledge.v1.BeginCollectResponse\x12I\n" +

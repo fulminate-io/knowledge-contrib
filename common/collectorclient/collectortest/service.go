@@ -31,6 +31,9 @@ type Collection struct {
 	// order.
 	Nodes []*knowledgev1.CollectorNode
 	Edges []*knowledgev1.CollectorEdge
+	// RemoveNodeIDs is every id the accepted SendRows calls named for
+	// removal, in order. The Service stores nothing, so it removes nothing.
+	RemoveNodeIDs []string
 	// Finished is true once a FinishCollect was accepted; Complete and
 	// IncompleteReason are what it carried.
 	Finished         bool
@@ -59,6 +62,10 @@ type Service struct {
 	// BeginCollect's context answer is drawn from. Set it before the program
 	// runs.
 	Context map[string]*knowledgev1.CollectorContextFamily
+	// FinishSummary, when not empty, is the summary every FinishCollect
+	// answers in place of the one it composes from the collection. Set it
+	// before the program runs.
+	FinishSummary string
 
 	mu              sync.Mutex
 	registrations   []*knowledgev1.RegisterRequest
@@ -118,6 +125,7 @@ func (s *Service) Collections() []Collection {
 		cp := *c
 		cp.Nodes = append([]*knowledgev1.CollectorNode(nil), c.Nodes...)
 		cp.Edges = append([]*knowledgev1.CollectorEdge(nil), c.Edges...)
+		cp.RemoveNodeIDs = append([]string(nil), c.RemoveNodeIDs...)
 		out = append(out, cp)
 	}
 	return out
@@ -197,7 +205,7 @@ func (s *Service) BeginCollect(_ context.Context, req *connect.Request[knowledge
 	}), nil
 }
 
-// SendRows appends the request's rows to its collection.
+// SendRows appends the request's rows and removal ids to its collection.
 func (s *Service) SendRows(_ context.Context, req *connect.Request[knowledgev1.SendRowsRequest]) (*connect.Response[knowledgev1.SendRowsResponse], error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -218,13 +226,20 @@ func (s *Service) SendRows(_ context.Context, req *connect.Request[knowledgev1.S
 	}
 	c.Nodes = append(c.Nodes, m.GetNodes()...)
 	c.Edges = append(c.Edges, m.GetEdges()...)
+	c.RemoveNodeIDs = append(c.RemoveNodeIDs, m.GetRemoveNodeIds()...)
 	c.LastSequence = m.GetSequence()
 	c.Requests++
 	c.LargestRequest = max(c.LargestRequest, proto.Size(m))
-	return connect.NewResponse(&knowledgev1.SendRowsResponse{NodesReceived: uint64(len(c.Nodes)), EdgesReceived: uint64(len(c.Edges))}), nil
+	return connect.NewResponse(&knowledgev1.SendRowsResponse{
+		NodesReceived:    uint64(len(c.Nodes)),
+		EdgesReceived:    uint64(len(c.Edges)),
+		RemovalsReceived: uint64(len(c.RemoveNodeIDs)),
+	}), nil
 }
 
-// FinishCollect finishes the collection.
+// FinishCollect finishes the collection. It answers every id the collection
+// named for removal as a removed node, and removed_nothing for an incomplete
+// collection that named none.
 func (s *Service) FinishCollect(_ context.Context, req *connect.Request[knowledgev1.FinishCollectRequest]) (*connect.Response[knowledgev1.FinishCollectResponse], error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -249,12 +264,17 @@ func (s *Service) FinishCollect(_ context.Context, req *connect.Request[knowledg
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("collectortest: FinishCollect with complete false has no incomplete_reason"))
 	}
 	c.Finished, c.Complete, c.IncompleteReason = true, m.GetComplete(), m.GetIncompleteReason()
+	summary := s.FinishSummary
+	if summary == "" {
+		summary = fmt.Sprintf("Collected %s %s: %d nodes, %d edges.", c.GraphType, c.GraphName, len(c.Nodes), len(c.Edges))
+	}
 	return connect.NewResponse(&knowledgev1.FinishCollectResponse{
 		GraphType:      c.GraphType,
 		GraphName:      c.GraphName,
 		Nodes:          uint64(len(c.Nodes)),
 		Edges:          uint64(len(c.Edges)),
-		RemovedNothing: !c.Complete,
-		Summary:        fmt.Sprintf("Collected %s %s: %d nodes, %d edges.", c.GraphType, c.GraphName, len(c.Nodes), len(c.Edges)),
+		RemovedNothing: !c.Complete && len(c.RemoveNodeIDs) == 0,
+		Summary:        summary,
+		NodesRemoved:   uint64(len(c.RemoveNodeIDs)),
 	}), nil
 }

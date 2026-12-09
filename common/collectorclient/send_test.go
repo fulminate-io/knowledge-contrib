@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/fulminate-io/knowledge-contrib/common/collectorclient/collectortest"
@@ -19,9 +21,11 @@ import (
 // 1,000 edges arrive in the walk's order in 4 requests numbered 1 to 4, none
 // over the service's bound: a node is 65,558 bytes in a request, so 63 fill
 // one, the nodes take four and the edges join the fourth. An empty result
-// sends no SendRows and finishes with last_sequence 0. A node too large for a
-// request of its own is refused naming it and its size, with nothing more sent
-// when rows came before it, and the collection is not finished.
+// sends no SendRows and finishes with last_sequence 0. A removal id that does
+// not fit the request a node filled is sent in a second request holding only
+// it. A node too large for a request of its own is refused naming it and its
+// size, with nothing more sent when rows came before it, and the collection is
+// not finished.
 func TestSend_FillsRequestsToTheBoundInOrder(t *testing.T) {
 	const nodeContent = 64 << 10
 	content := strings.Repeat("x", nodeContent)
@@ -64,6 +68,32 @@ func TestSend_FillsRequestsToTheBoundInOrder(t *testing.T) {
 		c := svc.Collections()
 		if got.code != exitAccepted || len(c) != 1 || !c[0].Finished || c[0].Requests != 0 || c[0].LastSequence != 0 {
 			t.Fatalf("exit %d, collections %+v; want 0 and one finished collection with no SendRows; stderr: %s", got.code, c, got.stderr)
+		}
+	})
+
+	t.Run("removal_starts_a_second_request", func(t *testing.T) {
+		svc := collectortest.NewService(t)
+		node := Node{ID: "n", Type: "issue"}
+		requestSize := func() int {
+			return requestBaseSize("collection-1", 1) + protowire.SizeTag(sendRowsNodesField) + protowire.SizeBytes(proto.Size(nodeProto(&node)))
+		}
+		for l := maxRequestBytes; ; l -= requestSize() - maxRequestBytes {
+			node.Content = strings.Repeat("x", l)
+			if requestSize() <= maxRequestBytes {
+				break
+			}
+		}
+		got := runWith(t.Context(), returning(Result{Nodes: []Node{node}, RemoveNodeIDs: []string{"GONE-1"}, Complete: Incomplete("one issue per run")}),
+			serviceEnv(svc), "--graph-name", "board")
+		c := svc.Collections()
+		if got.code != exitAccepted || len(c) != 1 || !c[0].Finished {
+			t.Fatalf("exit %d, collections %+v; want 0 and one finished collection; stderr: %s", got.code, c, got.stderr)
+		}
+		if c[0].Requests != 2 || c[0].LastSequence != 2 || c[0].LargestRequest != maxRequestBytes || len(c[0].Nodes) != 1 ||
+			!slices.Equal(c[0].RemoveNodeIDs, []string{"GONE-1"}) {
+			t.Fatalf("%d requests, last sequence %d, largest %d bytes, %d nodes, removals %v; "+
+				"want the node filling request 1 to the %d-byte bound and GONE-1 in request 2",
+				c[0].Requests, c[0].LastSequence, c[0].LargestRequest, len(c[0].Nodes), c[0].RemoveNodeIDs, maxRequestBytes)
 		}
 	})
 

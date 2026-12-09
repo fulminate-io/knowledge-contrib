@@ -14,23 +14,30 @@
 // this package's knowledge/v1 bindings are generated from it.
 //
 // Every string a run sends is valid UTF-8: each string of a row (every node and
-// edge field, every metadata key and value), the incomplete reason, the graph
-// type and name, the version, the scope and the declaration's strings are sent
-// with each byte that is not part of valid UTF-8 written as the four characters
-// \xNN (the byte in lowercase hex), and valid text sent unchanged. A collector
-// puts provider text in a row or a reason as it read it, cut wherever it
-// likes; it needs no escaping of its own. The same text always escapes the
-// same way, so an escaped id still meets the edges that name it. Text that
-// already holds a backslash sequence such as \xe9 is sent as it is, so the
-// escape is not reversible in general.
+// edge field, every metadata key and value), each id named for removal, the
+// incomplete reason, the graph type and name, the version, the scope and the
+// declaration's strings are sent with each byte that is not part of valid
+// UTF-8 written as the four characters \xNN (the byte in lowercase hex), and
+// valid text sent unchanged. A collector puts provider text in a row or a
+// reason as it read it, cut wherever it likes; it needs no escaping of its
+// own. The same text always escapes the same way, so an escaped id still meets
+// the edges that name it. Text that already holds a backslash sequence such as
+// \xe9 is sent as it is, so the escape is not reversible in general.
 package collectorclient
 
 // Result is one walk's output. Complete has no usable zero value: see
 // [Completeness].
+//
+// RemoveNodeIDs names nodes of the graph the walk asserts are gone. The
+// service removes each one the graph holds, with every edge from it and to it,
+// whether the result is complete or not, and counts an id the graph does not
+// hold. A result naming an empty id, or the id of one of its own Nodes, is
+// refused before anything is sent.
 type Result struct {
-	Nodes    []Node
-	Edges    []Edge
-	Complete Completeness
+	Nodes         []Node
+	Edges         []Edge
+	RemoveNodeIDs []string
+	Complete      Completeness
 }
 
 // Node is one node a walk produced. Each field is sent as the
@@ -88,7 +95,8 @@ type Edge struct {
 // assertion, and a result carrying it is refused before anything is sent.
 //
 // A complete collection lets the client remove the rows of the graph it did
-// not carry; an incomplete one removes nothing.
+// not carry; an incomplete one removes nothing but the nodes its
+// RemoveNodeIDs names.
 type Completeness struct {
 	// asserted is true on a value built by Complete or Incomplete.
 	asserted bool

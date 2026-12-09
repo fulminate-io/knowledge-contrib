@@ -11,9 +11,17 @@ import (
 // can declare that is not a registered custom graph type.
 const FamilyCode = "code"
 
+// FamilyOwn names the graph type the run collects into, the collector's name
+// or the type --graph-type gives, as a family of a declaration's Context and
+// of the ForeignContext the walk receives. Register asks for that type's
+// context, and the walk receives BeginCollect's answer for it under FamilyOwn.
+// It is no graph type's name: the client refuses a family holding ':'.
+const FamilyOwn = ":own"
+
 // ForeignContext is the context a walk receives: the slices of the client's
 // other graphs this collector's declaration asks for, keyed by graph type, as
-// BeginCollect answered them.
+// BeginCollect answered them, and the slices of the run's own graph type
+// keyed FamilyOwn when the declaration asks for them under FamilyOwn.
 //
 // A declared family is always present, even when the client held no graph of
 // that type: its value is an empty slice rather than a missing key. A missing

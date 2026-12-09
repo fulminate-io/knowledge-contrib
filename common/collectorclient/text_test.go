@@ -22,10 +22,11 @@ const (
 
 // TestRun_TextThatIsNotUTF8IsEscapedAndTheCollectionAccepted: a byte that is
 // not valid UTF-8 in any string the run sends (each node and edge string
-// field, a metadata key and value, the incomplete reason, the graph name and
-// type, the version stamp, a declared type) reaches the service as \xNN in
-// lowercase hex with the text around it, a literal backslash sequence
-// included, unchanged; the run exits 0 and the collection is finished.
+// field, a metadata key and value, the incomplete reason, an id named for
+// removal, the graph name and type, the version stamp, a declared type)
+// reaches the service as \xNN in lowercase hex with the text around it, a
+// literal backslash sequence included, unchanged; the run exits 0 and the
+// collection is finished.
 func TestRun_TextThatIsNotUTF8IsEscapedAndTheCollectionAccepted(t *testing.T) {
 	type row struct {
 		name    string
@@ -83,6 +84,10 @@ func TestRun_TextThatIsNotUTF8IsEscapedAndTheCollectionAccepted(t *testing.T) {
 			}},
 		row{name: "incomplete_reason", result: Result{Nodes: boardResult().Nodes, Complete: Incomplete(notUTF8)},
 			got: func(_ *collectortest.Service, c collectortest.Collection) string { return c.IncompleteReason }},
+		row{name: "remove_node_id", result: Result{Nodes: boardResult().Nodes, RemoveNodeIDs: []string{notUTF8}, Complete: Complete()},
+			got: func(_ *collectortest.Service, c collectortest.Collection) string {
+				return strings.Join(c.RemoveNodeIDs, " ")
+			}},
 		row{name: "graph_name", args: []string{"--graph-name", notUTF8},
 			got: func(_ *collectortest.Service, c collectortest.Collection) string { return c.GraphName }},
 		row{name: "graph_type", args: []string{"--graph-name", "board", "--graph-type", notUTF8},

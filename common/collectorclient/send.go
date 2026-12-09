@@ -21,10 +21,11 @@ const maxRequestBytes = 4 << 20
 
 // The field numbers of SendRowsRequest (collector.proto).
 const (
-	sendRowsCollectionIDField = 1
-	sendRowsSequenceField     = 2
-	sendRowsNodesField        = 3
-	sendRowsEdgesField        = 4
+	sendRowsCollectionIDField  = 1
+	sendRowsSequenceField      = 2
+	sendRowsNodesField         = 3
+	sendRowsEdgesField         = 4
+	sendRowsRemoveNodeIDsField = 5
 )
 
 // nodeProto is the CollectorNode of n, field for field, each string and each
@@ -67,10 +68,14 @@ func edgeProto(e *Edge) *knowledgev1.CollectorEdge {
 }
 
 // contextOf is the ForeignContext of BeginCollect's context answer m: every
-// family of m is a key, an empty slice for a family with no graphs.
-func contextOf(m map[string]*knowledgev1.CollectorContextFamily) ForeignContext {
+// family of m is a key, an empty slice for a family with no graphs, and the
+// family own, when m holds it, is keyed FamilyOwn.
+func contextOf(m map[string]*knowledgev1.CollectorContextFamily, own string) ForeignContext {
 	out := make(ForeignContext, len(m))
 	for family, fam := range m {
+		if family == own {
+			family = FamilyOwn
+		}
 		graphs := make([]ForeignGraph, 0, len(fam.GetGraphs()))
 		for _, g := range fam.GetGraphs() {
 			fg := ForeignGraph{GraphName: g.GetGraphName()}
@@ -95,7 +100,8 @@ func contextOf(m map[string]*knowledgev1.CollectorContextFamily) ForeignContext 
 }
 
 // checkResult refuses a result whose completeness was never asserted, an
-// incomplete result with no reason, and a node with an empty type.
+// incomplete result with no reason, a node with an empty type, an empty id in
+// RemoveNodeIDs and an id in RemoveNodeIDs that is also the id of a node.
 func checkResult(r Result) error {
 	if !r.Complete.IsAsserted() {
 		return errors.New("the walk returned a zero Completeness, which asserts nothing; " +
@@ -108,6 +114,30 @@ func checkResult(r Result) error {
 		n := &r.Nodes[i]
 		if n.Type == "" {
 			return fmt.Errorf("nodes[%d] (id %q) has an empty type", i, n.ID)
+		}
+	}
+	return checkRemovals(r)
+}
+
+// checkRemovals refuses an empty id in r.RemoveNodeIDs and an id there that is
+// also the id of a node of r, naming the first in RemoveNodeIDs' order. It
+// reads r.Nodes only when RemoveNodeIDs is not empty.
+func checkRemovals(r Result) error {
+	if len(r.RemoveNodeIDs) == 0 {
+		return nil
+	}
+	nodeAt := make(map[string]int, len(r.Nodes))
+	for j := range r.Nodes {
+		if _, ok := nodeAt[r.Nodes[j].ID]; !ok {
+			nodeAt[r.Nodes[j].ID] = j
+		}
+	}
+	for i, id := range r.RemoveNodeIDs {
+		if id == "" {
+			return fmt.Errorf("RemoveNodeIDs[%d] is empty, and an empty id names no node", i)
+		}
+		if j, ok := nodeAt[id]; ok {
+			return fmt.Errorf("RemoveNodeIDs[%d] (%q) is also the id of nodes[%d], and a result does not both send a node and remove it", i, id, j)
 		}
 	}
 	return nil
@@ -123,11 +153,13 @@ func callFailure(call string, err error) string {
 	return fmt.Sprintf("%s failed before the knowledge client answered: %v", call, err)
 }
 
-// send sends r's rows to collection collectionID, nodes then edges in the order
-// r holds them, in SendRows requests numbered from 1, each filled until the
-// next row would take it past maxRequestBytes, and answers the number of the
-// last request sent, 0 when r has no rows. A row too large for a request of its
-// own is refused, naming it and its size, before any later request is sent.
+// send sends r's rows to collection collectionID, nodes then edges then the ids
+// r names for removal, each passed through wireText, in the order r holds them,
+// in SendRows requests numbered from 1, each filled until the next row or id
+// would take it past maxRequestBytes, and answers the number of the last
+// request sent, 0 when r has no rows and names no removal. A row or id too
+// large for a request of its own is refused, naming it and its size, before
+// any later request is sent.
 func send(ctx context.Context, client knowledgev1connect.CollectorServiceClient, token, collectionID string, r Result) (uint32, error) {
 	b := &rowBatch{client: client, token: token, collectionID: collectionID}
 	for i := range r.Nodes {
@@ -147,6 +179,15 @@ func send(ctx context.Context, client knowledgev1connect.CollectorServiceClient,
 			return b.seq, rowTooLarge(fmt.Sprintf("edges[%d] (%q to %q)", i, r.Edges[i].FromID, r.Edges[i].ToID), size)
 		}
 		b.req.Edges = append(b.req.Edges, m)
+	}
+	for i, id := range r.RemoveNodeIDs {
+		id = wireText(id)
+		if ok, err := b.room(ctx, protowire.SizeTag(sendRowsRemoveNodeIDsField)+protowire.SizeBytes(len(id))); err != nil {
+			return b.seq, err
+		} else if !ok {
+			return b.seq, rowTooLarge(fmt.Sprintf("RemoveNodeIDs[%d]", i), len(id))
+		}
+		b.req.RemoveNodeIds = append(b.req.RemoveNodeIds, id)
 	}
 	return b.seq, b.flush(ctx)
 }
@@ -171,31 +212,37 @@ type rowBatch struct {
 }
 
 // add makes room in b.req for row, the next element of the request's field
-// field. A row that fits the request being filled is counted into it. A row
-// that would fit only a request of its own is answered with ok false and
-// nothing is sent; otherwise the request being filled is sent and a new one is
-// started. It answers row's encoded size. The caller appends row to b.req when
-// ok.
+// field, as room does, and answers row's encoded size. The caller appends row
+// to b.req when ok.
 func (b *rowBatch) add(ctx context.Context, row proto.Message, field protowire.Number) (int, bool, error) {
 	rowSize := proto.Size(row)
-	cost := protowire.SizeTag(field) + protowire.SizeBytes(rowSize)
+	ok, err := b.room(ctx, protowire.SizeTag(field)+protowire.SizeBytes(rowSize))
+	return rowSize, ok, err
+}
+
+// room makes room in b.req for an element whose encoding, tag included, is
+// cost bytes. An element that fits the request being filled is counted into
+// it. An element that would fit only a request of its own is answered with ok
+// false and nothing is sent; otherwise the request being filled is sent and a
+// new one is started. The caller appends the element to b.req when ok.
+func (b *rowBatch) room(ctx context.Context, cost int) (bool, error) {
 	if b.req != nil && b.size+cost <= maxRequestBytes {
 		b.size += cost
-		return rowSize, true, nil
+		return true, nil
 	}
 	next := b.seq + 1
 	if b.req != nil {
 		next++
 	}
 	if requestBaseSize(b.collectionID, next)+cost > maxRequestBytes {
-		return rowSize, false, nil
+		return false, nil
 	}
 	if err := b.flush(ctx); err != nil {
-		return rowSize, false, err
+		return false, err
 	}
 	b.req = &knowledgev1.SendRowsRequest{CollectionId: b.collectionID, Sequence: b.seq + 1}
 	b.size = requestBaseSize(b.collectionID, b.req.GetSequence()) + cost
-	return rowSize, true, nil
+	return true, nil
 }
 
 // requestBaseSize is the encoded size of a SendRowsRequest holding
@@ -211,11 +258,12 @@ func requestBaseSize(collectionID string, seq uint32) int {
 	return n
 }
 
-// flush sends b.req when one is being filled and it holds a row.
+// flush sends b.req when one is being filled and it holds a row or a removal
+// id.
 func (b *rowBatch) flush(ctx context.Context) error {
 	req := b.req
 	b.req, b.size = nil, 0
-	if req == nil || len(req.GetNodes())+len(req.GetEdges()) == 0 {
+	if req == nil || len(req.GetNodes())+len(req.GetEdges())+len(req.GetRemoveNodeIds()) == 0 {
 		return nil
 	}
 	if _, err := b.client.SendRows(ctx, authed(req, b.token)); err != nil {

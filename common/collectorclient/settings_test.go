@@ -4,8 +4,10 @@ package collectorclient
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -47,14 +49,14 @@ func TestSettingsOf_SendsTheDeclarationAndLeavesEmbeddingToTheFlag(t *testing.T)
 			"code": {AllNodeTypes: true, NodeFields: []string{"id"}, EdgeFields: []string{"from_id", "to_id"}, PathBasenames: []string{"Dockerfile"}},
 		},
 	}
-	got, err := settingsOf(decl, false)
+	got, err := settingsOf(decl, false, stubSpec.Name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !proto.Equal(got, want) {
 		t.Fatalf("settings without --embeddable =\n%v\nwant\n%v", got, want)
 	}
-	flagged, err := settingsOf(decl, true)
+	flagged, err := settingsOf(decl, true, stubSpec.Name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,6 +160,87 @@ func TestRun_TheDeclaredContextReachesTheWalk(t *testing.T) {
 			})
 		if got := runWith(t.Context(), c, serviceEnv(svc), "--graph-name", "board"); got.code != exitAccepted || received != size {
 			t.Fatalf("exit %d with %d bytes of context received, want 0 and %d; stderr: %s", got.code, received, size, got.stderr)
+		}
+	})
+}
+
+// TestRun_FamilyOwnIsTheGraphTypeTheRunCollectsInto: a declared FamilyOwn is
+// registered as the context of the graph type the run collects into, the
+// collector's name or --graph-type's, and the walk receives that type's answer
+// under FamilyOwn beside the other declared families under their names, as it
+// does when --settings-file registers the settings --print-settings printed; a
+// declaration naming both FamilyOwn and the run's graph type is refused with
+// no Register.
+func TestRun_FamilyOwnIsTheGraphTypeTheRunCollectsInto(t *testing.T) {
+	own := ForeignFamilyDeclaration{NodeTypes: []string{"issue"}, NodeFields: []string{"id"}}
+	declaring := func(ctx ForeignContextDeclaration, seen *ForeignContext) stubCollector {
+		d := stubDeclaration()
+		d.Context = ctx
+		return stubCollector{decl: d, walk: func(_ context.Context, _ string, _ stubParams, f ForeignContext) (Result, error) {
+			*seen = f
+			return boardResult(), nil
+		}}
+	}
+	var printing ForeignContext
+	printed := runWith(t.Context(), declaring(ForeignContextDeclaration{FamilyOwn: own, "aws": {}}, &printing), map[string]string{},
+		"--print-settings", "--graph-type", "research")
+	if printed.code != exitAccepted {
+		t.Fatalf("--print-settings exited %d; stderr: %s", printed.code, printed.stderr)
+	}
+	file := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(file, []byte(printed.stdout), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []struct {
+		name, graphType string
+		flags           []string
+	}{
+		{name: "collector_name", graphType: stubSpec.Name},
+		{name: "graph_type_flag", graphType: "research", flags: []string{"--graph-type", "research"}},
+		{name: "settings_file", graphType: "research", flags: []string{"--graph-type", "research", "--settings-file", file}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			svc := collectortest.NewService(t)
+			svc.Context = map[string]*knowledgev1.CollectorContextFamily{
+				row.graphType: {Graphs: []*knowledgev1.CollectorContextGraph{{
+					GraphName: "board", Nodes: []*knowledgev1.CollectorContextNode{{Id: "ISSUE-1", Type: "issue"}},
+				}}},
+				"aws": {Graphs: []*knowledgev1.CollectorContextGraph{{GraphName: "prod"}}},
+			}
+			var seen ForeignContext
+			got := runWith(t.Context(), declaring(ForeignContextDeclaration{FamilyOwn: own, "aws": {}}, &seen), serviceEnv(svc),
+				append([]string{"--graph-name", "board"}, row.flags...)...)
+			if got.code != exitAccepted {
+				t.Fatalf("exit %d; stderr: %s", got.code, got.stderr)
+			}
+			regs := svc.Registrations()
+			wantRegistered := []string{"aws", row.graphType}
+			slices.Sort(wantRegistered)
+			if len(regs) != 1 || !slices.Equal(slices.Sorted(maps.Keys(regs[0].GetSettings().GetContext())), wantRegistered) {
+				t.Fatalf("registered %v, want one registration asking for the context of %v", regs, wantRegistered)
+			}
+			wantWalked := []string{FamilyOwn, "aws"}
+			slices.Sort(wantWalked)
+			if fams := seen.Families(); !slices.Equal(fams, wantWalked) {
+				t.Fatalf("the walk received the families %v, want %v", fams, wantWalked)
+			}
+			if g := seen.Graphs(FamilyOwn); len(g) != 1 || g[0].GraphName != "board" || len(g[0].Nodes) != 1 || g[0].Nodes[0].ID != "ISSUE-1" {
+				t.Errorf("the walk received under FamilyOwn %+v, want the board graph of %s holding ISSUE-1", g, row.graphType)
+			}
+			if g := seen.Graphs("aws"); len(g) != 1 || g[0].GraphName != "prod" {
+				t.Errorf("the walk received under aws %+v, want the prod graph", g)
+			}
+		})
+	}
+
+	t.Run("own_and_named_both", func(t *testing.T) {
+		svc := collectortest.NewService(t)
+		var seen ForeignContext
+		got := runWith(t.Context(), declaring(ForeignContextDeclaration{FamilyOwn: own, "research": {}}, &seen), serviceEnv(svc),
+			"--graph-name", "board", "--graph-type", "research")
+		if got.code != exitRefused || !strings.Contains(got.stderr, `"research"`) || !strings.Contains(got.stderr, "--graph-type") || len(svc.Registrations()) != 0 {
+			t.Fatalf("exit %d with stderr %q and %d registrations; want 1 naming research and --graph-type, and no Register",
+				got.code, got.stderr, len(svc.Registrations()))
 		}
 	})
 }
