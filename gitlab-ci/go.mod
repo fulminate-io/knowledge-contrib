@@ -20,10 +20,7 @@ require (
 	gopkg.in/yaml.v3 v3.0.1
 )
 
-require (
-	golang.org/x/mod v0.39.0
-	google.golang.org/protobuf v1.36.12
-)
+require google.golang.org/protobuf v1.36.12
 
 require (
 	connectrpc.com/connect v1.19.2 // indirect

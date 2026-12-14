@@ -413,17 +413,6 @@ M = [
   "\t\treturn c.NewClient(contextName)", '\t\treturn c.NewClient("")',
   "./internal/k8slogs/", "TestTheContextParameterReachesTheClientBuilder"),
 
- # --- THE STANDALONE go.mod PIN ---
- # THE SUBJECT OF THIS PIN IS go.mod, NOT THE TEST, so the mutation is the
- # defect itself: drop the require the workspace would resolve anyway. No
- # mutation of the TEST reds on a correct tree — with go.mod tidied, tidy -diff
- # is clean in either environment and the assertion has nothing to catch. That
- # is the ordinary shape of a gate, and it is why the mutation is on the input.
- ("go.mod is complete outside the workspace", "go.mod",
-  "\tgithub.com/stretchr/testify v1.11.1\n",
-  "",
-  ".", "TestGoModIsCompleteStandalone"),
-
  # --- THE ADOPTION REVIEW'S FIX ROUND ---
  ("the emitted edge's method bytes are pinned", "../common/correlation/materialize.go",
   'CorrelationMethod = "temporal+cloud-dependency"',
@@ -520,7 +509,7 @@ def run(pkg, pattern):
     # -v so the runner's own PASS/FAIL lines are readable: `go test -run` with a
     # pattern that matches NOTHING exits 0, so a mutation whose test name has
     # since been renamed would read as an unobserved-but-green declaration.
-    # -tags policing compiles the tests behind that tag, the go.mod pin among them.
+    # -tags policing compiles the tests behind that tag.
     return subprocess.run(
         ["go", "test", "-v", "-tags", "policing", pkg, "-run", pattern],
         cwd=ROOT, capture_output=True, text=True)

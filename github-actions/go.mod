@@ -24,8 +24,6 @@ require (
 	golang.org/x/oauth2 v0.36.0
 )
 
-require golang.org/x/mod v0.41.0
-
 require (
 	connectrpc.com/connect v1.19.2 // indirect
 	github.com/google/go-querystring v1.1.0 // indirect
